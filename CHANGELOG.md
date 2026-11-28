@@ -55,6 +55,17 @@
   building upstream `main` while the operator believed it built the local checkout.
   Both are written in every profile now (the directory is checked); the fixed-commit
   rule stays production only.
+- **`client-config.sh` refuses a single recovery-door pin.** When the server answers
+  one CA pin (or the same pin twice) it stops with a hint instead of writing it; no
+  pin at all is written empty with a warning (the door is then not used).
+
+### Sample client
+
+- **`host.recoveryPins` needs at least two different pins.** The build took a single
+  pin; the library needs a primary and a backup for every host, and the recovery
+  door's entry is only built into the mTLS block, so the app built and then failed
+  to start once the device had enrolled ("At least 2 pins required"). The build now
+  stops with a message. Empty still means no recovery door.
 
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 

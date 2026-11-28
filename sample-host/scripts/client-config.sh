@@ -137,6 +137,12 @@ SERVER_SIGNERS="$(printf '%s\n' "${KEY_INFO}" | jq -r '.signers | length' 2>/dev
 # Kurtarma kapısının CA pin'leri (sunucu CA'sı + yedeği): uygulama kapıya yalnızca
 # bu port için CA'dan pinler, kapının sertifikası yenilense de değişmez.
 RECOVERY_PINS="$(curl_with_key "${API_KEY:-}" -fsS "http://localhost:${HTTP_PORT}/api/v1/recovery-door" | jq -r '.caPins | join(",")' 2>/dev/null || true)"
+# Kütüphane her host için en az iki pin ister: tek pin'le derlenen uygulama cihaz
+# kayıt olduktan sonra açılmaz. Hiç yoksa kapı kullanılmaz (söylenir).
+case "$(printf '%s' "${RECOVERY_PINS}" | tr ',' '\n' | grep . | sort -u | wc -l | tr -d ' ')" in
+    0) echo "!! Kurtarma kapısının pin'leri okunamadı (GET /api/v1/recovery-door): host.recoveryPins boş kalır, süresi dolan cihaz sertifikası yenilenemez." >&2 ;;
+    1) die "Kurtarma kapısı tek CA pin'i döndürdü (${RECOVERY_PINS:0:12}…); uygulama birincil + yedek ister. Sunucu CA'sının yedek anahtarı (data/certs/server-ca.backup.jks) var mı?" ;;
+esac
 
 # İstemci CA'sının SPKI pin'i (yukarıdaki "mTLS: istemci CA'sı").
 client_ca_pin() {

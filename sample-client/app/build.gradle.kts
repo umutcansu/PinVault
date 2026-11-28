@@ -44,6 +44,22 @@ fun checkedValue(key: String, pattern: Regex, what: String): String {
     return value
 }
 
+/**
+ * Bir host'un pin listesi: boş ya da en az iki FARKLI pin. Kütüphane her HostPin
+ * için birincil + yedek ister; tek pin'le derlenen uygulama ancak o pin'in
+ * kullanıldığı an (kurtarma kapısında cihaz kayıt olduktan sonra) açılmazdı.
+ */
+fun checkedPinSet(key: String, what: String): String {
+    val value = checkedValue(key, pinListPattern, "virgülle ayrılmış pin'ler")
+    if (value.isNotEmpty() && value.split(',').map { it.trim() }.distinct().size < 2) {
+        throw GradleException(
+            "$sampleHostFile: '$key' en az iki farklı pin ister ($what). Tek pin'le uygulama " +
+                "cihaz kayıt olduktan sonra açılmaz. ./scripts/client-config.sh --properties ile yeniden üret."
+        )
+    }
+    return value
+}
+
 /** Java string sabiti: ters bölü ve tırnak kaçışlanır, denetim karakteri kabul edilmez. */
 fun javaString(value: String): String {
     if (value.any { it.code < 0x20 || it.code == 0x7f }) {
@@ -112,7 +128,8 @@ android {
         // Kurtarma kapısı: süresi dolmuş istemci sertifikası mTLS portuna giremez,
         // buradan yenilenir. Pin'ler sunucu CA'sının (yalnızca bu port için).
         field("HOST_RECOVERY_PORT", "host.recoveryPort", portPattern, "port")
-        field("HOST_RECOVERY_PINS", "host.recoveryPins", pinListPattern, "virgülle ayrılmış pin'ler")
+        buildConfigField("String", "HOST_RECOVERY_PINS",
+            javaString(checkedPinSet("host.recoveryPins", "sunucu CA'sının pin'i + yedeği")))
         // İstemci sertifikalarını imzalayan sunucu CA'sının SPKI pin'i (birden çoksa virgülle:
         // CA değişecekse yenisi de). Kayıtta ve her yenilemede gelen zincir bu CA'nın imzasını
         // taşımalı (clientCaPins). Boşsa ilk zincire güvenilir, yenileme önceki CA'yı ister.
