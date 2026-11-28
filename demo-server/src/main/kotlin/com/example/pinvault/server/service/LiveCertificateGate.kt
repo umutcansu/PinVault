@@ -38,7 +38,9 @@ import javax.net.ssl.X509ExtendedTrustManager
  * `LIVE_CHECK_HOST_MAP="name=host:port;…"` says where to probe a pinned name
  * that this server cannot reach directly — a split-horizon or test hostname,
  * or a wildcard entry (`*.example.com=www.example.com:443`). Otherwise the
- * pinned name itself is probed, on its `:port` or 443.
+ * pinned name itself is probed, on its `:port` or 443. A mapped target may be
+ * loopback or private without `FETCH_ALLOW_PRIVATE_TARGETS` (the operator named
+ * it); link-local and metadata addresses stay refused ([EgressFilter]).
  *
  * Proper rotation passes without an override: publish {current, next} while
  * the host still serves `current`, switch the host's certificate, then publish
@@ -108,7 +110,8 @@ class LiveCertificateGate(
     }
 
     private fun checkHost(pin: HostPin): HostCheck {
-        val target = hostMap[pin.hostname] ?: pin.hostname
+        val mapped = hostMap[pin.hostname]
+        val target = mapped ?: pin.hostname
         if (target.startsWith("*.")) {
             return HostCheck(pin.hostname, null, false, emptyList(), false,
                 "wildcard entry — map it to a real host with LIVE_CHECK_HOST_MAP")
@@ -126,7 +129,10 @@ class LiveCertificateGate(
             // ones only in a lab); the handshake goes to exactly that address. The
             // dry run, the pin-write gate and the approval card all come through
             // here, and each used to connect wherever the name pointed.
-            val connectTo = egress?.resolveChecked(host)?.hostAddress ?: host
+            // A LIVE_CHECK_HOST_MAP target is the operator's (environment only,
+            // never a dashboard setting; an admin can pick an entry by its exact
+            // name, not change where it goes): it may be loopback or private.
+            val connectTo = egress?.resolveChecked(host, operatorNamed = mapped != null)?.hostAddress ?: host
             val chain = withDeadline { probe(connectTo, port, sni, timeoutMs) }
             HostCheck(pin.hostname, "$host:$port", true, chain.map { spkiPin(it) }, PinChain.satisfies(chain, pin.sha256))
         } catch (e: EgressRefusedException) {

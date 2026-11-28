@@ -23,7 +23,8 @@ class EgressRefusedException(message: String) : IllegalArgumentException(message
  *  - Refused unless [allowPrivate] (`FETCH_ALLOW_PRIVATE_TARGETS=true`):
  *    loopback, RFC 1918 (10/8, 172.16/12, 192.168/16), carrier-grade NAT
  *    (100.64/10) and IPv6 unique-local (fc00::/7). A lab that pins hosts on its
- *    own LAN turns this on.
+ *    own LAN turns this on. A target the operator named in the environment
+ *    (`LIVE_CHECK_HOST_MAP`) is exempt from this tier only.
  *
  * The name is resolved ONCE, here, and the caller connects to the address that
  * was checked: a name that answers with a public address for the check and a
@@ -33,24 +34,33 @@ class EgressFilter(
     val allowPrivate: Boolean = false,
     private val resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName
 ) {
-    /** The address to connect to for [host]. @throws EgressRefusedException when it may not be reached. */
-    fun resolveChecked(host: String): InetAddress {
+    /**
+     * The address to connect to for [host]. @throws EgressRefusedException when it may not be reached.
+     *
+     * [operatorNamed]: [host] was named by the operator in the server's
+     * environment (a `LIVE_CHECK_HOST_MAP` target), not by an admin request.
+     * Such a target may be loopback or private without `FETCH_ALLOW_PRIVATE_TARGETS`
+     * — the sample host maps its own LAN IP to its listener on 127.0.0.1. The
+     * never-fetched addresses stay refused, and the name is still resolved once
+     * here: a mapping that names a host can be rebound like any other.
+     */
+    fun resolveChecked(host: String, operatorNamed: Boolean = false): InetAddress {
         val address = try {
             resolve(host).firstOrNull()
         } catch (e: java.net.UnknownHostException) {
             null
         } ?: throw EgressRefusedException("$host does not resolve to an address")
-        refusal(address)?.let { throw EgressRefusedException("$host resolves to ${address.hostAddress}: $it") }
+        refusal(address, operatorNamed)?.let { throw EgressRefusedException("$host resolves to ${address.hostAddress}: $it") }
         return address
     }
 
-    /** Why [address] is refused, or null when it may be reached. */
-    fun refusal(address: InetAddress): String? = when {
+    /** Why [address] is refused, or null when it may be reached. See [resolveChecked] for [operatorNamed]. */
+    fun refusal(address: InetAddress, operatorNamed: Boolean = false): String? = when {
         address.isAnyLocalAddress -> "the unspecified address is never fetched"
         address.isLinkLocalAddress || isMetadata(address) ->
             "link-local and cloud-metadata addresses are never fetched"
         address.isMulticastAddress || isBroadcast(address) -> "multicast and broadcast addresses are never fetched"
-        allowPrivate -> null
+        allowPrivate || operatorNamed -> null
         address.isLoopbackAddress -> "loopback targets need FETCH_ALLOW_PRIVATE_TARGETS=true"
         address.isSiteLocalAddress || isCarrierGradeNat(address) || isUniqueLocal(address) ->
             "private-network targets need FETCH_ALLOW_PRIVATE_TARGETS=true"

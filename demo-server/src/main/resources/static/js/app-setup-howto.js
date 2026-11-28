@@ -82,7 +82,7 @@ Object.assign(i18n.tr, {
     'Doğrula: telefon imzalı config\'i en fazla bu kadar geçerli sayar; Config API\'yi engelleyen biri cihazı bundan uzun süre eski pin\'lerde tutamaz.'
   ],
   setuph_live_check: [
-    'Aşağıdaki Ayarlar kartında "Canlı sertifika kontrolü" → Engelle → Kaydet. Host\'lar bu sunucunun kendi IP\'sinde sunuluyorsa (mock) `LIVE_CHECK_HOST_MAP` ile eşle.',
+    'Aşağıdaki Ayarlar kartında "Canlı sertifika kontrolü" → Engelle → Kaydet. Host\'lar bu sunucunun kendi IP\'sinde sunuluyorsa (mock) .env\'de `LIVE_CHECK_HOST_MAP` ile eşle (panelden değişmez).',
     'Doğrula: bir host\'a şu an sunmadığı bir pin kaydetmeyi dene; sunucu reddeder. Telefonlara ulaşmayan pin yayımlanamaz.'
   ],
   setuph_enrollment_mode: [
@@ -260,7 +260,7 @@ Object.assign(i18n.en, {
     'Verify: a phone treats the signed config as valid for at most this long; someone blocking the Config API cannot hold a device on old pins longer.'
   ],
   setuph_live_check: [
-    'In the Settings card below, "Live certificate check" → Block → Save. If hosts are served on this server\'s own IP (mock), map them with `LIVE_CHECK_HOST_MAP`.',
+    'In the Settings card below, "Live certificate check" → Block → Save. If hosts are served on this server\'s own IP (mock), map them with `LIVE_CHECK_HOST_MAP` in .env (not a panel setting).',
     'Verify: try to save a pin a host does not serve right now; the server refuses. A pin that would not reach the phones cannot be published.'
   ],
   setuph_enrollment_mode: [

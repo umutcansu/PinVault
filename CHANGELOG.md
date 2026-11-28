@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Server
+
+- **A `LIVE_CHECK_HOST_MAP` target may be on loopback or a private network.** The
+  live certificate check sent a mapped target through the same egress filter as a
+  name an admin types, so without `FETCH_ALLOW_PRIVATE_TARGETS=true` a mapping to
+  `127.0.0.1` or a LAN address was always refused. The production sample host maps
+  its own LAN IP to its listener inside the container and leaves that switch off, so
+  pinning the host's own IP could never pass: the change was approved and then failed
+  with 422. This is a deliberate change to the documented rule: a mapped target is
+  exempt from the loopback/private tier only. Link-local and cloud-metadata addresses
+  stay refused, the name is still resolved once, and the map is read from the
+  environment only (not a dashboard setting); an admin can pick an entry by its exact
+  name, never change where it points. Names that are not mapped are filtered as before.
+
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 
 ### Server

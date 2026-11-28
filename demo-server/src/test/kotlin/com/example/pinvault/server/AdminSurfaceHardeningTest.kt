@@ -286,6 +286,41 @@ class AdminSurfaceHardeningTest {
         assertNotNull(LiveCertificateGate.fromEnv(emptyMap()), "fromEnv wires the filter")
     }
 
+    @Test
+    fun `a LIVE_CHECK_HOST_MAP target may be loopback without FETCH_ALLOW_PRIVATE_TARGETS, nothing else may`() {
+        // The production sample host: its own LAN IP is checked on the listener
+        // inside the container, private targets otherwise refused.
+        fun gate(resolvesTo: String, onProbe: (String, Int) -> Unit = { _, _ -> }) =
+            LiveCertificateGate(LiveCertificateGate.Mode.ENFORCE,
+                hostMap = mapOf("10.0.0.5" to "127.0.0.1:8081", "metadata.example" to "169.254.169.254:443"),
+                egress = EgressFilter(allowPrivate = false) { arrayOf(InetAddress.getByName(resolvesTo)) },
+                probe = { host, port, _, _ -> onProbe(host, port); throw java.io.IOException("refused") })
+        fun only(gate: LiveCertificateGate, host: String) =
+            gate.checkPins(listOf(HostPin(host, listOf(pin(1), pin(2))))).checks.single()
+
+        var probed: Pair<String, Int>? = null
+        val own = only(gate("127.0.0.1") { h, p -> probed = h to p }, "10.0.0.5")
+        assertEquals("127.0.0.1" to 8081, probed, "the mapped listener is probed")
+        assertEquals("refused", own.error, "refused by the (fake) listener, not by the filter")
+
+        // The same address named by an admin, not mapped: still refused.
+        val unmapped = only(gate("127.0.0.1") { _, _ -> error("never probed") }, "127.0.0.1")
+        assertContains(unmapped.error ?: "", "FETCH_ALLOW_PRIVATE_TARGETS")
+        val lan = only(gate("10.0.0.5") { _, _ -> error("never probed") }, "intranet.example")
+        assertContains(lan.error ?: "", "FETCH_ALLOW_PRIVATE_TARGETS")
+        // The key is matched exactly: another port of the mapped name is not the mapping.
+        val otherPort = only(gate("10.0.0.5") { _, _ -> error("never probed") }, "10.0.0.5:22")
+        assertContains(otherPort.error ?: "", "FETCH_ALLOW_PRIVATE_TARGETS")
+        // A mapping never opens the never-fetched addresses.
+        val metadata = only(gate("169.254.169.254") { _, _ -> error("never probed") }, "metadata.example")
+        assertContains(metadata.error ?: "", "metadata")
+
+        // Operator only: neither the map nor the private-target switch is a dashboard setting.
+        val editable = com.example.pinvault.server.service.ServerSettingsCatalog.all.map { it.key }
+        assertFalse("LIVE_CHECK_HOST_MAP" in editable)
+        assertFalse("FETCH_ALLOW_PRIVATE_TARGETS" in editable)
+    }
+
     private fun ApplicationTestBuilder.hostApp(egress: EgressFilter) {
         install(ContentNegotiation) { json() }
         routing { hostRoutes(scope, pins, hosts, PinConfigHistoryStore(db), certService, MockServerManager(), egress = egress) }
