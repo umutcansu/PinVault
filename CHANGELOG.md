@@ -25,6 +25,21 @@
   made. Warn mode and an override still create the request with the failed check on
   the card. The check at apply time stays: the host can change before the approval.
 
+### Sample host
+
+- **The production compose file builds from one variable.** It read the source as
+  `${PINVAULT_SERVER_SRC:-…#${PINVAULT_REF:?…}:demo-server}`; some Compose versions
+  evaluate the inner `:?` even when `PINVAULT_SERVER_SRC` is set, so
+  `setup.sh --production --server-src <dir>` (which leaves `PINVAULT_REF` empty) could
+  not start. `setup.sh --production` now writes `PINVAULT_SERVER_CONTEXT` (the
+  directory, or `PINVAULT_REPO#<commit SHA>:demo-server`) and the production file
+  requires that one variable. The entrypoint refuses to start when it does not match
+  `PINVAULT_REF` / `PINVAULT_SERVER_SRC`, so a hand edit of `.env` without re-running
+  setup cannot build one source while the check vouches for another. **Upgrading:**
+  run `./scripts/setup.sh --production` once (it is safe to re-run) before the next
+  `docker compose up -d --build`. Not removing the `:?`: without it an empty ref
+  builds the default branch, and the entrypoint would only notice after the build.
+
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 
 ### Server

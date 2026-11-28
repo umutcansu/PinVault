@@ -29,9 +29,12 @@ services:
   pinvault-host:
     build:
       additional_contexts:
-        # Üretimde kaynak sabit olmalı: PINVAULT_REF boşsa (ve yerel kaynak da yoksa)
-        # compose "main"e düşmez, durur. Dal adı denetimini setup.sh --production yapar.
-        pinvault-server: "${PINVAULT_SERVER_SRC:-${PINVAULT_REPO:-https://github.com/umutcansu/PinVault.git}#${PINVAULT_REF:?PINVAULT_REF bos. Uretimde tam commit SHA ya da PINVAULT_SERVER_SRC gerekir}:demo-server}"
+        # Üretimde kaynak sabit olmalı. setup.sh --production onu tek bir değişkene
+        # yazar: yerel dizin (PINVAULT_SERVER_SRC) ya da PINVAULT_REPO#<commit SHA>:demo-server.
+        # Boşsa compose "main"e düşmez, durur. İç içe bir ifade (${A:-${B:?}}) değil:
+        # bazı Compose sürümleri içteki ":?" ifadesini A doluyken de değerlendirir.
+        # entrypoint.sh bu değerin PINVAULT_REF / PINVAULT_SERVER_SRC ile tuttuğunu denetler.
+        pinvault-server: "${PINVAULT_SERVER_CONTEXT:?PINVAULT_SERVER_CONTEXT bos. Once ./scripts/setup.sh --production calistir (--server-ref <commit SHA> ya da --server-src <dizin>)}"
     # Cihazların bağlandığı portlar ağa açık; yönetim portları yalnızca 127.0.0.1.
     ports: !override
       - "127.0.0.1:${HOST_HTTP_PORT:-6650}:8080"            # Yönetim API + dashboard (düz HTTP)
@@ -120,6 +123,7 @@ services:
       # yerel dizin olduğunu denetler.
       PINVAULT_REF: ${PINVAULT_REF:-}
       PINVAULT_SERVER_SRC: ${PINVAULT_SERVER_SRC:-}
+      PINVAULT_SERVER_CONTEXT: ${PINVAULT_SERVER_CONTEXT:-}
       # Üretimde ret sınırı sunucu varsayılanıyla (300 / 10 dk) ya da .env'deki değerle çalışır.
       DEVICE_REFUSAL_RATE_LIMIT: ${DEVICE_REFUSAL_RATE_LIMIT:-}
     # ── Sıkılaştırma ──

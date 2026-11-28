@@ -454,11 +454,18 @@ server_source() {
     if [ -n "${src}" ]; then
         no_command_substitution PINVAULT_SERVER_SRC "${src}"
         [ -f "${src}/build.gradle.kts" ] || die "PINVAULT_SERVER_SRC bir demo-server dizini değil: ${src}"
+        # Compose'un derleyeceği kaynak tek bir değişkende: iç içe ${A:-${B:?}}
+        # ifadesini bazı Compose sürümleri A doluyken de değerlendirip duruyordu.
+        set_env PINVAULT_SERVER_CONTEXT "${src}"
         echo ">> Sunucu kaynağı: yerel dizin ${src} (hangi commit'ten derlediğini sen kaydet)"
         return
     fi
     if [[ "${ref}" =~ ^[0-9a-f]{40}$ ]]; then
-        echo ">> Sunucu kaynağı: $(get_env PINVAULT_REPO) @ ${ref}"
+        local repo; repo="$(get_env PINVAULT_REPO)"
+        repo="${repo:-https://github.com/umutcansu/PinVault.git}"
+        no_command_substitution PINVAULT_REPO "${repo}"
+        set_env PINVAULT_SERVER_CONTEXT "${repo}#${ref}:demo-server"
+        echo ">> Sunucu kaynağı: ${repo} @ ${ref}"
         return
     fi
     cat >&2 <<EOF

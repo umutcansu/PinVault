@@ -108,6 +108,7 @@ Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizinde
 | `API_KEY` | `setup.sh` üretir | Yönetim API'si ve dashboard anahtarı |
 | `PINVAULT_REPO` / `PINVAULT_REF` | upstream / `main` | Upstream kaynak ve sürüm. Üretim profili dal ya da etiket adını kabul etmez: 40 haneli commit SHA'sı ya da `PINVAULT_SERVER_SRC` |
 | `PINVAULT_SERVER_SRC` | boş | Yerel `demo-server` dizini (bu depoda `../demo-server`); doluysa upstream yerine kullanılır |
+| `PINVAULT_SERVER_CONTEXT` | `setup.sh --production` yazar | Yalnızca üretim: compose'un derlediği kaynak, ya yerel dizin ya da `PINVAULT_REPO#<SHA>:demo-server`. Elle yazılmaz; `PINVAULT_REF` ya da `PINVAULT_SERVER_SRC` değişince `setup.sh --production` yeniden çalıştırılır, yoksa sunucu açılmaz |
 | `ENROLLMENT_MODE` | `token` | `token` önerilir; `open` deviceId ile kayda izin verir (yalnızca demo) |
 | `CLIENT_CERT_TTL_DAYS` | `90` | CSR ile kayıt olan cihazların sertifika ömrü (gün); ömrünün son üçte birinde kendiliğinden yenilenir |
 | `ALLOW_TEST_HOOKS` | boş | `true`: kısa ömürlü sertifika kancası açılır (`POST /api/v1/test-hooks/client-cert-ttl`). Yalnızca testler; uçtan uca testler `env-override.sh` ile geçici açar. Üretim profilinde açılamaz (`ALLOW_ANONYMOUS_ADMIN` da): compose `false` sabitler, sunucu `true` ile açılmaz |
@@ -407,7 +408,7 @@ Sunucunun kendisi de her açılışta kontrol eder (`entrypoint.sh`); `.env` kur
 - iki kişi onayı, canlı sertifika kontrolü ya da donanım belgesi ayarları yukarıdaki üretim değerlerinde değil,
 - ikiden az kişisel yönetici var (`ADMIN_KEYS` ve `ADMIN_KEYS_FILE` birlikte sayılır) ya da `RECOVERY_PUBLIC_KEYS` boş,
 - ikiden az imzalayıcı var ya da hiçbiri sunucunun diski dışında değil (SoftHSM sayılmaz). Değerlendirme kurulumu (`SAMPLE_EVALUATION=single-signer`) açılır ama her açılışta "ÜRETİM DEĞİLDİR" yazar,
-- sunucu kaynağı sabit değil (`PINVAULT_REF` 40 haneli SHA değil ve `PINVAULT_SERVER_SRC` boş),
+- sunucu kaynağı sabit değil (`PINVAULT_REF` 40 haneli SHA değil ve `PINVAULT_SERVER_SRC` boş) ya da imajın derlendiği kaynak (`PINVAULT_SERVER_CONTEXT`) bu ikisiyle tutmuyor (`.env` elle değiştirilip `setup.sh --production` yeniden çalıştırılmamış),
 - `ATTESTATION_REVOKED_SERIALS_FILE` dolu ama dosya yok.
 
 `smoke-test.sh` aynı değerleri çalışan container'dan okuyup denetler, iptal listesinin yaşını da gösterir.

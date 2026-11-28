@@ -19,7 +19,8 @@
 #     yoksa, imzalayıcılar ikiden azsa ya da hiçbiri sunucunun diski dışında
 #     değilse (SoftHSM sayılmaz),
 #   - sunucu kaynağı sabit bir commit değilse (PINVAULT_REF 40 haneli SHA ya da
-#     PINVAULT_SERVER_SRC dolu).
+#     PINVAULT_SERVER_SRC dolu) ya da imajın derlendiği PINVAULT_SERVER_CONTEXT bunlarla
+#     tutmuyorsa.
 # setup.sh --production bunları kurulurken denetler; burada her açılışta yeniden
 # denetlenir: .env sonradan elle değiştirilse de kurallara uymayan sunucu açılmaz.
 set -eu
@@ -108,6 +109,19 @@ $(cat "${ADMIN_KEYS_FILE}")"
     if [ -z "${PINVAULT_SERVER_SRC:-}" ]; then
         printf '%s' "${PINVAULT_REF:-}" | grep -Eq '^[0-9a-f]{40}$' || fail "üretim profili: PINVAULT_REF='${PINVAULT_REF:-}' 40 haneli bir commit SHA'sı değil ve PINVAULT_SERVER_SRC boş. Dal ya da etiket adı zamanla başka bir kodu gösterebilir (./scripts/setup.sh --production --server-ref <commit SHA>)."
     fi
+    #    İmaj PINVAULT_SERVER_CONTEXT'ten derlendi (docker-compose.production.yml):
+    #    .env'de PINVAULT_REF ya da PINVAULT_SERVER_SRC elle değiştirilip setup.sh
+    #    yeniden çalıştırılmadıysa derlenen kod denetlenen kod değildir.
+    context_matches=no
+    if [ -n "${PINVAULT_SERVER_SRC:-}" ]; then
+        [ "${PINVAULT_SERVER_CONTEXT:-}" = "${PINVAULT_SERVER_SRC}" ] && context_matches=yes
+    else
+        # Depo adresi serbest; commit SHA'sı (yukarıda 40 hane denetlendi) birebir.
+        case "${PINVAULT_SERVER_CONTEXT:-}" in
+            *"#${PINVAULT_REF}:demo-server") context_matches=yes ;;
+        esac
+    fi
+    [ "${context_matches}" = yes ] || fail "üretim profili: imaj '${PINVAULT_SERVER_CONTEXT:-}' kaynağından derlendi ama .env PINVAULT_REF='${PINVAULT_REF:-}' / PINVAULT_SERVER_SRC='${PINVAULT_SERVER_SRC:-}' diyor. ./scripts/setup.sh --production yeniden çalıştır, sonra docker compose up -d --build."
 
     # 9. Donanım belgesi iptal listesi: dosya yoksa sunucu zaten açılmaz; nedeni burada söylenir.
     if [ -n "${ATTESTATION_REVOKED_SERIALS_FILE:-}" ] && [ ! -f "${ATTESTATION_REVOKED_SERIALS_FILE}" ]; then
