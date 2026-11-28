@@ -461,6 +461,7 @@ function renderPendingChange(cr) {
         <div class="cr-actions">
           <button class="btn btn-secondary btn-sm" data-action="toggleChangeDetail" data-arg0="${esc(id)}">${t('crDetails')} <span class="cr-caret">${open ? '&#x25B4;' : '&#x25BE;'}</span></button>
           ${approved ? crStatusBadge('approved') : `<span title="${esc(block)}"><button class="btn btn-success btn-sm" data-action="approveChange" data-arg0="${esc(id)}"${block ? ` disabled title="${esc(block)}"` : ''}>${t('approve')}</button></span>`}
+          ${approved && own ? `<button class="btn btn-primary btn-sm" data-action="runApprovedChange" data-arg0="${esc(id)}">${t('crRun')}</button>` : ''}
           <button class="btn btn-danger btn-sm" data-action="rejectChange" data-arg0="${esc(id)}">${own ? t('withdraw') : t('reject')}</button>
         </div>
       </div>
@@ -473,7 +474,7 @@ function renderPendingChange(cr) {
         ${live}
       </div>
       <div class="cr-meta"><span class="mono">${esc(cr.method)} ${esc(cr.path)}${cr.query ? '?' + esc(cr.query) : ''}</span></div>
-      ${approved ? `<div class="notice notice-info">${esc(t('crApprovedWaiting', (cr.approvedBy || []).join(', '), cr.requestedBy))}</div>` : ''}
+      ${approved ? `<div class="notice notice-info">${esc(own ? t('crApprovedRunYours', (cr.approvedBy || []).join(', ')) : t('crApprovedWaiting', (cr.approvedBy || []).join(', '), cr.requestedBy))}</div>` : ''}
       <div class="cr-detail" id="cr-detail-${esc(id)}" style="${open ? '' : 'display:none'}">${renderChangeDetail(cr, d)}</div>
     </div>`;
 }
@@ -613,6 +614,62 @@ function planConfirmText(cr) {
   return '\n\n' + groups.map(([title, rows]) => oneLine(title) + ':\n' +
     rows.filter(r => r && r[1] !== undefined && r[1] !== null && r[1] !== '')
       .map(([label, value]) => `  ${oneLine(label)}: ${oneLine(value)}`).join('\n')).join('\n\n');
+}
+
+/**
+ * Run button of an approved request whose answer carries a secret (client
+ * P12, enrollment token or code, vault token, PinVault-Token secrets). The
+ * server hands the stored request back to its requester only; it is sent
+ * again exactly as stored, so the approval gate spends the approval and the
+ * answer comes to this browser alone — what repeating the action by hand did,
+ * without having to type the same values again.
+ */
+async function runApprovedChange(id) {
+  if (!confirm(t('crRunConfirm', id))) return;
+  try {
+    const storedRes = await apiFetch(`/api/v1/change-requests/${encodeURIComponent(id)}/request`, { quiet: true });
+    const stored = await storedRes.json().catch(() => ({}));
+    if (!storedRes.ok) {
+      toast(stored.error || `${t('error')} (HTTP ${storedRes.status})`, 'error', 6000);
+      return renderApprovalsSection();
+    }
+    const bytes = Uint8Array.from(atob(stored.bodyBase64 || ''), c => c.charCodeAt(0));
+    const headers = {};
+    if (stored.contentType) headers['Content-Type'] = stored.contentType;
+    // What the original form sends besides the body: the P12 comes with a one-off password.
+    if (stored.operation === 'client_cert_generate') headers['X-PinVault-Features'] = 'p12password';
+    const method = (stored.method || 'GET').toUpperCase();
+    const url = stored.path + (stored.query ? '?' + stored.query : '');
+    const res = await apiFetch(url, { method, headers, body: method === 'GET' || method === 'HEAD' ? undefined : bytes });
+    // 202: the gate did not find the approval (spent or expired meanwhile) and filed a new request.
+    if (res.status === 202) return renderApprovalsSection();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      toast(data.message || data.error || `${t('error')} (HTTP ${res.status})`, 'error', 6000);
+      return renderApprovalsSection();
+    }
+    const sentJson = () => { try { return JSON.parse(new TextDecoder().decode(bytes)); } catch (_) { return {}; } };
+    switch (stored.operation) {
+      case 'client_cert_generate': await deliverClientCert(res, sentJson().clientId || 'client'); break;
+      case 'enrollment_token': await deliverEnrollmentToken(await res.json()); break;
+      case 'vault_token_issue': await deliverVaultToken(await res.json()); break;
+      case 'enrollment_policy_create':
+        deliverPolicyCode(await res.json());
+        // The code and its QR are drawn by the mTLS view; brought into sight once it is there.
+        showSection('mtls');
+        for (let i = 0; i < 30; i++) {
+          const box = document.getElementById('policy-code-box');
+          if (box) { box.scrollIntoView({ block: 'center' }); break; }
+          await new Promise(r => setTimeout(r, 100));
+        }
+        return;
+      case 'attestation_token_secrets': deliverTokenSecrets(await res.json()); break;
+      default: toast(t('changeApplied', id), 'success');
+    }
+    if (currentSection === 'approvals') renderApprovalsSection();
+  } catch (e) {
+    toast(t('error'), 'error');
+  }
 }
 
 async function approveChange(id) {

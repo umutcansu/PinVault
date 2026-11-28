@@ -786,13 +786,23 @@ async function loadTokenSecrets() {
       show(`<div class="empty-msg">${esc(res.status === 404 ? t('attNotServed') : t('tokenSecretsLoadError', res.status))}</div>`);
       return;
     }
-    const list = Array.isArray(data) ? data : (data && (data.secrets || data.items)) || [];
-    _tokenSecrets = (Array.isArray(list) ? list : []).map(tokenSecretEntry);
-    _tokenSecretRevealed.clear();
+    setTokenSecrets(data);
     show(renderTokenSecretsTable());
   } catch (e) {
     show(`<div class="empty-msg">${esc(t('error'))}</div>`);
   }
+}
+
+function setTokenSecrets(data) {
+  const list = Array.isArray(data) ? data : (data && (data.secrets || data.items)) || [];
+  _tokenSecrets = (Array.isArray(list) ? list : []).map(tokenSecretEntry);
+  _tokenSecretRevealed.clear();
+}
+
+/** The Run button of an approved secret read (app-governance.js): the table in a dialog, until it is closed. */
+function deliverTokenSecrets(data) {
+  setTokenSecrets(data);
+  pvResultDialog(t('tokenSecretsTitle'), `<div id="token-secrets-body">${renderTokenSecretsTable()}</div>`);
 }
 
 function renderTokenSecretsTable() {

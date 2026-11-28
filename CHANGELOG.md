@@ -24,6 +24,17 @@
   override with `?liveCheckOverride=<reason>` where allowed), and no change request is
   made. Warn mode and an override still create the request with the failed check on
   the card. The check at apply time stays: the host can change before the approval.
+- **A Run button for approved requests whose answer is a secret.** Client P12s,
+  enrollment tokens and codes, vault tokens and the PinVault-Token secrets are not
+  run at approval (the approver must not see the secret); the requester had to go
+  back to the form and type exactly the same values again, and one character off
+  filed a new request. `GET /api/v1/change-requests/{id}/request` now hands the
+  stored request (method, path, query, Content-Type, body as base64) to its requester
+  only, while it is approved and not yet run (`409` for anyone else, `no-store`).
+  The dashboard's approval card shows **Run** to the requester, sends that request
+  again byte for byte and shows the answer as the form would (P12 download and
+  one-off password, token, code with its QR, secrets table). Nothing new runs
+  anything: the request goes through the same gate as a repeat by hand, once.
 
 ### Sample host
 

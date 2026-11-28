@@ -85,7 +85,7 @@ const _actionHandlers = {
   updateEditHash, removeEditHashEdit, removeEditHashInline, addEditHashEdit,
   addEditHashInline, setVaultEnabledChange, pagSizeChange, setVaultUploadMode, updateEncDesc,
   // Governance (identity, approvals, audit log, live check, signing keys)
-  switchAdminKey, setApprovalsTab, refreshApprovals, toggleChangeDetail, approveChange, rejectChange,
+  switchAdminKey, setApprovalsTab, refreshApprovals, toggleChangeDetail, approveChange, rejectChange, runApprovedChange,
   setAuditActionFilter, toggleAuditDetail, verifyAuditChain, sendTestNotification, refreshAudit,
   uploadKeyset, liveCheckPins,
   // Enrollment policies (one code, many devices) and device approvals

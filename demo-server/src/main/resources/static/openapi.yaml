@@ -5847,6 +5847,59 @@ paths:
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
 
+  /api/v1/change-requests/{id}/request:
+    get:
+      tags: [governance]
+      operationId: getApprovedChangeRequestForRun
+      summary: The stored request of an approved requester-run change, for its requester
+      description: |
+        For an operation whose answer carries a secret (client P12, enrollment token or
+        code, vault token, PinVault-Token secrets): once approved, it runs when its
+        requester sends the very same request again. This returns that request —
+        method, path, query, Content-Type and the body as base64 — to the requester
+        only, while it is approved and not yet run, so the dashboard's Run button can
+        send it again byte for byte. Nothing runs here; the answer is `no-store`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ChangeRequestIdPath'
+      responses:
+        '200':
+          description: The stored request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, operation, method, path, query, contentType, bodyBase64]
+                properties:
+                  id: { type: integer, format: int64 }
+                  operation: { type: string, example: enrollment_token }
+                  method: { type: string, example: POST }
+                  path: { type: string, example: /api/v1/enrollment-tokens/generate }
+                  query: { type: string }
+                  contentType: { type: string, example: application/json }
+                  bodyBase64: { type: string, description: 'The body exactly as stored.' }
+        '400':
+          description: '`id` is not a number.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: No such change request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Not the caller's request, not a requester-run operation, or not approved (pending, already run, expired, rejected).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
   /api/v1/change-requests/{id}/approve:
     post:
       tags: [governance]

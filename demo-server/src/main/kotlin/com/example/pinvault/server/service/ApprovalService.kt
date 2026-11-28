@@ -377,6 +377,44 @@ class ApprovalService(
         return if (store.claimApproved(match.id, match.approvedBy.lastOrNull(), Instant.now().toString())) match else null
     }
 
+    /** An approved request as it was stored, for its requester to send again ([approvedRequest]). */
+    @kotlinx.serialization.Serializable
+    data class StoredRequest(
+        val id: Long,
+        val operation: String,
+        val method: String,
+        val path: String,
+        val query: String,
+        val contentType: String,
+        /** The body exactly as stored, base64: [claim] compares bytes. */
+        val bodyBase64: String
+    )
+
+    /**
+     * The approved, not yet run request [id], for its requester alone — what
+     * the dashboard's Run button sends again, byte for byte, so that [claim]
+     * spends it. Nothing here runs anything: the run is the same request
+     * through the same gate as when the requester repeats it by hand. The body
+     * holds what the requester typed (a client id, a policy), never the secret
+     * the run answers with.
+     */
+    fun approvedRequest(id: Long, requester: String): StoredRequest {
+        expireOverdue()
+        val cr = store.get(id) ?: throw Refused(HttpStatusCode.NotFound, "Change request #$id not found")
+        // 409, not 403: the dashboard treats 401/403 as "wrong key" and prompts for another.
+        if (cr.requestedBy != requester) {
+            throw Refused(HttpStatusCode.Conflict, "Only ${cr.requestedBy}, who requested #$id, can run it.")
+        }
+        val op = operationOf(cr)
+        if (op !in PinAffectingRoutes.requesterRun) {
+            throw Refused(HttpStatusCode.Conflict, "#$id runs when it is approved; there is nothing for its requester to run.")
+        }
+        if (cr.status != "approved") throw Refused(HttpStatusCode.Conflict, "Change request #$id is ${cr.status}")
+        val body = store.body(id) ?: ByteArray(0)
+        return StoredRequest(id, op!!, cr.method, cr.path, cr.query, cr.contentType,
+            java.util.Base64.getEncoder().encodeToString(body))
+    }
+
     /** Records how a claimed request ended (see [claim]); its answer is not kept. */
     fun finishRun(cr: ChangeRequest, status: Int) {
         store.recordRun(cr.id, status)

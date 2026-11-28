@@ -49,6 +49,43 @@ function clearApiKey() {
     try { sessionStorage.removeItem(API_KEY_STORE); localStorage.removeItem(API_KEY_STORE); } catch (_) { /* nothing stored */ }
 }
 
+// ── Result dialog (a one-time answer shown until it is closed) ───────
+// [html] is markup the caller built with esc() for every value. Closing it
+// removes the element, so the answer does not stay in the page.
+function pvResultDialog(title, html) {
+    document.getElementById('pv-result-dialog')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'pv-result-dialog';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#1e293b;border:1px solid #334155;border-radius:12px;padding:20px;max-width:760px;width:100%;max-height:85vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5);';
+    const h = document.createElement('div');
+    h.textContent = title || '';
+    h.style.cssText = 'font-size:15px;font-weight:600;color:#f1f5f9;margin-bottom:12px;';
+    box.appendChild(h);
+    const body = document.createElement('div');
+    body.innerHTML = html;
+    box.appendChild(body);
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:flex-end;margin-top:16px;';
+    const close = document.createElement('button');
+    close.id = 'pv-result-dialog-close';
+    close.type = 'button';
+    close.className = 'btn btn-primary btn-sm';
+    close.textContent = (typeof t === 'function' ? t('dialogClose') : '') || 'OK';
+    row.appendChild(close);
+    box.appendChild(row);
+    overlay.appendChild(box);
+    const done = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') done(); };
+    close.addEventListener('click', done);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    close.focus();
+}
+
 // ── In-page input dialog (replaces window.prompt) ───────
 // window.prompt() is blocked in embedded/automated browsers (and shows a raw
 // "prompt() is not supported" error). This is a theme-matched modal that

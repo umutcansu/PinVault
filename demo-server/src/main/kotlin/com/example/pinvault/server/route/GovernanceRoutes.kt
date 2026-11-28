@@ -103,6 +103,22 @@ fun Route.governanceRoutes(
         call.respond(cr)
     }
 
+    // An approved request whose answer carries a secret (requester-run): its
+    // stored method, path, query and body, to its requester only. The
+    // dashboard's Run button sends exactly this again; the approval gate then
+    // spends the approval and the answer goes to that browser alone.
+    get("/api/v1/change-requests/{id}/request") {
+        val id = call.pathParameters["id"]?.toLongOrNull()
+            ?: return@get call.respond(HttpStatusCode.BadRequest, mapOf("error" to "id must be a number"))
+        try {
+            val stored = approvals.approvedRequest(id, call.adminName())
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respond(stored)
+        } catch (e: ApprovalService.Refused) {
+            call.respond(e.status, mapOf("error" to (e.message ?: "refused")))
+        }
+    }
+
     post("/api/v1/change-requests/{id}/approve") {
         val id = call.pathParameters["id"]?.toLongOrNull()
             ?: return@post call.respond(HttpStatusCode.BadRequest, mapOf("error" to "id must be a number"))

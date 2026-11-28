@@ -573,19 +573,27 @@ async function generateClientCert(e) {
       toast(data.message || data.error || t('error'), 'error');
       return;
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = clientId + '.p12'; a.click();
-    URL.revokeObjectURL(url);
-    const p12Password = res.headers.get('X-P12-Password');
-    if (p12Password) {
-      // Shown once: the server keeps no copy.
-      await pvInputDialog({ title: t('p12OneOffPasswordTitle'), message: t('p12OneOffPassword'), value: p12Password, okLabel: 'OK' });
-    }
-    toast(t('certGenerated'), 'success');
+    await deliverClientCert(res, clientId);
     refreshMtlsView();
   } catch (err) { toast(t('error'), 'error'); }
+}
+
+/**
+ * The answer of `POST /api/v1/client-certs/generate`: the P12 is saved and its
+ * one-off password shown once (the server keeps no copy). Also the Run button
+ * of an approved request (app-governance.js).
+ */
+async function deliverClientCert(res, clientId) {
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = clientId + '.p12'; a.click();
+  URL.revokeObjectURL(url);
+  const p12Password = res.headers.get('X-P12-Password');
+  if (p12Password) {
+    await pvInputDialog({ title: t('p12OneOffPasswordTitle'), message: t('p12OneOffPassword'), value: p12Password, okLabel: 'OK' });
+  }
+  toast(t('certGenerated'), 'success');
 }
 
 async function uploadClientCert() {
@@ -655,13 +663,17 @@ async function generateEnrollmentToken(e) {
     if (res.status === 202) return;
     const data = await res.json();
     if (!res.ok) { toast(data.message || data.error || t('error'), 'error'); return; }
-    // Sunucu artık yalnızca SHA-256 hash saklıyor — düz metin SADECE burada,
-    // bir kez görünüyor. Vault token akışıyla aynı desen: panoya kopyala +
-    // kapatılana kadar ekranda kalan bir dialog.
-    navigator.clipboard?.writeText(data.token).catch(() => {});
-    alert(t('enrollTokenGeneratedAlert', data.token));
+    deliverEnrollmentToken(data);
     loadEnrollmentTokens();
   } catch (err) { toast(t('error'), 'error'); }
+}
+
+// Sunucu yalnızca SHA-256 hash saklıyor — düz metin SADECE burada, bir kez
+// görünüyor. Vault token akışıyla aynı desen: panoya kopyala + kapatılana kadar
+// ekranda kalan bir dialog. Çalıştır düğmesi de bunu kullanır.
+function deliverEnrollmentToken(data) {
+  navigator.clipboard?.writeText(data.token).catch(() => {});
+  alert(t('enrollTokenGeneratedAlert', data.token));
 }
 
 async function loadEnrollmentTokens() {
@@ -928,12 +940,17 @@ async function createEnrollmentPolicy(e) {
     if (res.status === 202) return;
     const data = await res.json();
     if (!res.ok) { toast(data.message || data.error || t('policyCreateError'), 'error'); return; }
-    // Plain text only here, once: on screen until closed, and on the clipboard.
-    lastPolicyCode = { name: data.policy.name, code: data.code };
-    navigator.clipboard?.writeText(data.code).catch(() => {});
-    toast(t('policyCreated'), 'success');
+    deliverPolicyCode(data);
     refreshMtlsView();
   } catch (err) { toast(t('policyCreateError'), 'error'); }
+}
+
+// Plain text only here, once: on screen (with its QR) until closed, and on the
+// clipboard. The box is drawn by the mTLS view; the Run button opens that view.
+function deliverPolicyCode(data) {
+  lastPolicyCode = { name: data.policy.name, code: data.code };
+  navigator.clipboard?.writeText(data.code).catch(() => {});
+  toast(t('policyCreated'), 'success');
 }
 
 function closePolicyCode() {

@@ -273,12 +273,17 @@ async function generateVaultToken(apiId, key) {
     // 202: waits for a second admin; the same click runs it once it is approved.
     if (res.status === 202) return;
     if (!res.ok) { toast(t('tokenGenError'), 'error'); return; }
-    const data = await res.json();
-    navigator.clipboard?.writeText(data.token).catch(() => {});
-    alert(t('tokenGeneratedAlert', data.token));
+    deliverVaultToken(await res.json());
     if (deviceInput) deviceInput.value = '';
     showVaultFileDetail(apiId, key);
   } catch (err) { toast(err.message, 'error'); }
+}
+
+// A vault token is shown once (the server keeps its SHA-256 only). Also the Run
+// button of an approved request (app-governance.js).
+function deliverVaultToken(data) {
+  navigator.clipboard?.writeText(data.token).catch(() => {});
+  alert(t('tokenGeneratedAlert', data.token));
 }
 
 /**
