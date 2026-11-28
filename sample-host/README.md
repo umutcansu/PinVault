@@ -384,7 +384,7 @@ export PKCS11_LIBRARY=/yol/hsm-pkcs11.so PKCS11_PIN='…'
     --admins ayse:<sha256>,mehmet:<sha256> \
     --attestation-signer <yayın imza sertifikasının SHA-256'sı>
 docker compose up -d --build
-ADMIN_KEY=<kişisel anahtar> ./scripts/provision.sh    # pin yazmaları ikinci yöneticinin onayını bekler (dashboard → Onaylar)
+ADMIN_KEY=<kişisel anahtar> ./scripts/provision.sh    # yazmalar onaya düşer: başka yönetici onaylar (dashboard → Onaylar), sonra bu satır yeniden çalıştırılır
 ./scripts/smoke-test.sh
 ./scripts/client-config.sh --properties > ../sample-client/sample-host.properties
 ```

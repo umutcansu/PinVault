@@ -5,11 +5,14 @@
 #
 #   1. mTLS Config API: container :8092, dışarıda HOST_MTLS_PORT (varsayılan 6652).
 #      İstemci sertifikası olmadan TLS el sıkışmasını kabul etmez.
-#   2. Varsayılan Config API'de host'un kendi LAN IP'si için pin kaydı.
-#      Uygulamanın mTLS testi bu IP'ye pinli bağlanır.
+#   2. Varsayılan Config API'de host'un kendi LAN IP'si ve (PUBLIC_HOST doluysa)
+#      telefonların bağlandığı ad için pin kaydı. Uygulama bu adrese pinli bağlanır.
+#
+# Üretim profilinde (iki kişi onayı) yazmalar onaya düşer: betik onay numaralarını
+# söyler; onaylandıktan sonra yeniden çalıştırılır ve açık bir isteği ikinci kez açmaz.
 #
 # Gereksinimler: curl, jq
-# Kullanım: ./scripts/provision.sh
+# Kullanım: ./scripts/provision.sh   (üretim: ADMIN_KEY=<kişisel anahtar> ./scripts/provision.sh)
 
 set -euo pipefail
 
@@ -37,41 +40,102 @@ for _ in $(seq 1 60); do
 done
 curl -fsS "${HTTP}/health" >/dev/null 2>&1 || { echo "Host yanıt vermiyor: ${HTTP}" >&2; exit 1; }
 
-# ── 1. mTLS Config API ──────────────────────────────────────────────────────
-if api "${HTTP}/api/v1/all-configs" | jq -e --arg id "${MTLS_ID}" 'any(.[]; .id == $id and .running)' >/dev/null; then
-    echo ">> mTLS Config API zaten çalışıyor (${MTLS_ID})"
-else
-    # mTLS dinleyicisi bir truststore ister; sunucu onu ilk istemci
-    # sertifikasıyla oluşturur. Tohum sertifikanın P12'si hemen atılır, yani
-    # bu sertifikayla kimse bağlanamaz.
-    if [ "$(api "${HTTP}/api/v1/client-certs" | jq 'length')" = "0" ]; then
-        api -X POST -H 'Content-Type: application/json' -H 'X-PinVault-Features: p12password' \
-            -d '{"clientId":"truststore-seed"}' \
-            "${HTTP}/api/v1/client-certs/generate" -o /dev/null
-        echo ">> Truststore oluşturuldu (truststore-seed)"
-    fi
-    api -X POST -H 'Content-Type: application/json' \
-        -d "{\"id\":\"${MTLS_ID}\",\"port\":${MTLS_CONTAINER_PORT},\"mode\":\"mtls\"}" \
-        "${HTTP}/api/v1/config-apis/start" >/dev/null
-    echo ">> mTLS Config API başlatıldı (${MTLS_ID}, dışarıda :${HOST_MTLS_PORT:-6652})"
+# Üretim profilinde (iki kişi onayı) yazmalar onay bekler; istek kişisel bir
+# anahtarla yapılmalı (paylaşılan API_KEY ile kapı istekleri reddeder).
+if is_production && [ -z "${ADMIN_KEY:-}" ]; then
+    echo "!! Üretim profili: provision.sh kişisel yönetici anahtarıyla çalışır: ADMIN_KEY=… ./scripts/provision.sh" >&2
+    exit 2
 fi
 
-# ── 2. Host'un kendi IP'si için pin kaydı ───────────────────────────────────
+# Onay bekleyen (ya da onaylanıp çalıştırılmayı bekleyen) istekler. Yeniden
+# çalıştırınca aynı istek ikinci kez açılmaz.
+PENDING=()
+OPEN_REQUESTS="$(api "${HTTP}/api/v1/change-requests?status=open" 2>/dev/null || echo '[]')"
+# $1 = yol, $2 = Config API (boş = hangisi olursa), $3 = özette geçmesi gereken adlar (JSON dizi, isteğe bağlı)
+open_request() {
+    echo "${OPEN_REQUESTS}" | jq -r --arg p "$1" --arg s "$2" --argjson names "${3:-[]}" \
+        'first(.[] | select(.path == $p and ($s == "" or .configApiId == $s) and (.summary as $sum | all($names[]; . as $n | $sum | contains($n)))) | .id) // empty' 2>/dev/null || true
+}
+# Kapılı bir yazma: 202 = onaya düştü (numarası PENDING'e), 2xx = yapıldı, başka = durur.
+# $1 = ne yapıldığı (mesaj için), geri kalanı curl seçenekleri.
+gated_write() {
+    local what="$1"; shift
+    local out status cr
+    out="$(mktemp)"
+    status="$(curl_with_key "${KEY}" -sS -o "${out}" -w '%{http_code}' "$@")" || status=000
+    case "${status}" in
+        202)
+            cr="$(jq -r '.changeRequestId // "?"' "${out}" 2>/dev/null || echo '?')"
+            PENDING+=("#${cr}")
+            echo ">> ${what}: onaya düştü (#${cr}); başka bir yönetici Dashboard → Onaylar'dan onaylayınca sunucu kendisi uygular"
+            ;;
+        2[0-9][0-9]) echo ">> ${what}: yapıldı" ;;
+        *)
+            echo "!! ${what}: olmadı (HTTP ${status}): $(jq -r '.error // .message // empty' "${out}" 2>/dev/null || cat "${out}")" >&2
+            rm -f "${out}"
+            exit 1
+            ;;
+    esac
+    rm -f "${out}"
+}
+
+# ── 1. mTLS Config API ──────────────────────────────────────────────────────
+# İstemci sertifikalarını imzalayan CA'yı sunucu her açılışta truststore'a koyar;
+# mTLS dinleyicisi için başka bir şey gerekmez.
+MTLS_READY=0
+if api "${HTTP}/api/v1/all-configs" | jq -e --arg id "${MTLS_ID}" 'any(.[]; .id == $id and .running)' >/dev/null; then
+    echo ">> mTLS Config API zaten çalışıyor (${MTLS_ID})"
+    MTLS_READY=1
+elif cr="$(open_request /api/v1/config-apis/start "${MTLS_ID}")" && [ -n "${cr}" ]; then
+    PENDING+=("#${cr}")
+    echo ">> mTLS Config API başlatma isteği zaten onay bekliyor (#${cr}): Dashboard → Onaylar"
+else
+    gated_write "mTLS Config API başlatma (${MTLS_ID}, dışarıda :${HOST_MTLS_PORT:-6652})" \
+        -X POST -H 'Content-Type: application/json' \
+        -d "{\"id\":\"${MTLS_ID}\",\"port\":${MTLS_CONTAINER_PORT},\"mode\":\"mtls\"}" \
+        "${HTTP}/api/v1/config-apis/start"
+    [ "${#PENDING[@]}" -eq 0 ] && MTLS_READY=1
+fi
+
+# ── 2. Host'un kendi adresleri için pin kaydı ──────────────────────────────
+# LAN IP'si ve telefonlar bir adla bağlanıyorsa o ad (PUBLIC_HOST). İkisi tek
+# istekte yazılır: iki kişi onayında ayrı istekler birbirinin kaydını geri alırdı.
 PINS="$(host_pins)" || true
 [ -n "${PINS}" ] || { echo "Sunucu pin'leri okunamadı (data/certs/demo-server.pins) — host ayakta mı?" >&2; exit 1; }
 PRIMARY="$(printf '%s\n' "${PINS}" | sed -n 1p)"
 BACKUP="$(printf '%s\n' "${PINS}" | sed -n 2p)"
+OWN_HOSTS="$(jq -cn --arg ip "${IP}" --arg name "${PUBLIC_HOST:-}" '[$ip] + (if $name == "" then [] else [$name] end)')"
 cfg="$(curl -fsS "${HTTP}/api/v1/certificate-config?signed=false")"
+# Doğru pin'lerle kayıtlı olmayanlar.
+missing="$(echo "${cfg}" | jq -c --argjson hs "${OWN_HOSTS}" --arg p "${PRIMARY}" --arg b "${BACKUP}" \
+    '. as $c | [$hs[] | select(. as $h | ($c.pins | any(.hostname == $h and .sha256 == [$p, $b])) | not)]')"
+names="$(echo "${missing}" | jq -r 'join(", ")')"
 
-if echo "${cfg}" | jq -e --arg h "${IP}" --arg p "${PRIMARY}" --arg b "${BACKUP}" \
-        'any(.pins[]; .hostname == $h and .sha256 == [$p, $b])' >/dev/null; then
-    echo ">> ${IP} zaten doğru pin'lerle kayıtlı"
+if [ "${missing}" = "[]" ]; then
+    echo ">> $(echo "${OWN_HOSTS}" | jq -r 'join(", ")') zaten doğru pin'lerle kayıtlı"
+elif cr="$(open_request /api/v1/certificate-config "" "${missing}")" && [ -n "${cr}" ]; then
+    PENDING+=("#${cr}")
+    echo ">> ${names} için pin kaydı zaten onay bekliyor (#${cr}): Dashboard → Onaylar"
 else
-    body="$(echo "${cfg}" | jq --arg h "${IP}" --arg p "${PRIMARY}" --arg b "${BACKUP}" '
+    # Önce canlı kontrolün deneme çalıştırması: sunucu bu pin'leri yayımlamadan
+    # önce host'un şu an sunduğu sertifikayla karşılaştırır; tutmazsa burada söylenir.
+    entries="$(jq -cn --argjson hs "${missing}" --arg p "${PRIMARY}" --arg b "${BACKUP}" '[$hs[] | {hostname: ., sha256: [$p, $b]}]')"
+    live="$(api -X POST -H 'Content-Type: application/json' -d "{\"pins\":${entries}}" "${HTTP}/api/v1/pins/live-check" 2>/dev/null || echo '{}')"
+    if echo "${live}" | jq -e '.passed == false' >/dev/null 2>&1; then
+        reason="$(echo "${live}" | jq -r '[.checks[] | select(.matched | not) | "\(.hostname): \(.error // "sunulan sertifika yeni pin setinde yok")"] | join("; ")')"
+        # Kip sunucunun o anki ayarı (panelden de değişebilir), .env değil.
+        if [ "$(echo "${live}" | jq -r .mode)" = "enforce" ]; then
+            echo "!! ${names} için canlı sertifika kontrolü geçmedi: ${reason}" >&2
+            echo "!! PIN_LIVE_CHECK=enforce: sunucu bu pin kaydını reddeder. .env'de LIVE_CHECK_HOST_MAP'i ve sunucu sürümünü kontrol et." >&2
+            exit 1
+        fi
+        echo "!! Uyarı: ${names} için canlı sertifika kontrolü geçmedi: ${reason}" >&2
+    fi
+
+    body="$(echo "${cfg}" | jq --argjson hs "${missing}" --argjson es "${entries}" '
         {version: 0, forceUpdate: false,
-         pins: ([.pins[] | select(.hostname != $h)] + [{hostname: $h, sha256: [$p, $b]}])}')"
-    api -X PUT -H 'Content-Type: application/json' -d "${body}" "${HTTP}/api/v1/certificate-config" >/dev/null
-    echo ">> ${IP} için pin kaydı eklendi"
+         pins: ([.pins[] | select(.hostname as $h | $hs | index($h) | not)] + $es)}')"
+    gated_write "${names} için pin kaydı" -X PUT -H 'Content-Type: application/json' -d "${body}" "${HTTP}/api/v1/certificate-config"
 fi
 
 # ── 3. Mock hedef host'lar (TLS ve mTLS) ───────────────────────────────────
@@ -108,8 +172,13 @@ else
 fi
 
 echo ""
-echo "== Hazır =="
-echo "  mTLS Config API : https://${IP}:${HOST_MTLS_PORT:-6652}/ (istemci sertifikası zorunlu)"
+if [ "${#PENDING[@]}" -gt 0 ]; then
+    echo "== Onay bekleyenler: ${PENDING[*]} =="
+    echo "  Başka bir yönetici Dashboard → Onaylar'dan onaylasın, sonra ./scripts/provision.sh'ı yeniden çalıştır."
+else
+    echo "== Hazır =="
+fi
+[ "${MTLS_READY}" = 1 ] && echo "  mTLS Config API : https://${PUBLIC_HOST:-${IP}}:${HOST_MTLS_PORT:-6652}/ (istemci sertifikası zorunlu)"
 if ! is_production; then
     echo "  Mock TLS host   : https://mock-tls.sample:${HOST_MOCK_TLS_PORT:-6653}/health  (ad → ${IP})"
     echo "  Mock mTLS host  : https://mock-mtls.sample:${HOST_MOCK_MTLS_PORT:-6654}/health (ad → ${IP})"

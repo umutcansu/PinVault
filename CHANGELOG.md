@@ -55,6 +55,17 @@
   building upstream `main` while the operator believed it built the local checkout.
   Both are written in every profile now (the directory is checked); the fixed-commit
   rule stays production only.
+- **`provision.sh` works under two-person approval.** Every gated write (starting the
+  mTLS Config API, the host's own pin entry) reports a `202` as "waiting for approval
+  #id" instead of "done", the closing block lists what still waits instead of
+  "Hazır", and a re-run finds an open request instead of filing it again. The pin
+  step runs the live-check dry run first (stops under `enforce` when it fails, warns
+  otherwise). The `truststore-seed` client certificate is gone: the server puts the
+  client CA in the truststore at every start, and in production (`ENROLLMENT_P12=off`)
+  the seed could never be issued anyway. The production profile requires
+  `ADMIN_KEY` (a personal key); the shared key cannot request gated changes.
+  Checked end to end on a production-profile copy (evaluation signer): own IP and
+  `PUBLIC_HOST` pinned through approval, mTLS API started, smoke test 40/40.
 - **`client-config.sh` refuses a single recovery-door pin.** When the server answers
   one CA pin (or the same pin twice) it stops with a hint instead of writing it; no
   pin at all is written empty with a warning (the door is then not used).
