@@ -50,6 +50,11 @@
   `smoke-test.sh` checks the certificate for it. A running install keeps its
   certificate until it is renewed: README → "Sunucu sertifikasına alan adı" (switch to
   the stored backup key, so deployed apps keep connecting).
+- **`--server-src` and `--server-ref` work in the demo profile.** `setup.sh` accepted
+  them in every profile but wrote them only in production: a demo install went on
+  building upstream `main` while the operator believed it built the local checkout.
+  Both are written in every profile now (the directory is checked); the fixed-commit
+  rule stays production only.
 
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 

@@ -469,12 +469,21 @@ EOF
 
 # Sunucu kaynağı değişmez olmalı: ya tam bir commit SHA'sı ya da yerel dizin.
 # "main" gibi bir dal adı her derlemede başka bir kodu getirebilir.
-server_source() {
+# --server-src / --server-ref her profilde .env'e yazılır (demo compose da okur);
+# sabit kaynak şartı yalnızca üretimde (server_source).
+server_source_flags() {
     if [ -n "${ARG_SERVER_SRC}" ]; then
         no_command_substitution --server-src "${ARG_SERVER_SRC}"
+        [ -f "${ARG_SERVER_SRC}/build.gradle.kts" ] || die "--server-src bir demo-server dizini değil: ${ARG_SERVER_SRC} (sample-host dizinine göre; bu depoda ../demo-server)"
         set_env PINVAULT_SERVER_SRC "${ARG_SERVER_SRC}"
     fi
-    if [ -n "${ARG_SERVER_REF}" ]; then set_env PINVAULT_REF "${ARG_SERVER_REF}"; fi
+    if [ -n "${ARG_SERVER_REF}" ]; then
+        no_command_substitution --server-ref "${ARG_SERVER_REF}"
+        set_env PINVAULT_REF "${ARG_SERVER_REF}"
+    fi
+}
+
+server_source() {
     local src ref
     src="$(get_env PINVAULT_SERVER_SRC)"
     ref="$(get_env PINVAULT_REF)"
@@ -781,6 +790,7 @@ has_local_signer() {
     printf '%s' "${list}" | tr ',' '\n' | tr -d ' ' | grep -qx 'local'
 }
 
+server_source_flags
 if [ "${PRODUCTION}" = 1 ]; then
     production_profile
 fi
@@ -805,7 +815,8 @@ echo ""
 echo "== Hazır =="
 echo "  .env          : API_KEY, KEYSTORE_PASSWORD, VAULT_AT_REST_PASSWORD ve SIGNING_KEY_PASSWORD dolu, HOST_LAN_IP=$(get_env HOST_LAN_IP)"
 echo "  Sertifika alma: FETCH_ALLOW_PRIVATE_TARGETS=$(get_env FETCH_ALLOW_PRIVATE_TARGETS)$([ "$(get_env FETCH_ALLOW_PRIVATE_TARGETS)" = true ] && printf ' (bu makine ve yerel ağ dahil)' || printf ' (boş: yalnızca internetteki adresler)')"
-echo "  Sunucu kaynağı: ${server_src:-upstream git @ $(get_env PINVAULT_REF)}"
+server_ref="$(get_env PINVAULT_REF)"
+echo "  Sunucu kaynağı: ${server_src:-upstream git @ ${server_ref:-main}}"
 echo "  Signing key   : ${signing_key_note}"
 echo ""
 echo "Sıradaki adımlar:"

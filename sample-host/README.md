@@ -62,6 +62,8 @@ Image, `demo-server` kaynağını `pinvault-server` adlı build context'inden al
 | `PINVAULT_SERVER_SRC` boş (varsayılan) | Upstream git: `PINVAULT_REPO` @ `PINVAULT_REF` |
 | `PINVAULT_SERVER_SRC=../demo-server` | Bu depodaki `demo-server/`, yayınlanmamış değişiklikler dahil |
 
+`./scripts/setup.sh --server-src ../demo-server` ya da `--server-ref <dal, etiket ya da commit>` bunları her profilde `.env`'e yazar (dizin denetlenir). Üretim profili ayrıca dal ve etiket adını reddeder (40 haneli commit SHA'sı ister). Upstream'e dönmek için `.env`'deki `PINVAULT_SERVER_SRC` satırını sil.
+
 Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizindeki çalışma verisi (`pinvault.db`, `certs/`, `signing-key.pem`, `build/`) image'a girmez; yalnızca `settings.gradle.kts`, `build.gradle.kts` ve `src/` kopyalanır.
 
 ## Portlar
