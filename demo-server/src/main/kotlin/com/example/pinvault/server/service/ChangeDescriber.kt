@@ -175,7 +175,7 @@ class ChangeDescriber(
                     }
                 })
                 val diff = PinDiff.of(current, versioned)
-                val live = if (liveGate.enabled) liveGate.check(current, versioned) else null
+                val live = liveGateOrRefuse(input, scope, current, versioned)
                 Description(
                     configApiId = scope,
                     summary = "$scope: " + diff.summary().ifEmpty { "no pin change" },
@@ -215,7 +215,7 @@ class ChangeDescriber(
                     throw ApprovalService.Refused(HttpStatusCode.BadRequest, errors.take(5).joinToString("; "))
                 }
                 val diff = PinDiff.of(current, planned)
-                val live = if (liveGate.enabled) liveGate.check(current, planned) else null
+                val live = liveGateOrRefuse(input, snap.configApiId, current, planned)
                 Description(
                     configApiId = snap.configApiId,
                     summary = "${snap.configApiId}: restore ${host?.let { ApprovalService.plainText(it, 120) } ?: "the pin set"} from snapshot ${snap.id} (${snap.takenAt.take(19)}, by ${snap.actor}) — " +
@@ -599,6 +599,29 @@ class ChangeDescriber(
      * (SPKI hashes), the certificate's subject and validity and the Config
      * APIs whose published pins change; the approval installs this plan.
      */
+    /**
+     * The live gate, as the handler will run it ([liveGateDecision], override
+     * reason from the query): a change it would refuse is refused NOW, with the
+     * pin editor's 422, rather than after someone approved it. Null when the
+     * gate is off; otherwise the result the card shows (passed, warn, overridden).
+     */
+    private fun liveGateOrRefuse(input: ChangeInput, scope: String, current: PinConfig?, updated: PinConfig): LiveCertificateGate.Result? {
+        val decision = liveGateDecision(liveGate, current, updated, ExactQuery.parse(input.query)["liveCheckOverride"])
+        val live = decision.result
+        if (decision.blocked && live != null) {
+            audit?.record("live_check_blocked", live.describe(), scope, live.failures().joinToString(",") { it.hostname },
+                Json.encodeToJsonElement(LiveCertificateGate.Result.serializer(), live), actor = input.requestedBy.ifEmpty { "unknown" })
+            throw ApprovalService.Refused(
+                HttpStatusCode.UnprocessableEntity, "Live certificate check failed: ${live.describe()}",
+                Json.encodeToJsonElement(
+                    LiveCheckRejection.serializer(),
+                    LiveCheckRejection("Live certificate check failed: ${live.describe()}", live, liveGate.allowOverride)
+                ).jsonObject
+            )
+        }
+        return live
+    }
+
     private fun describeCertificate(input: ChangeInput, kind: CertChangePlanner.Kind, scope: String, detail: JsonObject): Description {
         val hostInPath = if (kind.host && !kind.adds) PinAffectingRoutes.hostOf(input.path) else null
         val plan = try {
@@ -628,21 +651,7 @@ class ChangeDescriber(
         val updated = if (kind.adds) current.copy(pins = current.pins + HostPin(host, plan.pins, version = 1))
         else current.copy(pins = current.pins.map { if (it.hostname == host) it.copy(sha256 = plan.pins, version = it.version + 1) else it })
 
-        // The live gate, as the handler will run it — refused now rather than
-        // after someone approved it. An override reason travels in the query.
-        val decision = liveGateDecision(liveGate, current, updated, ExactQuery.parse(input.query)["liveCheckOverride"])
-        val live = decision.result
-        if (decision.blocked && live != null) {
-            audit?.record("live_check_blocked", live.describe(), gateScope, live.failures().joinToString(",") { it.hostname },
-                Json.encodeToJsonElement(LiveCertificateGate.Result.serializer(), live), actor = input.requestedBy.ifEmpty { "unknown" })
-            throw ApprovalService.Refused(
-                HttpStatusCode.UnprocessableEntity, "Live certificate check failed: ${live.describe()}",
-                Json.encodeToJsonElement(
-                    LiveCheckRejection.serializer(),
-                    LiveCheckRejection("Live certificate check failed: ${live.describe()}", live, liveGate.allowOverride)
-                ).jsonObject
-            )
-        }
+        val live = liveGateOrRefuse(input, gateScope, current, updated)
 
         val extra = buildMap<String, JsonElement> {
             put("certificate", plan.publicJson())

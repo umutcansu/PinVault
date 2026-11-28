@@ -15,6 +15,15 @@
   stay refused, the name is still resolved once, and the map is read from the
   environment only (not a dashboard setting); an admin can pick an entry by its exact
   name, never change where it points. Names that are not mapped are filtered as before.
+- **Pin edits and restores under approval are live-checked when requested.** With
+  `PIN_CHANGE_APPROVALS=2`, `PUT /api/v1/certificate-config`,
+  `POST /api/v1/config/{id}/update` and `POST /api/v1/pin-snapshots/{id}/restore` only
+  put the live check's result on the approval card; a set the gate refuses in
+  `enforce` was approved and then failed with 422. They now answer the same 422 the
+  host certificate routes and the pin editor give (`live_check_blocked` audited,
+  override with `?liveCheckOverride=<reason>` where allowed), and no change request is
+  made. Warn mode and an override still create the request with the failed check on
+  the card. The check at apply time stays: the host can change before the approval.
 
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 
