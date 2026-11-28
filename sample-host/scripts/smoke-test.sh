@@ -4,7 +4,7 @@
 #   2. İmzalı config: ECDSA imzası sunucunun GET /api/v1/signing-key ile bildirdiği anahtar(lar)la
 #      doğrulanıyor, issuedAt/expiresAt dolu ve süresi geçmemiş
 #   3. TLS: sunucu sertifikasının pin'i data/certs/demo-server.pins ile aynı,
-#      SAN listesi HOST_LAN_IP'yi içeriyor (telefonun hostname doğrulaması)
+#      SAN listesi HOST_LAN_IP'yi (ve doluysa PUBLIC_HOST'u) içeriyor (telefonun hostname doğrulaması)
 #   4. Yetki: yönetim uçları anahtarsız 401, anahtarla 200; vault yönetimi yalnızca
 #      yönetim portunda (Config API portunda anahtarla bile yok)
 #   5. ping-remote komut enjeksiyonu reddediliyor (400)
@@ -135,6 +135,14 @@ if [ -s "${tmp}/server.pem" ]; then
         else
             bad "SAN ${HOST_LAN_IP} içermiyor; telefon hostname doğrulamasında reddeder. " \
                 "data/certs/demo-server.jks ve demo-server.pins'i silip container'ı yeniden başlat."
+        fi
+    fi
+    if [ -n "${PUBLIC_HOST:-}" ]; then
+        if openssl x509 -in "${tmp}/server.pem" -noout -text | grep -qiE "DNS:${PUBLIC_HOST//./\\.}(,|$)"; then
+            ok "SAN ${PUBLIC_HOST} içeriyor"
+        else
+            bad "SAN ${PUBLIC_HOST} (PUBLIC_HOST) içermiyor; bu adla bağlanan telefon reddeder. " \
+                "README → \"Sunucu sertifikasına alan adı\" adımlarıyla sertifikayı yenile."
         fi
     fi
 else

@@ -39,6 +39,17 @@
   run `./scripts/setup.sh --production` once (it is safe to re-run) before the next
   `docker compose up -d --build`. Not removing the `:?`: without it an empty ref
   builds the default branch, and the entrypoint would only notice after the build.
+- **The server certificate can carry the name phones connect to.** The compose file
+  set `EXTRA_CERT_SANS` and `SETUP_PUBLIC_HOST` from `HOST_LAN_IP` alone, so a name
+  such as `pinvault.example.com` could only be added with an override file (and the
+  panel's "`.env`: `EXTRA_CERT_SANS=`" hint did nothing on the sample host). Now
+  `EXTRA_CERT_SANS` is the LAN IP, `PUBLIC_HOST` and the `.env`'s own
+  `EXTRA_CERT_SANS` together. `setup.sh --public-host <name>` writes `PUBLIC_HOST`
+  (and, in production, a `LIVE_CHECK_HOST_MAP` entry for it); `client-config.sh`
+  writes it as `host.ip`, `provision.sh` pins it next to the IP in one request, and
+  `smoke-test.sh` checks the certificate for it. A running install keeps its
+  certificate until it is renewed: README → "Sunucu sertifikasına alan adı" (switch to
+  the stored backup key, so deployed apps keep connecting).
 
 ## 2.12.1 — 2026-11-18 — CVE-2026-114938 (Java4Shell): the server starts with the HotSpot Base64 intrinsic off
 

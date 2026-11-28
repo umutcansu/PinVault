@@ -81,12 +81,15 @@ services:
       # Zorunlu. Yönetim uçları ve dashboard bu anahtarı ister; anonim admin kapalı.
       API_KEY: ${API_KEY:?API_KEY bos. Once ./scripts/setup.sh calistir.}
       CONFIG_TTL_SECONDS: ${CONFIG_TTL_SECONDS:-}
-      # Telefonların bu makineye bağlandığı LAN IP. Container kendi içinden bu
-      # adresi göremez; sunucu TLS sertifikası (yeniden) üretilirken SAN'a eklenir.
-      EXTRA_CERT_SANS: ${HOST_LAN_IP:-}
+      # Sunucu TLS sertifikasının SAN'ına (sertifika üretilirken ya da yenilenirken)
+      # girecek adlar: telefonların bu makineye bağlandığı LAN IP (container kendi
+      # içinden bu adresi göremez), telefonlar bir adla bağlanıyorsa o ad
+      # (PUBLIC_HOST, setup.sh --public-host) ve .env'deki EXTRA_CERT_SANS
+      # (virgülle birden çok). Boşlar ve tekrarlar sunucuda atılır.
+      EXTRA_CERT_SANS: "${HOST_LAN_IP:-},${PUBLIC_HOST:-},${EXTRA_CERT_SANS:-}"
       # Kurulum sihirbazı uygulamanın kodunu telefonun gördüğü adres ve portlarla
       # yazsın: container içindeki portlar (8081, 8092, 8083) dışarıda başka.
-      SETUP_PUBLIC_HOST: ${HOST_LAN_IP:-}
+      SETUP_PUBLIC_HOST: ${PUBLIC_HOST:-${HOST_LAN_IP:-}}
       SETUP_PUBLIC_PORTS: "8081:${HOST_HTTPS_PORT:-6651},8092:${HOST_MTLS_PORT:-6652},8083:${HOST_RECOVERY_PORT:-6656}"
       # Panelden "Şimdi yeniden başlat": süreç çıkar, Docker (restart: unless-stopped)
       # onu kaydedilen ayarlarla yeniden açar. Ayarlar data/db/server-settings.json'da.

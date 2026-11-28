@@ -92,6 +92,9 @@ done
 die() { echo "!! $*" >&2; exit 1; }
 
 IP="${HOST_LAN_IP:?HOST_LAN_IP .env içinde yok — ./scripts/setup.sh}"
+# Uygulamanın bağlandığı adres: telefonlar bir adla bağlanıyorsa o ad (PUBLIC_HOST).
+# Sunucu sertifikası bu adı SAN'ında taşımalı (README → "Sunucu sertifikasına alan adı").
+ADDR="${PUBLIC_HOST:-${IP}}"
 HTTPS_PORT="${HOST_HTTPS_PORT:-6651}"
 HTTP_PORT="${HOST_HTTP_PORT:-6650}"
 MTLS_PORT="${HOST_MTLS_PORT:-6652}"
@@ -376,7 +379,7 @@ if [ "${MODE}" = "properties" ]; then
     warn_profile
     cat <<EOF
 # sample-host değerleri; scripts/client-config.sh --properties tarafından üretildi.
-host.ip=${IP}
+host.ip=${ADDR}
 host.httpsPort=${HTTPS_PORT}
 host.mtlsPort=${MTLS_PORT}
 host.tlsScope=${TLS_SCOPE}
@@ -415,15 +418,15 @@ cat <<EOF
 
 sample-host.properties (üretmek için: ./scripts/client-config.sh --properties > ../sample-client/sample-host.properties):
 
-    host.ip=${IP}
-    host.httpsPort=${HTTPS_PORT}        # CONFIG_BASE_URL  = https://${IP}:${HTTPS_PORT}/  (config, kayıt, vault ve cihaz raporları)
-    host.mtlsPort=${MTLS_PORT}          # MTLS_BASE_URL    = https://${IP}:${MTLS_PORT}/
+    host.ip=${ADDR}
+    host.httpsPort=${HTTPS_PORT}        # CONFIG_BASE_URL  = https://${ADDR}:${HTTPS_PORT}/  (config, kayıt, vault ve cihaz raporları)
+    host.mtlsPort=${MTLS_PORT}          # MTLS_BASE_URL    = https://${ADDR}:${MTLS_PORT}/
     host.tlsScope=${TLS_SCOPE}, host.mtlsScope=${MTLS_SCOPE}   # sunucudaki Config API kimlikleri (serverScope)
     host.bootstrapPinPrimary=${PRIMARY}
     host.bootstrapPinBackup=${BACKUP}
     host.signingPublicKey=${SIGNING}
     mock.tlsPort=${MOCK_TLS_PORT}, mock.mtlsPort=${MOCK_MTLS_PORT}
-    host.recoveryPort=${RECOVERY_PORT}      # kurtarma kapısı = https://${IP}:${RECOVERY_PORT}/  (süresi dolmuş sertifikayı yeniler)
+    host.recoveryPort=${RECOVERY_PORT}      # kurtarma kapısı = https://${ADDR}:${RECOVERY_PORT}/  (süresi dolmuş sertifikayı yeniler)
     host.recoveryPins=${RECOVERY_PINS}
     host.clientCaPin=${CLIENT_CA_PIN:-(okunamadı)}   # cihaz sertifikalarını imzalayan CA (clientCaPins)
     host.signingPublicKeys=${SIGNING_KEYS}   # sunucunun imzalayıcıları + yedek anahtar(lar)

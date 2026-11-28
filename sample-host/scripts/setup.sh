@@ -11,6 +11,13 @@
 #   - HOST_LAN_IP boşsa makinenin LAN IP'sini bulur
 #   - data/signing-key.pem yoksa üretir (sunucuda yerel imzalayıcı varsa)
 #
+#   --public-host <ad>           telefonlar IP yerine bu adla bağlanır (ör.
+#                                pinvault.example.com): PUBLIC_HOST yazılır, ad sunucu
+#                                sertifikasının SAN'ına, uygulamanın adresine
+#                                (client-config.sh) ve pin kaydına (provision.sh)
+#                                girer. Var olan sertifika kendiliğinden değişmez:
+#                                README → "Sunucu sertifikasına alan adı"
+#
 # ── Üretim profili (--production) ── README → "Üretim profili"
 # Çevrimdışı özel anahtarlar (kurtarma, yedek) bu makinede ÜRETİLMEZ ve bu
 # makineye hiç gelmez. Onları BAŞKA bir makinede scripts/offline-keygen.sh
@@ -69,6 +76,7 @@ ARG_BACKUP_KEYS="${BACKUP_PUBLIC_KEYS:-}"
 ARG_SIGNERS="${CONFIG_SIGNERS:-}"
 ARG_SERVER_REF=""
 ARG_SERVER_SRC=""
+ARG_PUBLIC_HOST=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --production) PRODUCTION=1; shift ;;
@@ -88,7 +96,9 @@ while [ $# -gt 0 ]; do
         --server-ref=*) ARG_SERVER_REF="${1#--server-ref=}"; shift ;;
         --server-src) ARG_SERVER_SRC="${2:?--server-src <dizin>}"; shift 2 ;;
         --server-src=*) ARG_SERVER_SRC="${1#--server-src=}"; shift ;;
-        -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
+        --public-host) ARG_PUBLIC_HOST="${2:?--public-host <ad>}"; shift 2 ;;
+        --public-host=*) ARG_PUBLIC_HOST="${1#--public-host=}"; shift ;;
+        -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
         *) echo "Bilinmeyen seçenek: $1 (yardım: $0 --help)" >&2; exit 2 ;;
     esac
 done
@@ -348,6 +358,23 @@ if [ -z "$(get_env HOST_LAN_IP)" ]; then
         echo ">> HOST_LAN_IP=${lan_ip}"
     else
         echo "!! LAN IP bulunamadı. .env içinde HOST_LAN_IP'yi elle doldur." >&2
+    fi
+fi
+
+# Telefonların bağlandığı ad (IP yerine). Sertifikanın SAN'ına compose koyar
+# (EXTRA_CERT_SANS); uygulama adresi client-config.sh'tan, pin kaydı provision.sh'tan.
+if [ -n "${ARG_PUBLIC_HOST}" ]; then
+    public_host="$(printf '%s' "${ARG_PUBLIC_HOST}" | tr 'A-Z' 'a-z')"
+    label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    [[ "${public_host}" =~ ^${label}(\.${label})+$ ]] && [ "${#public_host}" -le 253 ] \
+        || die "--public-host '${ARG_PUBLIC_HOST}' bir alan adı değil (ör. pinvault.example.com). IP için HOST_LAN_IP kullanılır."
+    [[ "${public_host}" =~ ^[0-9.]+$ ]] && die "--public-host bir IP değil, alan adı ister; IP için HOST_LAN_IP kullanılır."
+    previous_host="$(get_env PUBLIC_HOST)"
+    set_env PUBLIC_HOST "${public_host}"
+    echo ">> PUBLIC_HOST=${public_host} (sertifika SAN'ı, uygulamanın adresi ve pin kaydı bu adla)"
+    if [ "${previous_host}" != "${public_host}" ] && [ -f data/certs/demo-server.jks ]; then
+        echo "!! Var olan sunucu sertifikası bu adı taşımıyor ve kendiliğinden değişmez. Yenilenince pin'ler değişir:" >&2
+        echo "!! README → \"Sunucu sertifikasına alan adı\" adımlarını izle." >&2
     fi
 fi
 
@@ -717,6 +744,15 @@ EOF
             set_env LIVE_CHECK_HOST_MAP "${ip}=127.0.0.1:8081"
             echo ">> LIVE_CHECK_HOST_MAP yazıldı (host IP'si container içindeki dinleyiciye)"
         fi
+    fi
+    # Telefonların bağlandığı ad da aynı dinleyiciye (container o adı çözse bile
+    # LAN'daki adrese çıkamayabilir). Var olan eşlemeler korunur.
+    local public_host map
+    public_host="$(get_env PUBLIC_HOST)"
+    map="$(get_env LIVE_CHECK_HOST_MAP)"
+    if [ -n "${public_host}" ] && ! printf '%s' "${map}" | tr ';,' '\n\n' | sed 's/^ *//' | grep -q "^${public_host//./\\.}="; then
+        set_env LIVE_CHECK_HOST_MAP "${map:+${map};}${public_host}=127.0.0.1:8081"
+        echo ">> LIVE_CHECK_HOST_MAP: ${public_host} container içindeki dinleyiciye eklendi"
     fi
 
     printf 'production\n' > data/.sample-profile

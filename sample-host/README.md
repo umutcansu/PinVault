@@ -87,7 +87,7 @@ Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizinde
 - **Config imzalı.** Her config cevabı `data/signing-key.pem` ile imzalanır ve `issuedAt/expiresAt` taşır. Client imzasız, süresi geçmiş ya da eski bir config'i uygulamaz.
 - **Signing key (demo) host'ta durur, diskte şifreli.** `setup.sh` anahtarı `0600` izinle üretir; sunucu ilk açılışta `SIGNING_KEY_PASSWORD` ile şifreler (dosya `ENCv1:` ile başlar; host'taki araçlar public yarısını `GET /api/v1/signing-key`'den okur); `data/` ile birlikte container'a bağlanır ve git'e girmez. Public yarısı client'a gömülür. Üretim profili tek ve diskteki bir anahtarı kabul etmez: en az iki imzalayıcı, en az biri HSM ya da KMS ([Üretim profili](#üretim-profili)).
 - **Enrollment token ile.** `ENROLLMENT_MODE=token`: mTLS sertifikası yalnızca admin'in ürettiği tek kullanımlık token'la alınır. Çok cihaz için panelden bir **kayıt politikası** açılabilir: tek kod, en fazla N cihaz, gün sınırı ve istenirse her cihaz için yönetici onayı (Client Sertifikaları → Kayıt politikaları; onay bekleyenler aynı sekmede). Kod verilemeyen cihazlar için aynı sekmedeki **Kodsuz başvurular** anahtarı açılabilir: cihaz hiçbir şey girmeden başvurur, her başvuru onay bekler; telefon ve panel aynı doğrulama kodunu gösterir. İptal edilen bir kimlik iptal edilmiş kalır; aynı kimlikle yeniden kayıt için listede **Kimliği unut**'a basılır (eski sertifikası ve anahtarı reddedilmeye devam eder).
-- **TLS sertifikası LAN IP'yi içerir.** Container, Mac'in LAN IP'sini göremez; `HOST_LAN_IP` sunucuya `EXTRA_CERT_SANS` olarak geçer ve sertifika üretilirken SAN listesine eklenir. Yoksa telefon hostname doğrulamasında bağlantıyı reddeder.
+- **TLS sertifikası LAN IP'yi içerir.** Container, Mac'in LAN IP'sini göremez; `HOST_LAN_IP` (ve telefonlar bir adla bağlanıyorsa `PUBLIC_HOST`, ayrıca `.env`'deki `EXTRA_CERT_SANS`) sunucuya `EXTRA_CERT_SANS` olarak geçer ve sertifika üretilirken SAN listesine eklenir. Yoksa telefon hostname doğrulamasında bağlantıyı reddeder ([Sunucu sertifikasına alan adı](#sunucu-sertifikasına-alan-adı)).
 - **Telemetri şifreli ve pinlidir, Config API portundan gider.** Client'ın bağlantı olayları `6651`'deki rapor uçlarına (`POST /api/v1/connection-history/client-report` ve `…/config-update-report`) config sunucusunun pin'leriyle gönderilir; telefon yönetim portuna hiç bağlanmaz. Bu uçlar anahtarsızdır (cihazlar yönetim anahtarı taşımaz): sunucu alanları doğrular ve adres/cihaz başına sınırlar (`REPORT_RATE_LIMIT`, `REPORT_DEVICE_RATE_LIMIT`), yine de raporlar bir güvenlik kanıtı değil, işletim bilgisidir.
 - **Dosya izinleri.** `data/` altındaki anahtar depoları (`*.jks`), veritabanı ve imza anahtarı yalnızca servis kullanıcısına açıktır (container `umask 077` ile çalışır, açılışta izinler düzeltilir). Tek istisna, içinde yalnızca herkese açık pin'ler olan `data/certs/demo-server.pins`. Betikler yönetim anahtarını ve PIN'leri komut satırına yazmaz (komut satırı makinedeki herkese görünür).
 
@@ -104,6 +104,8 @@ Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizinde
 | `HOST_MANAGEMENT_TLS_BIND` | `127.0.0.1` | Şifreli yönetim portunun (6655) açıldığı adres. `0.0.0.0`: başka makineden dashboard (yalnızca demo; üretim profili yok sayar) |
 | `HOST_HTTPS_PORT` | `6651` | Config API portunun host tarafı |
 | `HOST_LAN_IP` | `setup.sh` bulur | Telefonların bu makineye ulaştığı IP; sertifika SAN'ına girer |
+| `PUBLIC_HOST` | boş | Telefonlar IP yerine bir adla bağlanıyorsa o ad (`setup.sh --public-host`): SAN'a, uygulamanın adresine (`client-config.sh`) ve pin kaydına (`provision.sh`) girer |
+| `EXTRA_CERT_SANS` | boş | Sertifikaya girecek başka adlar ya da IP'ler (virgülle); LAN IP ve `PUBLIC_HOST` zaten girer |
 | `TARGET_HOST` | `www.example.com` | Örnek uygulamanın pin'lediği ve bağlandığı gerçek HTTPS sitesi; `client-config.sh` ve uçtan uca testler buradan okur. En az üç parçalı bir ad (joker alan adı testi için) |
 | `API_KEY` | `setup.sh` üretir | Yönetim API'si ve dashboard anahtarı |
 | `PINVAULT_REPO` / `PINVAULT_REF` | upstream / `main` | Upstream kaynak ve sürüm. Üretim profili dal ya da etiket adını kabul etmez: 40 haneli commit SHA'sı ya da `PINVAULT_SERVER_SRC` |
@@ -216,6 +218,28 @@ rm data/certs/demo-server.jks data/certs/demo-server.pins   # yeni SAN ile yenid
 docker compose up -d
 ./scripts/client-config.sh     # yeni IP ve pin'leri client'a gir
 ```
+
+### Sunucu sertifikasına alan adı
+
+Telefonlar sunucuya IP yerine bir adla (ör. `pinvault.example.com`) bağlanacaksa o ad sunucu sertifikasında yazılı olmalı; yoksa uygulama bağlantıyı ad denetiminde reddeder (pin doğru olsa bile).
+
+**İlk kurulumda** (sunucu daha hiç açılmadıysa) adı baştan ver; sertifika ilk açılışta bu adla üretilir:
+
+```bash
+./scripts/setup.sh --public-host pinvault.example.com      # üretimde: --production … ile birlikte
+docker compose up -d --build
+./scripts/provision.sh        # IP'nin yanında bu ad için de pin kaydı
+./scripts/client-config.sh --properties > ../sample-client/sample-host.properties   # host.ip = ad
+```
+
+**Çalışan bir kurulumda** ad eklemek sertifikayı yeniler ve pin'ler değişir. Sıra önemli:
+
+1. `./scripts/setup.sh --public-host pinvault.example.com` (üretimde `--production` ile), sonra `docker compose up -d`. Ad henüz sertifikada değildir; yeniden başlatma yalnızca ayarı yükler.
+2. Panel → Config API → Bootstrap sekmesi → **Yedek Anahtara Geç** (iki kişi onayında ikinci yönetici Onaylar'dan onaylar), sonra `docker compose restart`. Yeni sertifika adı taşır ve saklı yedek anahtarı kullanır. Dağıtılmış uygulamalar o anahtarın pin'ini zaten yedek başlangıç pin'i olarak taşıdığı için bağlantı kesilmez.
+3. `./scripts/smoke-test.sh`: "SAN pinvault.example.com içeriyor" satırını gör.
+4. `./scripts/provision.sh`, sonra `./scripts/client-config.sh --properties > …`: yeni pin'lerle ve `host.ip` olarak adla yeni bir APK derle. Bir sonraki geçiş için yedek değişti; eski APK'lar bir sonraki **Yedek Anahtara Geç**'ten önce güncellenmeli.
+
+Sunucu yedek anahtar tutmuyorsa (eski kurulumlar) panel bunu söyler; o zaman **Sertifikayı Yenile** gerekir ve iki pin de değişir: önce yeni APK dağıtılmadan yapılırsa eski uygulamalar bağlanamaz. Başka adlar ya da IP'ler için `.env`'de `EXTRA_CERT_SANS=a.example.com,b.example.com` aynı yolla eklenir.
 
 ### Sıfırlama
 

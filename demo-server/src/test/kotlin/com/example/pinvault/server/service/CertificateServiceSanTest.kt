@@ -82,6 +82,13 @@ class CertificateServiceSanTest {
         )
         assertEquals(emptyList(), CertificateService.parseExtraSans(null))
         assertEquals(emptyList(), CertificateService.parseExtraSans(""))
+        // The sample host's compose value: "${HOST_LAN_IP},${PUBLIC_HOST},${EXTRA_CERT_SANS}", any part empty.
+        assertEquals(emptyList(), CertificateService.parseExtraSans(",,"))
+        assertEquals(listOf("10.0.0.5"), CertificateService.parseExtraSans("10.0.0.5,,"))
+        assertEquals(
+            listOf("10.0.0.5", "pinvault.example.com", "api.example.com"),
+            CertificateService.parseExtraSans("10.0.0.5,pinvault.example.com,pinvault.example.com,api.example.com")
+        )
         assertEquals(
             emptyList(),
             CertificateService.parseExtraSans("999.1.1.1, bad host!, a/b, -leading.dash, trailing-.lan")
