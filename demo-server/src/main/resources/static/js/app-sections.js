@@ -591,7 +591,7 @@ async function deliverClientCert(res, clientId) {
   URL.revokeObjectURL(url);
   const p12Password = res.headers.get('X-P12-Password');
   if (p12Password) {
-    await pvInputDialog({ title: t('p12OneOffPasswordTitle'), message: t('p12OneOffPassword'), value: p12Password, okLabel: 'OK' });
+    await pvShowSecret(t('p12OneOffPasswordTitle'), t('p12OneOffPassword'), p12Password);
   }
   toast(t('certGenerated'), 'success');
 }
@@ -670,10 +670,10 @@ async function generateEnrollmentToken(e) {
 
 // Sunucu yalnızca SHA-256 hash saklıyor — düz metin SADECE burada, bir kez
 // görünüyor. Vault token akışıyla aynı desen: panoya kopyala + kapatılana kadar
-// ekranda kalan bir dialog. Çalıştır düğmesi de bunu kullanır.
+// ekranda kalan, Kopyala düğmeli bir pencere (alert seçilemiyordu ve http
+// LAN adresinde otomatik kopyalama çalışmıyor). Çalıştır düğmesi de bunu kullanır.
 function deliverEnrollmentToken(data) {
-  navigator.clipboard?.writeText(data.token).catch(() => {});
-  alert(t('enrollTokenGeneratedAlert', data.token));
+  return pvShowSecret(t('enrollTokenTitle'), t('enrollTokenMessage'), data.token);
 }
 
 async function loadEnrollmentTokens() {

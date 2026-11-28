@@ -35,6 +35,14 @@
   again byte for byte and shows the answer as the form would (P12 download and
   one-off password, token, code with its QR, secrets table). Nothing new runs
   anything: the request goes through the same gate as a repeat by hand, once.
+- **One-time secrets get a Copy button.** Enrollment and vault tokens were shown in an
+  `alert()`: its text cannot be selected in most browsers, and the automatic copy to
+  the clipboard does not work on a panel opened at `http://<LAN IP>` (the Clipboard
+  API needs https or localhost). Tokens and the P12 password now open in an in-page
+  dialog: the value in a read-only field (selected), a **Copy** button that falls back
+  to the browser's copy command outside a secure context (and leaves the value
+  selected for Ctrl/⌘+C if even that is refused), and only a close button — a click
+  on the backdrop or Esc no longer loses a value that is never shown again.
 
 ### Sample host
 

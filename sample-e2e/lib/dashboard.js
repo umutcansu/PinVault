@@ -1112,8 +1112,8 @@ class Dashboard {
     const before = this.dialogs.length;
     await this.page.locator(`[data-action="generateVaultToken"][data-arg1="${key}"]`).click();
     await expect.poll(() => this.dialogs.length).toBeGreaterThan(before);
-    // "…kopyalandı:\n\n<token>\n\nBu değer bir daha gösterilmeyecek…"
-    return this.dialogs[this.dialogs.length - 1].split('\n\n')[1].trim();
+    // Tek seferlik değer, Kopyala düğmeli pencerenin kutusunda (pvShowSecret).
+    return this.lastInputDialog.value.trim();
   }
 
   /** Dosya detayındaki bütün etkin token'ları iptal eder. */
@@ -1273,8 +1273,8 @@ class Dashboard {
     const before = this.dialogs.length;
     await this.page.locator('form[data-action-submit="generateEnrollmentToken"] button[type="submit"]').click();
     await expect.poll(() => this.dialogs.length).toBeGreaterThan(before);
-    // "…kopyalandı:\n\n<token>\n\nBu değer bir daha gösterilmeyecek…"
-    const token = this.dialogs[this.dialogs.length - 1].split('\n\n')[1].trim();
+    // Tek seferlik değer, Kopyala düğmeli pencerenin kutusunda (pvShowSecret).
+    const token = this.lastInputDialog.value.trim();
     // Liste tazelendiğinde satır maskeli önekle görünür olmalı.
     await expect(
       this.page.locator('#enrollment-token-list tbody tr', { hasText: clientId }).first()

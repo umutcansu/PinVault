@@ -91,7 +91,12 @@ function pvResultDialog(title, html) {
 // "prompt() is not supported" error). This is a theme-matched modal that
 // resolves to the entered text, or null when cancelled. Enter submits, Esc or
 // a click on the backdrop cancels.
-function pvInputDialog({ title, message = '', placeholder = '', value = '', type = 'text', okLabel, cancelLabel } = {}) {
+//
+// `secret: true` shows a value that is given once (a token, a P12 password):
+// read-only, monospace, a Copy button beside it, no Cancel, and neither the
+// backdrop nor Esc closes it — only the close button (or Enter), so a stray
+// click does not lose a value that cannot be shown again.
+function pvInputDialog({ title, message = '', placeholder = '', value = '', type = 'text', okLabel, cancelLabel, secret = false } = {}) {
     const label = (k, fallback) => {
         try { return typeof t === 'function' ? t(k) : fallback; } catch (_) { return fallback; }
     };
@@ -125,7 +130,32 @@ function pvInputDialog({ title, message = '', placeholder = '', value = '', type
         input.value = value;
         input.autocomplete = 'off';
         input.style.cssText = 'width:100%;box-sizing:border-box;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px 12px;color:#f1f5f9;font-size:13px;margin-bottom:16px;';
-        box.appendChild(input);
+        if (secret) {
+            input.readOnly = true;
+            input.spellcheck = false;
+            input.style.fontFamily = 'ui-monospace,SFMono-Regular,Menlo,monospace';
+            input.style.marginBottom = '0';
+            input.style.flex = '1';
+            input.style.minWidth = '0';
+            input.addEventListener('focus', () => input.select());
+            const copyRow = document.createElement('div');
+            copyRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:16px;';
+            const copy = document.createElement('button');
+            copy.id = 'pv-input-dialog-copy';
+            copy.type = 'button';
+            copy.textContent = label('copy', 'Kopyala');
+            copy.style.cssText = 'padding:10px 14px;border:1px solid #334155;border-radius:8px;background:#0f172a;color:#7dd3fc;font-size:13px;cursor:pointer;white-space:nowrap;';
+            copy.addEventListener('click', async () => {
+                const shown = await pvCopyValue(input);
+                copy.textContent = shown ? label('copied', 'Kopyalandı') : label('copyManually', 'Seçili: Ctrl/⌘+C');
+                setTimeout(() => { copy.textContent = label('copy', 'Kopyala'); }, 2500);
+            });
+            copyRow.appendChild(input);
+            copyRow.appendChild(copy);
+            box.appendChild(copyRow);
+        } else {
+            box.appendChild(input);
+        }
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
         const cancel = document.createElement('button');
@@ -138,12 +168,13 @@ function pvInputDialog({ title, message = '', placeholder = '', value = '', type
         ok.type = 'button';
         ok.textContent = okLabel || label('save', 'Kaydet');
         ok.style.cssText = 'padding:8px 16px;border:1px solid #3b82f6;border-radius:8px;background:#3b82f6;color:#fff;font-size:13px;cursor:pointer;';
-        row.appendChild(cancel);
+        if (!secret) row.appendChild(cancel);
         row.appendChild(ok);
         box.appendChild(row);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
         input.focus();
+        if (secret) input.select();
 
         let done = false;
         const close = (val) => {
@@ -155,13 +186,43 @@ function pvInputDialog({ title, message = '', placeholder = '', value = '', type
         };
         const onKey = (e) => {
             if (e.key === 'Enter') { e.preventDefault(); close(input.value); }
-            else if (e.key === 'Escape') { e.preventDefault(); close(null); }
+            else if (e.key === 'Escape' && !secret) { e.preventDefault(); close(null); }
         };
         ok.addEventListener('click', () => close(input.value));
         cancel.addEventListener('click', () => close(null));
-        overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(null); });
+        if (!secret) overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(null); });
         document.addEventListener('keydown', onKey, true);
     });
+}
+
+/**
+ * Copies the value of [input] to the clipboard. The Clipboard API exists only
+ * in a secure context (https or localhost): a panel opened at http://<LAN IP>
+ * has none, so the field is selected and the browser's own copy command is
+ * used. Returns false when neither worked — the value is then left selected
+ * for Ctrl/⌘+C.
+ */
+async function pvCopyValue(input) {
+    const value = input.value;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(value);
+            return true;
+        }
+    } catch (_) { /* falls through to the selection */ }
+    input.focus();
+    input.select();
+    input.setSelectionRange(0, value.length);
+    try { return document.execCommand('copy'); } catch (_) { return false; }
+}
+
+/**
+ * A value shown once (a token, a code): on screen until closed, with a Copy
+ * button. Also tries to put it on the clipboard right away, quietly.
+ */
+async function pvShowSecret(title, message, value) {
+    try { if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(value); } catch (_) { /* the button is there */ }
+    return pvInputDialog({ title, message, value, secret: true, okLabel: (typeof t === 'function' ? t('dialogClose') : '') || 'OK' });
 }
 
 /**

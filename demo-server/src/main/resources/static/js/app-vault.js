@@ -282,8 +282,7 @@ async function generateVaultToken(apiId, key) {
 // A vault token is shown once (the server keeps its SHA-256 only). Also the Run
 // button of an approved request (app-governance.js).
 function deliverVaultToken(data) {
-  navigator.clipboard?.writeText(data.token).catch(() => {});
-  alert(t('tokenGeneratedAlert', data.token));
+  return pvShowSecret(t('vaultTokenTitle'), t('vaultTokenMessage'), data.token);
 }
 
 /**
