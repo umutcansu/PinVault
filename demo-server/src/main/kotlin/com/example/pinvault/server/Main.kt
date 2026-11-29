@@ -1112,6 +1112,40 @@ private fun startServer() {
         }
     } else null
 
+    // The Config API's own certificate: self-signed, one year, and its pins are the
+    // apps' bootstrap pins. Checked a minute after start (a server that was down
+    // when it ran out renews at once) and then twice a day; within
+    // CONFIG_API_CERT_RENEW_DAYS (30) of its end it is reissued over the SAME key
+    // and the listeners serving it restart — pins and backup unchanged.
+    // CONFIG_API_CERT_AUTO_RENEW=false leaves it to "Renew (same key)" by hand.
+    run {
+        val env = com.example.pinvault.server.service.ServerEnv
+        if (env.get("CONFIG_API_CERT_AUTO_RENEW")?.trim()?.lowercase() == "false") {
+            println("Config API certificate auto-renewal: off (CONFIG_API_CERT_AUTO_RENEW=false)")
+            return@run
+        }
+        val days = env.get("CONFIG_API_CERT_RENEW_DAYS")?.trim()?.toLongOrNull()?.takeIf { it in 1..300 }
+            ?: com.example.pinvault.server.service.ConfigApiCertAutoRenew.DEFAULT_RENEW_DAYS
+        val autoRenew = com.example.pinvault.server.service.ConfigApiCertAutoRenew(
+            certPlanner, serverTlsPins, java.time.Duration.ofDays(days), auditLog,
+            reload = {
+                val keystore = serverKeystorePath.absolutePath
+                configApiManager.getAll().filter { it.keystorePath == keystore }.forEach { api ->
+                    if (api.mode == "mtls") {
+                        // The mTLS restarts are coalesced (truststore changes); join them.
+                        mtlsRestarts.request("Config API certificate renewed")
+                    } else {
+                        println("Restarting Config API ${api.id}: its certificate was renewed")
+                        configApiManager.start(api.id, api.port, api.mode, api.keystorePath, null, configApiModuleFor(api.id, api.mode))
+                    }
+                }
+            }
+        )
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "config-api-cert-renew").apply { isDaemon = true } }
+            .scheduleAtFixedRate({ autoRenew.runOnce() }, 1, 12 * 60, java.util.concurrent.TimeUnit.MINUTES)
+        println("Config API certificate auto-renewal: on, $days days before it runs out")
+    }
+
     // DB'deki config API'leri ve mock server'ları auto-start et
     data class ApiToStart(val id: String, val port: Int, val mode: String)
     data class MockToStart(val hostname: String, val keystorePath: String, val port: Int, val mtls: Boolean)

@@ -4,6 +4,14 @@
 
 ### Server
 
+- **The Config API certificate renews itself.** A minute after start and then every
+  twelve hours the server checks it; within `CONFIG_API_CERT_RENEW_DAYS` (30) of its
+  end it is renewed over the same key (the plan `POST /api/v1/server-tls-pins/renew`
+  makes) and the Config API listeners serving it restart. No approval: pins and backup
+  do not change. Audited as `system` (`bootstrap_cert_auto_renewed`; a certificate this
+  server cannot reissue is audited once as `bootstrap_cert_auto_renew_skipped`).
+  `CONFIG_API_CERT_AUTO_RENEW=false` turns it off. Before this, nobody pressing the
+  button for a year meant every installed app stopped reaching the Config API.
 - **Settings can be exported to a file and imported on another server.** Setup wizard
   → *Move Settings*: *Export* (`GET /api/v1/settings/export`) downloads a versioned,
   readable JSON file (`pinvault-settings`, format version 1) with the saved server

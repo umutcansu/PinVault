@@ -117,7 +117,7 @@ Object.assign(i18n.tr, {
 
   // ── Step 2: certificates ────────────────────────────────────────────
   setuph_config_api_cert: [
-    'Süre dolmadan önce: {0} → Bootstrap sekmesi → "Süresini Uzat (aynı anahtar)", sonra sunucuyu yeniden başlat. Anahtar aynı kaldığı için pin\'ler değişmez, uygulama güncellemesi gerekmez.',
+    'Sunucu bunu kendisi yapar: bitmesine 30 gün kala (`CONFIG_API_CERT_RENEW_DAYS`) sertifikayı aynı anahtarla yeniler ve Config API\'yi yeniden başlatır; Denetim Kaydı\'nda "system" olarak görünür. Beklemek istemezsen: {0} → Bootstrap sekmesi → "Süresini Uzat (aynı anahtar)", sonra sunucuyu yeniden başlat. Anahtar aynı kaldığı için pin\'ler değişmez, uygulama güncellemesi gerekmez.',
     'Sertifikayı bir CA verdiyse: aynı anahtarla yeniden aldır ve "JKS Yükle" ile yükle; pin\'ler yine değişmez. "Yeni Anahtarla Üret" pin\'leri değiştirir: o zaman önce yeni pin\'leri taşıyan uygulama sürümünü dağıt, sonra sunucuyu yeniden başlat.',
     'Doğrula: bu satır yeni tarihle HAZIR; Bağlantı Geçmişi\'nde telefonlar bağlanmaya devam eder.'
   ],
@@ -295,7 +295,7 @@ Object.assign(i18n.en, {
 
   // ── Step 2: certificates ────────────────────────────────────────────
   setuph_config_api_cert: [
-    'Before it expires: {0} → Bootstrap tab → "Renew (same key)", then restart the server. The key stays, so the pins do not change and no app update is needed.',
+    'The server does it on its own: 30 days before the end (`CONFIG_API_CERT_RENEW_DAYS`) it renews the certificate over the same key and restarts the Config API; the Audit Log shows it as "system". Not wanting to wait: {0} → Bootstrap tab → "Renew (same key)", then restart the server. The key stays, so the pins do not change and no app update is needed.',
     'If a CA issued the certificate: have it reissued over the same key and upload it with "Upload JKS"; the pins stay too. "Regenerate with a New Key" changes the pins: then ship the app version with the new pins first, and restart the server after that.',
     'Verify: this row is READY with the new date; Connection History shows phones still connecting.'
   ],
