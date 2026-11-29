@@ -632,14 +632,14 @@ class Dashboard {
     return this.toastText(20_000);
   }
 
-  /** Bootstrap sekmesinde gösterilen sertifika bitiş tarihi (YYYY-MM-DD) ya da null. */
+  /** Config API sertifikasının bitiş anı (ISO, sunucunun verdiği gibi) ya da null; sekme YYYY-MM-DD kısmını gösterir. */
   async bootstrapValidUntil(apiId) {
     await this.openConfigApiTab(apiId, 'bootstrap');
     const res = await this.page.evaluate(async () => {
       const r = await apiFetch('/api/v1/server-tls-pins');
       return r.ok ? r.json() : null;
     });
-    return res && res.validUntil ? res.validUntil.slice(0, 10) : null;
+    return res && res.validUntil ? res.validUntil : null;
   }
 
   /** Bootstrap sekmesi → "Yedek Anahtara Geç" (onay fixture'da kabul edilir). */

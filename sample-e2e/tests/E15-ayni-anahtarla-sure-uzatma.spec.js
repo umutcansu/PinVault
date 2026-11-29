@@ -70,7 +70,11 @@ test('Sunucu: sertifikanın süresi aynı anahtarla uzatılınca pin\'ler ve yed
       );
       expect(pinsAfter).toEqual(pinsBefore);
       expect(pinsAfter.slice(0, 2)).toEqual(apkPins);
-      expect(shownUntil > untilBefore || untilBefore === null).toBe(true);
+      // Tam an karşılaştırılır: taze sunucuda sertifika bugün üretildiği için
+      // uzatılmışın bitişi aynı güne düşebilir (yalnızca saati ileride).
+      expect(untilBefore).not.toBeNull();
+      expect(Date.parse(shownUntil)).toBeGreaterThan(Date.parse(untilBefore));
+      await expect(dashboard.page.getByText(shownUntil.slice(0, 10))).toBeVisible();
     });
 
     await test.step('Terminal: sunucu yeniden başlatılır; aynı anahtar, yeni sertifika', async () => {
@@ -93,7 +97,8 @@ test('Sunucu: sertifikanın süresi aynı anahtarla uzatılınca pin\'ler ve yed
       expect(after.pin).toBe(before.pin);
       expect(after.serial).not.toBe(before.serial);
       expect(after.validToMs).toBeGreaterThan(before.validToMs);
-      expect(new Date(after.validToMs).toISOString().slice(0, 10)).toBe(shownUntil);
+      // Sertifika saniye hassasiyetinde: panelin gösterdiği an ile sunulan aynı.
+      expect(Math.abs(after.validToMs - Date.parse(shownUntil))).toBeLessThan(1000);
       if (backupBefore) expect(backupAfter.equals(backupBefore)).toBe(true);
     });
 
