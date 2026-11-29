@@ -30,6 +30,9 @@ Android'deki `BuildConfig` ve iOS'taki `SampleHostConfig.swift`'in karşılığ�
 `src/generated/hostConfig.ts`'ye yazılır. Üçüncü parti paket yok (react-native-config
 yerine 200 satırlık bir betik); değerler `sample-client/app/build.gradle.kts` ile aynı
 biçim kurallarından geçer, uymayan değer derlemeyi durdurur.
+`host.bootstrapPinsOffline` (boş olabilir) Config API sertifikasının çevrimdışı
+yedeklerinin pin'leridir; iki başlangıç pin'inin yanına eklenir (JS config'i ve release'in
+yerel güvenlik dosyası aynı listeyi alır). Ayrıntı: [sample-client](../sample-client/README.md).
 
 ```bash
 ../sample-host/scripts/client-config.sh --properties > sample-host.properties

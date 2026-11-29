@@ -65,7 +65,7 @@ Four cards, three owners:
 
 | Card | Whose | Decide |
 |---|---|---|
-| The Config API's own certificate | ours | Its two pins are compiled into the app. Self-signed is fine (pinned). **Backup key** must exist: Bootstrap tab → "Renew Certificate" makes a certificate plus a backup key; ship the app with both pins first, then restart the server. The name phones connect to must be in the certificate (`EXTRA_CERT_SANS=<address>`, regenerate). |
+| The Config API's own certificate | ours | Its two pins are compiled into the app. Self-signed is fine (pinned). **Backup key** must exist: Bootstrap tab → "Regenerate with a New Key" makes a certificate plus a stored backup key; ship the app with both pins first, then restart the server. Optional third pin: an **offline backup** (`offline-keygen.sh tls <name>` on another machine, add its pin under Bootstrap → Offline Backups) for the day the server's disk is read. The certificate lasts a year and the server renews it over the same key, so the pins do not change. The name phones connect to must be in the certificate (`EXTRA_CERT_SANS=<address>`, then "Renew (same key)": the name is added, the pins stay). |
 | mTLS: device certificates | our client CA | Client CA validity (its end means every device enrolls again), device certificate lifetime (Settings → 90 days; devices renew with a third left), recovery door `RECOVERY_PORT=8083` (+ mapping `6656:8083`), `ENROLLMENT_P12=off`. |
 | Pinned hosts | your API servers | Add each real host: Config API → "+ New Host" → "Fetch from URL". Whose key is the **backup pin**? Fetched from a URL it is usually the issuing CA's, which accepts every certificate that CA issues. Enter the pin of your own second key instead: `openssl x509 -in backup.crt -pubkey -noout \| openssl pkey -pubin -outform der \| openssl dgst -sha256 -binary \| base64`. Remove the mock hosts before production. |
 | Vault file expiry | files | Optional `expiresAt` on upload; a reminder only, the file is still served. |
@@ -106,7 +106,7 @@ A grey box is a protection the server does not offer yet: fix step 1 first.
 
 - **Every day** the server checks expiry: Config API certificate, CAs, host certificates, vault files (`/api/v1/cert-expiry`, the dashboard, the audit log).
 - **When pins change** the previous set is kept: Pin Set History → Restore makes a new version with the old pins (phones never downgrade).
-- **When a certificate or signing key changes** run the wizard again and ship the regenerated code.
+- **When a key changes** (the certificate regenerated or switched to a backup, the signing key) run the wizard again and ship the regenerated code. A renewal over the same key — the yearly one the server does by itself — needs nothing.
 - **Two-person rule** (`PIN_CHANGE_APPROVALS=2`): every pin, host and certificate change waits for a second admin.
 - Open step 1 now and then: it must still read 13 of 13.
 

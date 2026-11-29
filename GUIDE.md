@@ -1620,7 +1620,10 @@ object was built: a Config API block must use `https://` (also for
 `Failed` and the block's client refuses to connect. Tests against a local
 plain-HTTP server opt out with `allowUnpinnedConfigApi()` on the block (a
 release build refuses it unless the block also calls `allowRelaxationsInRelease()`).
-Hardcode at least 2 SHA-256 SPKI hashes in the APK:
+Hardcode at least 2 SHA-256 SPKI hashes in the APK. They are the one thing a
+remote config cannot change, so a third pin whose key is kept off the server (an
+offline backup) lets you recover from a server whose disk was read without an app
+update; see [SECURE_OPERATIONS.md](SECURE_OPERATIONS.md):
 
 ```kotlin
 .configApi("api", "https://api.example.com/") {

@@ -65,6 +65,8 @@ cd ../sample-host
 
 Başka bir dosya kullanmak için `./gradlew installDebug -PsampleHostProps=/yol/dosya.properties` (uçtan uca testler kendi dosyasını böyle verir). Sunucu sertifikası ya da imzalama anahtarı değişirse bu dosyayı yenile ve yeniden derle.
 
+`host.bootstrapPinsOffline` (boş olabilir, virgülle ayrılmış): Config API sertifikasının çevrimdışı yedeklerinin pin'leri; uygulama bunları iki başlangıç pin'inin yanına ekler. Sunucunun diski ele geçirilip panelden çevrimdışı yedeğe geçildiğinde bu pin'i taşıyan uygulama güncellenmeden bağlanır. Panelde çevrimdışı yedek eklendiyse dosyayı yeniden üret ve yeni sürüm çıkar.
+
 İmza katmanları da bu dosyadan gelir: `host.signingPublicKeys` (sunucunun imzalayıcıları + çevrimdışı yedek anahtar), `host.recoveryPublicKeys` (anahtar setini imzalayan kurtarma anahtarı) ve `host.requiredSignatures` (config başına gereken imza sayısı). Uygulama bu sayının altına inmez: test derlemelerindeki "iki imza iste" ayarı yalnızca yükseltebilir, release'te ayar hiç yoktur. Host'un üretim profili (`setup.sh --production`) bunları doldurur ve `requiredSignatures`'ı en az 2 yazar; demo profilinde yedek ve kurtarma anahtarı yoktur.
 
 `host.tlsScope` ve `host.mtlsScope` sunucudaki Config API kimlikleridir (`default-tls`, `sample-mtls`). Uygulama her bloğu kendi kimliğine bağlar (`serverScope`): aynı imza anahtarıyla başka bir Config API için imzalanmış bir config, imzası geçerli olsa da kabul edilmez. Bunun için sunucu imzalı config'e `configApiId`, vault dosyalarına `X-Vault-Signature-V2` yazmalı; yazmayan bir sunucuda `client-config.sh` (ve uçtan uca testlerin kurulumu) bu iki değeri boş bırakır ve uyarır, boşken bağlama yapılmaz.

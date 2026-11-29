@@ -161,6 +161,8 @@ Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizinde
 | `VAULT_AT_REST_PASSWORD_PREVIOUS` | boş | Parolayı değiştirirken eskisi: sunucu açılışta dosyaları yeni parolaya geçirir, sonra silinir |
 | `VAULT_AT_REST_BIND_LEGACY` | boş | Yalnızca 2.10.0'dan eski bir veritabanını yükseltirken, tek bir açılış için `true`: o sürümlerde yazılmış vault dosyaları hangi dosyaya ait olduklarını söylemez ve bu ayar olmadan açılmaz. Açılıştan sonra silinir |
 | `CERT_EXPIRY_WARN_DAYS` | `30` | Sertifika süre uyarısı eşiği |
+| `CONFIG_API_CERT_AUTO_RENEW` | boş = açık | Config API sertifikasının süresi dolmadan sunucu onu aynı anahtarla kendisi uzatır: pin'ler değişmez, Config API birkaç saniyeliğine yeniden başlar, Denetim Kaydı'nda "system" görünür. `false` kapatır |
+| `CONFIG_API_CERT_RENEW_DAYS` | `30` | Bitişe kaç gün kala uzatılacağı |
 | `KEYSTORE_PASSWORD` | `setup.sh` üretir | Sunucunun kendi anahtar depolarının parolası (TLS anahtarları, yedek anahtarlar, istemci güven listesi, host istemci sertifikaları). Hiçbir cihaza gitmez; eski kurulumlarda depolar açılışta bu parolaya geçirilir |
 | `KEYSTORE_PASSWORD_PREVIOUS` | boş | Parolayı değiştirirken eskisi: sunucu açılışta depoları yeni parolaya geçirir, sonra silinir |
 | `CLIENT_P12_PASSWORD` | demo `.env`: `changeit`; boş = parola pazarlığı yapmayan istemci reddedilir (üretim profili rastgele üretir) | Cihaza giden mTLS sertifika paketinin parolası; yalnızca 2.1 öncesi kütüphane sürümleri için. Güncel kütüphane her indirmede tek kullanımlık parola alır. Örnek uygulama elle kurulan P12'nin parolasını kullanıcıdan bir kez ister, dosyayı telefonun anahtar deposuyla şifreleyip düz kopyayı siler |
@@ -234,14 +236,14 @@ docker compose up -d --build
 ./scripts/client-config.sh --properties > ../sample-client/sample-host.properties   # host.ip = ad
 ```
 
-**Çalışan bir kurulumda** ad eklemek sertifikayı yeniler ve pin'ler değişir. Sıra önemli:
+**Çalışan bir kurulumda** ad, sertifikanın süresi aynı anahtarla uzatılarak eklenir; pin'ler değişmez:
 
 1. `./scripts/setup.sh --public-host pinvault.example.com` (üretimde `--production` ile), sonra `docker compose up -d`. Ad henüz sertifikada değildir; yeniden başlatma yalnızca ayarı yükler.
-2. Panel → Config API → Bootstrap sekmesi → **Yedek Anahtara Geç** (iki kişi onayında ikinci yönetici Onaylar'dan onaylar), sonra `docker compose restart`. Yeni sertifika adı taşır ve saklı yedek anahtarı kullanır. Dağıtılmış uygulamalar o anahtarın pin'ini zaten yedek başlangıç pin'i olarak taşıdığı için bağlantı kesilmez.
+2. Panel → Config API → Bootstrap sekmesi → **Süresini Uzat (aynı anahtar)** (iki kişi onayında ikinci yönetici Onaylar'dan onaylar), sonra `docker compose restart`. Yeni sertifika eski adlarla birlikte yeni adı da taşır; anahtar aynı kaldığı için dağıtılmış uygulamalar bağlanmaya devam eder.
 3. `./scripts/smoke-test.sh`: "SAN pinvault.example.com içeriyor" satırını gör.
-4. `./scripts/provision.sh`, sonra `./scripts/client-config.sh --properties > …`: yeni pin'lerle ve `host.ip` olarak adla yeni bir APK derle. Bir sonraki geçiş için yedek değişti; eski APK'lar bir sonraki **Yedek Anahtara Geç**'ten önce güncellenmeli.
+4. Uygulamanın adla bağlanması için `./scripts/client-config.sh --properties > …` ile `host.ip` olarak adı alan yeni bir APK derle. Pin'ler aynı; IP'yle bağlanan eski APK'lar da çalışmaya devam eder.
 
-Sunucu yedek anahtar tutmuyorsa (eski kurulumlar) panel bunu söyler; o zaman **Sertifikayı Yenile** gerekir ve iki pin de değişir: önce yeni APK dağıtılmadan yapılırsa eski uygulamalar bağlanamaz. Başka adlar ya da IP'ler için `.env`'de `EXTRA_CERT_SANS=a.example.com,b.example.com` aynı yolla eklenir.
+Sunucu sertifikayı kendisi üretmediyse (bir CA'dan yüklendiyse) panel süresini uzatmaz; adı taşıyan sertifikayı aynı anahtarla aldırıp **JKS Yükle** ile yükle. Başka adlar ya da IP'ler için `.env`'de `EXTRA_CERT_SANS=a.example.com,b.example.com` aynı yolla eklenir.
 
 ### Sıfırlama
 
@@ -253,9 +255,9 @@ docker compose up -d
 ./scripts/client-config.sh
 ```
 
-Signing key ya da sunucu sertifikası yenilenirse client'taki sabitler de değişmelidir; eski APK yeni host'a bağlanamaz.
+Signing key ya da sunucu sertifikasının anahtarı değişirse client'taki sabitler de değişmelidir; eski APK yeni host'a bağlanamaz. Sertifikanın aynı anahtarla uzatılması (sunucunun her yıl kendisi yaptığı) hiçbir şeyi değiştirmez.
 
-**Sertifikayı yenilemek yerine yedek anahtara geçmek.** Sunucu sertifikayı üretirken bir de yedek anahtar üretip `data/certs/demo-server.backup.jks` dosyasında saklar; yedeğin pin'i APK'ya ikinci başlangıç pin'i olarak girer. Dashboard → Bootstrap Pin → "Yedek Anahtara Geç" ve ardından `docker compose restart`: sunucu artık yedek anahtarı sunar, eski APK bağlanmaya devam eder. Sunucu yeni bir yedek hazırlar; onu bir sonraki sürüme almak için `./scripts/client-config.sh` yeniden çalıştırılır. Hedef host'larda aynı düğme host detayında; telefonlar config yenilemeden bağlanmaya devam eder. Bu özellikten önce üretilmiş sertifikaların saklı yedeği yoktur: bir kez yeniden üretmek gerekir (sunucu sertifikası için bu bir kez daha APK güncellemesi demek). Yedek, birincil anahtarla aynı dizinde durur: `data/certs` başkasının eline geçtiyse yedeğe geçmek yetmez, sertifika yeniden üretilmelidir.
+**Yeni anahtar üretmek yerine yedek anahtara geçmek.** Sunucu sertifikayı üretirken bir de yedek anahtar üretip `data/certs/demo-server.backup.jks` dosyasında saklar; yedeğin pin'i APK'ya ikinci başlangıç pin'i olarak girer. Dashboard → Bootstrap Pin → "Yedek Anahtara Geç" ve ardından `docker compose restart`: sunucu artık yedek anahtarı sunar, eski APK bağlanmaya devam eder. Sunucu yeni bir yedek hazırlar; onu bir sonraki sürüme almak için `./scripts/client-config.sh` yeniden çalıştırılır. Hedef host'larda aynı düğme host detayında; telefonlar config yenilemeden bağlanmaya devam eder. Bu özellikten önce üretilmiş sertifikaların saklı yedeği yoktur: bir kez yeniden üretmek gerekir (sunucu sertifikası için bu bir kez daha APK güncellemesi demek). Yedek, asıl anahtarla aynı dizinde durur: `data/certs` başkasının eline geçtiyse yedeğe geçmek yetmez. Bunun için sunucuya hiç gelmeyen bir **çevrimdışı yedek** tutulur (`offline-keygen.sh tls`, panel → Bootstrap Pin → Çevrimdışı Yedekler → "Çevrimdışı Yedeğe Geç"); yoksa sertifika yeni anahtarla üretilir ve uygulama güncellenir. Sertifikanın bir yıllık süresini sunucu aynı anahtarla kendisi uzatır; elle: **Süresini Uzat (aynı anahtar)**. Ayrıntı: [SECURE_OPERATIONS.md](../SECURE_OPERATIONS.md).
 
 ---
 
@@ -294,6 +296,7 @@ docker compose ps                            # durum
 ./scripts/seed-vault.sh [--force]            # örnek uygulamanın vault dosyaları (gizliler sample-mtls'te)
 ./scripts/setup.sh --production …            # üretim profili (aşağıdaki "Üretim profili")
 ./scripts/offline-keygen.sh keys <ad>…       # BAŞKA makinede: çevrimdışı kurtarma/yedek anahtarı (parolayla şifreli)
+./scripts/offline-keygen.sh tls <ad>…        # BAŞKA makinede: Config API sertifikasının çevrimdışı yedeği (<ad>.p12 + <ad>.pin)
 ./scripts/check-secrets.sh [--all]           # depoya anahtar girmesin (pre-commit kancası)
 ./scripts/env-override.sh set KEY=VALUE ...  # geçici sunucu ayarı (container yeniden oluşturulur)
 ./scripts/env-override.sh reset              # .env değerlerine dön
@@ -358,9 +361,10 @@ Demo profili her güvenlik katmanını kapalı bırakır ve yalnızca denemek i�
 
 ```bash
 ./offline-keygen.sh keys recovery-1 backup-1    # parola sorar; özel yarılar şifreli yazılır
+./offline-keygen.sh tls config-yedek-1          # Config API sertifikasının çevrimdışı yedeği; pin'i panele ve uygulamaya girer
 ```
 
-Ekrana yazdığı iki `public key` satırını not al. `*.pem` dosyaları o makinede (iki ayrı yerde yedekli) kalır; sunucuya, e-postaya, depoya konmaz.
+Ekrana yazdığı iki `public key` satırını ve `config-yedek-1` için yazdığı `pin` satırını not al. `*.pem` dosyaları o makinede (iki ayrı yerde yedekli) kalır; sunucuya, e-postaya, depoya konmaz.
 
 **2. Her yönetici kendi makinesinde: kişisel anahtar.**
 
@@ -527,7 +531,7 @@ Adıyla ya da içeriğiyle anahtar gibi görünen bir dosya commit'e girmeye ça
 ├── .env.production.example        # ayar şablonu, üretim profili (setup.sh --production)
 ├── scripts/
 │   ├── setup.sh             # .env + API_KEY + HOST_LAN_IP + signing key (--production: üretim profili)
-│   ├── offline-keygen.sh    # BAŞKA makinede: çevrimdışı kurtarma/yedek anahtarı, kişisel yönetici anahtarı
+│   ├── offline-keygen.sh    # BAŞKA makinede: çevrimdışı kurtarma/yedek anahtarı, kişisel yönetici anahtarı, Config API sertifikası yedeği
 │   ├── provision.sh         # mTLS Config API, host'un kendi pin kaydı, (demo) mock host'lar
 │   ├── seed-vault.sh        # örnek uygulamanın vault dosyaları, beklediği politikalarla
 │   ├── generate-signing-key.sh
