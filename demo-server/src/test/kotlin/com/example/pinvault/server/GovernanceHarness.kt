@@ -11,6 +11,7 @@ import com.example.pinvault.server.route.ServerTlsPins
 import com.example.pinvault.server.route.adminVaultRoutes
 import com.example.pinvault.server.route.attestationAdminRoutes
 import com.example.pinvault.server.route.serverSettingsRoutes
+import com.example.pinvault.server.route.settingsTransferRoutes
 import com.example.pinvault.server.route.certificateConfigRoutes
 import com.example.pinvault.server.route.clientCertAdminRoutes
 import com.example.pinvault.server.route.enrollmentPolicyRoutes
@@ -61,6 +62,9 @@ class GovernanceHarness(
     required: Int = 2,
     exempt: Set<String> = emptySet(),
     val liveGate: LiveCertificateGate = LiveCertificateGate(LiveCertificateGate.Mode.OFF),
+    /** The attestation defaults (`ATTESTATION_POLICY_DEFAULT`); `production` holds the floor. */
+    attestationDefaults: com.example.pinvault.server.service.attestation.AttestationPolicyDefaults =
+        com.example.pinvault.server.service.attestation.AttestationPolicyDefaults(),
     adminBodyMax: Long = 1L * 1024 * 1024,
     vaultMax: Long = 4L * 1024 * 1024
 ) : AutoCloseable {
@@ -97,13 +101,24 @@ class GovernanceHarness(
     val attestationSecrets = AttestationTokenSecretStore(db)
     val attestation = com.example.pinvault.server.service.attestation.AttestationService(
         attestationPolicies, attestedDevices, attestationSecrets, com.example.pinvault.server.service.attestation.AttestationNonces(),
-        com.example.pinvault.server.service.attestation.AttestationPolicyDefaults(),
+        attestationDefaults,
         com.example.pinvault.server.service.attestation.AttestationKeyPolicy.WARN, verifier = { error("not used") }, audit = audit
+    )
+
+    /** Config APIs a settings import created (Main lists them through ConfigApiManager). */
+    val stoppedApis = java.util.concurrent.CopyOnWriteArrayList<com.example.pinvault.server.service.SettingsTransfer.ApiInfo>()
+    val transfer = com.example.pinvault.server.service.SettingsTransfer(
+        pins, history, settings, registry,
+        configApis = { listOf(com.example.pinvault.server.service.SettingsTransfer.ApiInfo(scope, 8091, "tls", true)) + stoppedApis },
+        addStopped = { id, p, m -> stoppedApis += com.example.pinvault.server.service.SettingsTransfer.ApiInfo(id, p, m, false) },
+        hostAcl = hostAcl, vaultFiles = vaultFiles, attestation = attestation, attestationPolicies = attestationPolicies,
+        enrollmentPolicies = policies, liveGate = liveGate, audit = audit
     )
 
     val describer = ChangeDescriber(pins, planner, liveGate, ::stateOf, vaultFiles, vaultTokens, audit = audit, snapshots = snapshots,
         settingsSaved = { settings.values() }, attestation = attestation, attestedDevices = attestedDevices, hostAcl = hostAcl,
-        deviceKeyOf = { s, device, userAuth -> (if (userAuth) deviceKeys.userAuthKeys() else deviceKeys).get(device, s)?.publicKeyPem })
+        deviceKeyOf = { s, device, userAuth -> (if (userAuth) deviceKeys.userAuthKeys() else deviceKeys).get(device, s)?.publicKeyPem },
+        settingsTransfer = transfer)
     val approvals = ApprovalService(
         store = changeRequests, audit = audit, required = required, managementPort = port,
         describe = describer::describe, stateHash = ::stateOf, exempt = exempt, stateOf = describer::stateOf
@@ -134,6 +149,7 @@ class GovernanceHarness(
             adminVaultRoutes(db, hostAcl, registry, audit)
             serverSettingsRoutes(settings, audit, restartSupervised = false)
             attestationAdminRoutes(attestation, attestationPolicies, attestedDevices, attestationSecrets, audit)
+            settingsTransferRoutes(transfer)
         }
     }.start(wait = false)
 

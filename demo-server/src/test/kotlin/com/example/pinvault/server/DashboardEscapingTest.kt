@@ -177,4 +177,31 @@ class DashboardEscapingTest {
         assertTrue(asks in 0 until reject.indexOf("apiFetch("), "rejectChange must ask before it calls the server")
         assertTrue(Regex("\\bapproveConfirm:").findAll(script("app-i18n.js")).count() == 2, "approveConfirm needs a text in both languages")
     }
+
+    @Test
+    fun `the settings import preview escapes every line the file and the server send`() {
+        val transfer = script("app-transfer.js")
+        // Every markup interpolation is esc(…), t(…) or one of these, whose parts are esc(…) themselves.
+        val allowed = setOf(
+            "rows", "transferPreviewHtml()", "changes.length && !problems.length ? '' : 'disabled'",
+            "c.before == null ? '<span class=\"muted\">—</span>' : esc(c.before)",
+            "c.after == null ? '<span class=\"muted\">—</span>' : esc(c.after)",
+            // Plain text joined before esc(t('xferFloor', floor)).
+            "s", "flags.join(', ')"
+        )
+        val loose = transfer.lines()
+            .filterNot { line -> listOf("toast(", "confirm(", "prompt(", "getElementById(").any { it in line } }
+            .flatMap { line -> Regex("\\$\\{([^}]*)}").findAll(line).map { it.groupValues[1].trim() } }
+            .filterNot { it.startsWith("esc(") || it.startsWith("t(") || it in allowed }
+            // The start of a nested template: its own interpolations are checked on their own.
+            .filterNot { Regex("^(problems|skipped|floor)[.\\w]*( \\? `|\\.map\\()").containsMatchIn(it) }
+        assertTrue(loose.isEmpty(), "unescaped interpolation(s) in the settings import preview: $loose")
+        for (field in listOf("c.item", "c.section", "s.item", "s.reason", "x")) {
+            assertTrue("esc($field" in transfer || "esc(transferSection($field" in transfer, "$field reaches the page through esc()")
+        }
+        val i18n = listOf(script("app-transfer.js"))
+        for (key in listOf("xferTitle", "xferHint", "xferExport", "xferImport", "xferApply", "xferConfirm", "xferRefused")) {
+            assertTrue(Regex("\\b$key:").findAll(i18n.single()).count() == 2, "$key in TR and EN")
+        }
+    }
 }

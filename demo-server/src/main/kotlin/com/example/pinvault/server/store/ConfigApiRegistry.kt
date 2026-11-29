@@ -44,11 +44,43 @@ class ConfigApiRegistry(private val db: DatabaseManager) {
                 stmt.setString(3, mode)
                 stmt.executeUpdate()
             }
-            conn.prepareStatement("UPDATE config_apis SET port = ?, mode = ? WHERE id = ?").use { stmt ->
+            // A start makes the API come back at the next boot, also one an import
+            // registered stopped ([registerStopped]).
+            conn.prepareStatement("UPDATE config_apis SET port = ?, mode = ?, auto_start = 1 WHERE id = ?").use { stmt ->
                 stmt.setInt(1, port)
                 stmt.setString(2, mode)
                 stmt.setString(3, id)
                 stmt.executeUpdate()
+            }
+        }
+    }
+
+    /**
+     * Registers [id] without starting it (`auto_start = 0`): a settings import
+     * creates the Config APIs its file names and this server lacks this way, so
+     * that nothing listens on a port before an admin starts it. Returns false
+     * when [id] has a row already (left as it is).
+     */
+    fun registerStopped(id: String, port: Int, mode: String): Boolean = db.connection().use { conn ->
+        conn.prepareStatement(
+            "INSERT OR IGNORE INTO config_apis (id, port, mode, auto_start, created_at) VALUES (?, ?, ?, 0, datetime('now'))"
+        ).use { stmt ->
+            stmt.setString(1, id)
+            stmt.setInt(2, port)
+            stmt.setString(3, mode)
+            stmt.executeUpdate() > 0
+        }
+    }
+
+    /** One registered Config API: what the boot and a settings export read. */
+    data class Row(val id: String, val port: Int, val mode: String, val autoStart: Boolean, val vaultEnabled: Boolean)
+
+    /** Every registered Config API, by id. */
+    fun rows(): List<Row> = db.connection().use { conn ->
+        conn.prepareStatement("SELECT id, port, mode, auto_start, vault_enabled FROM config_apis ORDER BY id").use { stmt ->
+            val rs = stmt.executeQuery()
+            buildList {
+                while (rs.next()) add(Row(rs.getString("id"), rs.getInt("port"), rs.getString("mode"), rs.getInt("auto_start") == 1, rs.getInt("vault_enabled") == 1))
             }
         }
     }

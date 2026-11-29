@@ -229,7 +229,8 @@ info:
       (`config_api_lifecycle`),
       `/api/v1/server-tls-pins/regenerate|rotate-to-backup|renew|upload|fetch-from-url`,
       `POST /api/v1/signing-key/regenerate`, `PUT /api/v1/signing-keyset`,
-      `PUT /api/v1/server-settings` (`server_settings`) and the
+      `PUT /api/v1/server-settings` (`server_settings`), `POST /api/v1/settings/import`
+      (`settings_import`) and the
       host ACL writes (`PUT /api/v1/config-apis/{configApiId}/default-host-acl`,
       `PUT /api/v1/config-apis/{configApiId}/devices/{deviceId}/host-acl`).
       Also gated, each under its own operation name: **trust material and
@@ -574,6 +575,139 @@ paths:
               schema: { $ref: '#/components/schemas/ServerSettingsView' }
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/settings/export:
+    get:
+      tags: [monitoring]
+      operationId: exportSettings
+      summary: Download every setting as one file (no secrets)
+      description: |
+        Versioned JSON (`"format": "pinvault-settings"`, `"formatVersion": 1`),
+        sent as a download (`Content-Disposition: attachment`): the dashboard's
+        saved server settings, every Config API (id, port, mode, vault switch)
+        and per Config API its pins, managed trust roots, default and per-device
+        host lists, vault files' policies (access, encryption, expiry — never the
+        contents) and its stored attestation policy. Enrollment policies are
+        listed under `info` for reading only. No keystore, signing key, token
+        secret, API key, host client certificate, vault content or enrollment
+        code is in the file. Audited as `settings_exported` (who, when, counts).
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      responses:
+        '200':
+          description: The settings file.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsFile' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/settings/import/preview:
+    post:
+      tags: [monitoring]
+      operationId: previewSettingsImport
+      summary: What importing a settings file would change here (dry run)
+      description: |
+        Body: a file `GET /api/v1/settings/export` wrote. Answers the difference
+        from this server, line by line (`changes`), what of the file is left out
+        and why (`skipped`: a vault file this server lacks, a setting its
+        environment fixes, a Config API whose port or mode differs), the Config
+        APIs it would create stopped, and `problems` that stop it from being
+        applied (the server would not start, the live certificate check failed).
+        Writes nothing. `400` with `invalid_file`, `not_a_settings_file`,
+        `unsupported_format_version` or `invalid_settings_file` (`details`, one
+        line each) for a file that cannot be read.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsFile' }
+      responses:
+        '200':
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsImportPlan' }
+        '400':
+          description: The file is not a settings file of this format version, or carries a value this server refuses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsImportError' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/settings/import:
+    post:
+      tags: [monitoring]
+      operationId: importSettings
+      summary: Import a settings file (adds and updates, removes nothing)
+      description: |
+        Writes what the preview listed. Only adds and updates: hosts, roots,
+        host-list names and settings the file does not mention stay. A host
+        whose entry changes is published as the NEXT version here (the file's
+        version numbers are not used); a new host continues its own version
+        sequence. A Config API the file names and this server lacks is created
+        stopped (nothing listens until it is started). Vault policies apply only
+        to files this server has; contents never move. Server settings apply at
+        the next start (`settingsPendingRestart`).
+
+        With approvals on it waits for a second admin (`202`, operation
+        `settings_import`); the card is the preview and goes stale (`409`) when
+        anything it lists moved. Lowering an attestation flag the production
+        floor holds needs that approval (`403 two_person_approval_required`
+        otherwise). `422 import_refused` when the server would not start with
+        the settings or the live certificate check fails
+        (`?liveCheckOverride=<reason>` as on a pin write); `409 stale_config`
+        when a scope's pins moved while it was being written (nothing of the
+        pins saved). Audited as `settings_imported`, plus the usual pin,
+        trust-root and Config API entries.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - name: liveCheckOverride
+          in: query
+          required: false
+          schema: { type: string }
+          description: Reason to publish pins the live check refused (only with `PIN_LIVE_CHECK_ALLOW_OVERRIDE`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsFile' }
+      responses:
+        '200':
+          description: Applied; the plan that was written, with `applied` and `settingsPendingRestart`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsImportPlan' }
+        '202':
+          description: 'Waits for a second admin (`{"pendingApproval": true, "changeRequestId": …}`).'
+        '400':
+          description: The file cannot be read (see the preview).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsImportError' }
+        '403':
+          description: '`two_person_approval_required` (the file lowers the attestation floor), or an invalid admin key.'
+        '409':
+          description: '`stale_config`, or the approved card is stale.'
+        '422':
+          description: '`import_refused`: the server would not start, or the live certificate check failed.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsImportError' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
 
   /docs:
     get:
@@ -7023,6 +7157,111 @@ components:
         (e.g. `hostname gerekli`, `Host bulunamadi`).
       properties:
         error: { type: string }
+
+    SettingsFile:
+      type: object
+      description: What `GET /api/v1/settings/export` writes and the import reads. No secret is in it.
+      required: [format, formatVersion]
+      properties:
+        format: { type: string, enum: [pinvault-settings] }
+        formatVersion: { type: integer, example: 1, description: 'This server reads version 1; another is refused (`unsupported_format_version`).' }
+        exportedAt: { type: string, format: date-time }
+        exportedBy: { type: string, description: The admin who exported it (as the audit log names them). }
+        note: { type: string }
+        serverSettings:
+          type: object
+          properties:
+            values:
+              type: object
+              additionalProperties: { type: string }
+              example: { PIN_LIVE_CHECK: warn, CONFIG_TTL_SECONDS: '3600' }
+        configApis:
+          type: array
+          items:
+            type: object
+            required: [id, port]
+            properties:
+              id: { type: string, example: default-tls }
+              port: { type: integer, example: 8091 }
+              mode: { type: string, enum: [tls, mtls] }
+              vaultEnabled: { type: boolean }
+              pins:
+                type: array
+                items:
+                  type: object
+                  required: [hostname, sha256]
+                  properties:
+                    hostname: { type: string }
+                    sha256: { type: array, items: { type: string } }
+                    version: { type: integer, description: 'For reading only: an import publishes the next version of this server.' }
+                    forceUpdate: { type: boolean }
+                    mtls: { type: boolean }
+              trustRoots: { type: array, items: { type: string } }
+              defaultHostAcl: { type: array, items: { type: string } }
+              deviceHostAcl:
+                type: object
+                additionalProperties: { type: array, items: { type: string } }
+              vaultFiles:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    key: { type: string }
+                    accessPolicy: { type: string, enum: [public, api_key, token, token_mtls] }
+                    encryption: { type: string, enum: [plain, at_rest, end_to_end, user_auth] }
+                    expiresAt: { type: string, nullable: true }
+                    version: { type: integer }
+              attestationPolicy:
+                type: object
+                properties:
+                  flags: { type: object, additionalProperties: { type: string, enum: [reject, warn, ignore] } }
+                  revealReasons: { type: boolean }
+                  tokenTtlSeconds: { type: integer }
+                  attestIntervalSeconds: { type: integer }
+        info:
+          type: object
+          description: For reading only (enrollment policies); an import ignores it.
+
+    SettingsImportPlan:
+      type: object
+      properties:
+        summary: { type: string }
+        exportedAt: { type: string }
+        exportedBy: { type: string }
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              section: { type: string, example: pins }
+              scope: { type: string, description: 'The Config API; empty for server settings.' }
+              item: { type: string, example: api.example.com }
+              before: { type: string, nullable: true }
+              after: { type: string, nullable: true }
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              section: { type: string }
+              scope: { type: string }
+              item: { type: string }
+              reason: { type: string }
+        newConfigApis:
+          type: array
+          items: { type: object, properties: { id: { type: string }, port: { type: integer }, mode: { type: string } } }
+        problems: { type: array, items: { type: string } }
+        floorLowered: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        liveCheck: { type: object }
+        applied: { type: boolean }
+        settingsPendingRestart: { type: boolean }
+
+    SettingsImportError:
+      type: object
+      properties:
+        error: { type: string, example: unsupported_format_version }
+        message: { type: string }
+        details: { type: array, items: { type: string } }
 
     ServerSettingsError:
       type: object

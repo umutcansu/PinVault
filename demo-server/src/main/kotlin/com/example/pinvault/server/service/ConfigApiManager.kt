@@ -148,6 +148,11 @@ class ConfigApiManager(
         }
     }
 
+    /** Lists [id] as stopped without starting it (a Config API a settings import created); no-op while it runs. */
+    fun addStopped(id: String, port: Int, mode: String, keystorePath: String) {
+        if (!instances.containsKey(id)) stoppedInstances.putIfAbsent(id, ConfigApiInstance(id, port, mode, keystorePath))
+    }
+
     fun removeStopped(id: String) {
         stoppedInstances.remove(id)
     }

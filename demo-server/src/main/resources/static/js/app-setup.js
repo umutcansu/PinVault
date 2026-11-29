@@ -357,6 +357,7 @@ function setupServerStep() {
       </table>
     </div>
     ${settingsCard()}
+    ${typeof settingsTransferCard === 'function' ? settingsTransferCard() : ''}
     <div class="card">
       <div class="card-head">
         <div class="card-title">${t('setupAllEnv')}</div>

@@ -9,6 +9,7 @@ import com.example.pinvault.server.route.setupRoutes
 import com.example.pinvault.server.route.pinSnapshotRoutes
 import com.example.pinvault.server.route.setupCertificatesRoute
 import com.example.pinvault.server.route.serverSettingsRoutes
+import com.example.pinvault.server.route.settingsTransferRoutes
 import com.example.pinvault.server.route.adminVaultRoutes
 import com.example.pinvault.server.route.attestationAdminRoutes
 import com.example.pinvault.server.route.attestationRoutes
@@ -784,6 +785,17 @@ private fun startServer() {
     val attestationLimits = com.example.pinvault.server.route.AttestationLimits.of(attestationRateLimit, attestationDeviceRateLimit,
         deviceKeys = com.example.pinvault.server.service.RateLimiter.identityTableSize(
             if (attestationDeviceLimit == 0) 0 else perConfigApi(attestationDeviceLimit, configApisAtStart), name = "ATTESTATION_DEVICE_RATE_KEYS"))
+    // Settings export / import (route/SettingsTransferRoutes.kt): the handler and the approval card plan with it.
+    val settingsTransfer = com.example.pinvault.server.service.SettingsTransfer(
+        pinConfigStore, historyStore, com.example.pinvault.server.service.ServerSettingsStore.forDbPath(dbPath), configApiRegistry,
+        configApis = {
+            configApiManager.getAll().map { com.example.pinvault.server.service.SettingsTransfer.ApiInfo(it.id, it.port, it.mode, true) } +
+                configApiManager.getAllStopped().map { com.example.pinvault.server.service.SettingsTransfer.ApiInfo(it.id, it.port, it.mode, false) }
+        },
+        addStopped = { id, port, mode -> configApiManager.addStopped(id, port, mode, serverKeystorePath.absolutePath) },
+        hostAcl = deviceHostAclStore, vaultFiles = vaultFileStore, attestation = attestationService,
+        attestationPolicies = attestationPolicyStore, enrollmentPolicies = enrollmentPolicyStore, liveGate = liveGate, audit = auditLog
+    )
     // Built here, not with the approval service above: its cards need the attestation service.
     changeDescriber = com.example.pinvault.server.service.ChangeDescriber(
         pinConfigStore, certPlanner, liveGate, ::stateHash, vaultFileStore, vaultTokenStore, audit = auditLog,
@@ -796,6 +808,7 @@ private fun startServer() {
         deviceKeyOf = { scope, deviceId, userAuth ->
             (if (userAuth) devicePublicKeyStore.userAuthKeys() else devicePublicKeyStore).get(deviceId, scope)?.publicKeyPem
         },
+        settingsTransfer = settingsTransfer,
         // Which running API a start on a port would stop.
         portHolder = { port -> configApiManager.getAll().firstOrNull { it.port == port }?.id },
         // The upload handler's own refusal, made when the upload is requested.
@@ -1117,6 +1130,10 @@ private fun startServer() {
         }
     }
 
+    // Registered but not started (a settings import creates them so): listed as stopped.
+    configApiRegistry.rows().filter { !it.autoStart && it.id != "default-tls" }
+        .forEach { configApiManager.addStopped(it.id, it.port, it.mode, serverKeystorePath.absolutePath) }
+
     for (api in apisToStart) {
         if (api.id != "default-tls" && !configApiManager.isRunning(api.id)) {
             try {
@@ -1258,6 +1275,8 @@ private fun startServer() {
             adminVaultRoutes(db, deviceHostAclStore, configApiRegistry, audit = auditLog)
             // Attestation policies, devices, stats and the PinVault-Token secrets (ATTESTATION.md §6).
             attestationAdminRoutes(attestationService, attestationPolicyStore, attestedDeviceStore, attestationTokenSecretStore, auditLog)
+            // Settings export / import (a dry-run preview, then a gated write).
+            settingsTransferRoutes(settingsTransfer)
 
             // /api/v1/config/{configApiId}[/update], /api/v1/management/hosts/{configApiId}/generate-cert
             managementConfigRoutes(pinConfigStore, historyStore, hostStore, certService, liveGate, auditLog, certPlanner)

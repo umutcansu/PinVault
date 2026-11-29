@@ -42,6 +42,10 @@ object PinAffectingRoutes {
         // check and the attestation modes among them. One admin must not
         // turn the two-person rule off alone.
         Triple(HttpMethod.Put, Regex("^/api/v1/server-settings$"), "server_settings"),
+        // A settings import writes all of the above at once (pins, roots, host
+        // lists, vault policies, attestation, settings): one card, the preview.
+        // The preview (POST …/import/preview) writes nothing and is not here.
+        Triple(HttpMethod.Post, Regex("^/api/v1/settings/import$"), "settings_import"),
         // Which hosts a device's config lists (and so which it may reach):
         // granting a device a host it should not see is as good as adding a pin
         // for it. Revocation (DELETE /api/v1/client-certs/{id}) is deliberately

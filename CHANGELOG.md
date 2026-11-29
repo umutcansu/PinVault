@@ -4,6 +4,23 @@
 
 ### Server
 
+- **Settings can be exported to a file and imported on another server.** Setup wizard
+  → *Move Settings*: *Export* (`GET /api/v1/settings/export`) downloads a versioned,
+  readable JSON file (`pinvault-settings`, format version 1) with the saved server
+  settings, every Config API, and per Config API its pins, managed trust roots,
+  default and per-device host lists, vault file policies and attestation policy. No
+  secret is in it (keystores, signing key, token secrets, API keys, host client
+  certificates, vault contents and enrollment codes stay where they are); each export
+  is audited (`settings_exported`). *Import* shows the difference first
+  (`POST /api/v1/settings/import/preview`, writes nothing) and then writes it
+  (`POST /api/v1/settings/import`): it only adds and updates, changed pins are
+  published as new versions of this server, a Config API this server lacks is created
+  stopped, vault policies apply to files that exist here. Under two-person approval it
+  is one `settings_import` request whose card is the preview and goes stale when
+  anything on it moved. A broken file, one of another format version or one carrying
+  a value this server refuses is answered `400` with the reason. Config APIs
+  registered without being started are listed as stopped after a restart, and a start
+  makes them come back at the next boot.
 - **The Config API certificate can be renewed over the same key.** It is self-signed
   and valid for one year, and its pins are the apps' bootstrap pins, which no config
   can change. The only ways to keep it current were *Switch to backup key* (once: the

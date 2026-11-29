@@ -53,6 +53,19 @@ class DeviceHostAclStore(private val db: DatabaseManager) {
         }
     }
 
+    /** Every device of [configApiId] with a per-device grant, and its hosts (both sorted); for the settings export. */
+    fun devicesWithAcl(configApiId: String): Map<String, List<String>> = db.connection().use { conn ->
+        conn.prepareStatement(
+            "SELECT device_id, hostname FROM device_host_acl WHERE config_api_id = ? ORDER BY device_id, hostname"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            val rs = stmt.executeQuery()
+            val out = linkedMapOf<String, MutableList<String>>()
+            while (rs.next()) out.getOrPut(rs.getString("device_id")) { mutableListOf() }.add(rs.getString("hostname"))
+            out
+        }
+    }
+
     fun listForDevice(configApiId: String, deviceId: String): List<String> {
         db.connection().use { conn ->
             conn.prepareStatement("""

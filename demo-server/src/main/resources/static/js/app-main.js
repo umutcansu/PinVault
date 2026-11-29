@@ -106,7 +106,9 @@ const _actionHandlers = {
   // "How to" rows under the checklist (app-setup-howto.js)
   toggleSetupHowto, setupGoSetting,
   // Settings changed from the panel (applied at the next start)
-  setServerSetting, saveServerSettings, restartServer, dismissSettingsRejected
+  setServerSetting, saveServerSettings, restartServer, dismissSettingsRejected,
+  // Settings export / import (app-transfer.js)
+  exportSettings, pickSettingsFile, cancelSettingsImport, applySettingsImport
 };
 
 function _collectArgs(el) {

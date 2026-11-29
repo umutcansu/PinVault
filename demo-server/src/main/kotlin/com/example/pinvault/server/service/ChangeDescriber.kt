@@ -71,7 +71,9 @@ class ChangeDescriber(
     /** The lists a `host_acl` change is compared with; null = not mounted. */
     private val hostAcl: com.example.pinvault.server.store.DeviceHostAclStore? = null,
     /** A device's registered key (PEM) a `device_key_reset` drops: (scope, deviceId, userAuth) → key or null. */
-    private val deviceKeyOf: ((scope: String, deviceId: String, userAuth: Boolean) -> String?)? = null
+    private val deviceKeyOf: ((scope: String, deviceId: String, userAuth: Boolean) -> String?)? = null,
+    /** The planner a `settings_import` card is the preview of; null = the import route is not mounted. */
+    private val settingsTransfer: SettingsTransfer? = null
 ) {
     /** A gated operation nobody wrote a card for: refused, never shown as a bare name and path. */
     class Undescribed(op: String) : IllegalStateException("there is no approval card for '$op' yet")
@@ -374,6 +376,7 @@ class ChangeDescriber(
 
             // ── Settings and attestation: what the server enforces ──────
             "server_settings" -> describeSettings(detail, json)
+            "settings_import" -> describeImport(input, detail)
             "attestation_policy" -> describeAttestationPolicy(input, scope, detail)
             "attestation_device" -> describeAttestationDevice(input, scope, detail, json)
             "attestation_token_secrets" ->
@@ -461,6 +464,42 @@ class ChangeDescriber(
                 rows.joinToString("; ") { (key, before, after) -> "$key: ${shown(before)} → ${shown(after)}" }.ifEmpty { "no change" },
             JsonObject(detail + mapOf("changes" to changesJson(rows))),
             stateKey = stateKey("settings", *values.keys.sorted().map { "$it=${current[it] ?: "\u0001"}" }.toTypedArray())
+        )
+    }
+
+    /**
+     * A settings import: the preview, line by line ([SettingsTransfer.plan],
+     * the handler's own planner). Refused like the handler refuses it — a bad
+     * file, a server that would not start, a failed live check — so nobody is
+     * asked to approve what could not be written.
+     */
+    private fun describeImport(input: ChangeInput, detail: JsonObject): Description {
+        val transfer = settingsTransfer ?: throw IllegalStateException("settings import is not available on this server")
+        val plan = try {
+            transfer.plan(input.body, ExactQuery.parse(input.query)["liveCheckOverride"])
+        } catch (e: SettingsTransfer.BadFile) {
+            throw ApprovalService.Refused(HttpStatusCode.BadRequest, e.message ?: e.error, e.body())
+        }
+        if (plan.problems.isNotEmpty()) {
+            plan.liveChecks.forEach { (scope, decision) ->
+                val live = decision.result
+                if (decision.blocked && live != null) {
+                    audit?.record("live_check_blocked", live.describe(), scope, live.failures().joinToString(",") { it.hostname },
+                        Json.encodeToJsonElement(LiveCertificateGate.Result.serializer(), live), actor = input.requestedBy.ifEmpty { "unknown" })
+                }
+            }
+            throw ApprovalService.Refused(HttpStatusCode.UnprocessableEntity, plan.problems.take(3).joinToString("; "), errorBody("import_refused", plan.problems))
+        }
+        return Description(
+            "",
+            plan.summary(),
+            JsonObject(detail + mapOf(
+                "changes" to plan.cardRows(),
+                "skipped" to buildJsonArray { plan.skipped.forEach { s -> add(ApprovalService.plainText("${s.scope.ifEmpty { "server" }} · ${s.section} · ${s.item}: ${s.reason}", 300)) } }
+            ) + (plan.floorLowered.takeIf { it.isNotEmpty() }?.let { f ->
+                mapOf("floorLowered" to JsonArray(f.flatMap { (s, flags) -> flags.map { JsonPrimitive("$s: $it") } }))
+            } ?: emptyMap())),
+            stateKey = plan.stateKey()
         )
     }
 
@@ -824,6 +863,8 @@ class ChangeDescriber(
             "signing_key" to setOf(Staleness.END_STATE),
             "signing_keyset" to setOf(Staleness.END_STATE),
             "server_settings" to setOf(Staleness.STATE_KEY),
+            // The preview, described again at approval: any line of the difference that moved.
+            "settings_import" to setOf(Staleness.STATE_KEY),
             "host_acl" to setOf(Staleness.STATE_KEY),
             // Checked again by its handler when it runs (an id in use is refused then).
             "client_cert_upload" to setOf(Staleness.END_STATE),
