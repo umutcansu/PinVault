@@ -486,7 +486,8 @@ private fun startServer() {
     // One planner for every certificate-changing route and for the description
     // an approver is shown: what is shown is what is installed.
     val certPlanner = com.example.pinvault.server.service.CertChangePlanner(
-        certService, pinConfigStore, hostStore, serverCertId, bootstrapPins = { serverTlsPins.pins }
+        certService, pinConfigStore, hostStore, serverCertId, bootstrapPins = { serverTlsPins.pins },
+        offlineBootstrapPins = { serverTlsPins.offline }
     )
 
     // CONFIG_API_ADMIN_ROUTES: off (default, 2.6.0) | on. Off: the Config API listeners —

@@ -72,6 +72,7 @@ const _actionHandlers = {
   renderConfigApiDetail, renderEditPins, renderEmpty, renderHostList, renderInlineEditPins,
   renewCertAuto, renewCertUpload, revokeClientCert, revokeVaultToken, runHealthCheck,
   renewBootstrapCert, rotateBootstrapToBackup, rotateHostToBackup,
+  addOfflinePin, removeOfflinePin, toggleOfflineRotate, rotateToOffline,
   saveDefaultAcl, saveInlinePins, savePins, saveTrustRoots, saveVaultFilePolicy, selectHost,
   selectHostInApi, setLang,
   setVaultEnabled, setVaultStatusFilter, showAddConfigApi, showAddHost, showCertUploadForm,

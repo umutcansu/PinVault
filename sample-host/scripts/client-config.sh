@@ -112,6 +112,7 @@ HOST_PINS="$(host_pins || true)"
 [ -n "${HOST_PINS}" ] || { echo "data/certs/demo-server.pins yok — önce 'docker compose up -d'." >&2; exit 1; }
 PRIMARY="$(printf '%s\n' "${HOST_PINS}" | sed -n 1p)"
 BACKUP="$(printf '%s\n' "${HOST_PINS}" | sed -n 2p)"
+OFFLINE_PINS="$(host_offline_pins | tr -d ' \r' | grep -v '^$' | paste -sd, - || true)"
 
 # İmza anahtarları sunucudan: imzalayıcı bir HSM ya da KMS olabilir (anahtar
 # dosyası yok), ya da dosya SIGNING_KEY_PASSWORD ile şifreli olabilir.
@@ -398,6 +399,7 @@ host.attestation=true
 host.expectedSignerSha256=${ATTESTATION_SIGNER_SHA256:-}
 host.bootstrapPinPrimary=${PRIMARY}
 host.bootstrapPinBackup=${BACKUP}
+host.bootstrapPinsOffline=${OFFLINE_PINS}
 host.signingPublicKey=${SIGNING}
 host.signingPublicKeys=${SIGNING_KEYS}
 host.requiredSignatures=${REQUIRED_SIGNATURES}
@@ -430,6 +432,7 @@ sample-host.properties (üretmek için: ./scripts/client-config.sh --properties 
     host.tlsScope=${TLS_SCOPE}, host.mtlsScope=${MTLS_SCOPE}   # sunucudaki Config API kimlikleri (serverScope)
     host.bootstrapPinPrimary=${PRIMARY}
     host.bootstrapPinBackup=${BACKUP}
+    host.bootstrapPinsOffline=${OFFLINE_PINS}   # kasadaki çevrimdışı yedekler (boş olabilir)
     host.signingPublicKey=${SIGNING}
     mock.tlsPort=${MOCK_TLS_PORT}, mock.mtlsPort=${MOCK_MTLS_PORT}
     host.recoveryPort=${RECOVERY_PORT}      # kurtarma kapısı = https://${ADDR}:${RECOVERY_PORT}/  (süresi dolmuş sertifikayı yeniler)

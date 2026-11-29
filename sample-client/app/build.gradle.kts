@@ -119,6 +119,9 @@ android {
         field("HOST_MTLS_SCOPE", "host.mtlsScope", scopePattern, "Config API kimliği")
         field("HOST_BOOTSTRAP_PIN_PRIMARY", "host.bootstrapPinPrimary", pinPattern, "Base64 SHA-256 pin")
         field("HOST_BOOTSTRAP_PIN_BACKUP", "host.bootstrapPinBackup", pinPattern, "Base64 SHA-256 pin")
+        // Config API sertifikasının çevrimdışı yedekleri (anahtarı kasada; panel →
+        // Bootstrap → Çevrimdışı yedekler). Boş olabilir.
+        field("HOST_BOOTSTRAP_PINS_OFFLINE", "host.bootstrapPinsOffline", pinListPattern, "virgülle ayrılmış pin'ler")
         field("HOST_SIGNING_PUBLIC_KEY", "host.signingPublicKey", keyPattern, "Base64 public key")
         // İsteğe bağlı imza katmanları (boşsa yalnızca HOST_SIGNING_PUBLIC_KEY):
         // güvenilen bütün imza anahtarları (yedek dahil), kurtarma anahtarları

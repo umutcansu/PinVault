@@ -227,7 +227,7 @@ info:
       changes (`/api/v1/hosts/{hostname}/regenerate-cert|rotate-to-backup|upload-cert|fetch-cert-url|toggle-mtls|upload-client-cert`),
       `POST /api/v1/config-apis/delete`, `POST /api/v1/config-apis/start|stop`
       (`config_api_lifecycle`),
-      `/api/v1/server-tls-pins/regenerate|rotate-to-backup|renew|upload|fetch-from-url`,
+      `/api/v1/server-tls-pins/regenerate|rotate-to-backup|renew|rotate-to-offline|offline-pins|offline-pins/remove|upload|fetch-from-url`,
       `POST /api/v1/signing-key/regenerate`, `PUT /api/v1/signing-keyset`,
       `PUT /api/v1/server-settings` (`server_settings`), `POST /api/v1/settings/import`
       (`settings_import`) and the
@@ -1697,6 +1697,127 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BootstrapRenewError' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/server-tls-pins/offline-pins:
+    post:
+      tags: [server-tls]
+      operationId: addOfflineBootstrapPin
+      summary: Add an offline backup pin of the server TLS certificate
+      description: |
+        An offline backup is a key kept off this server (made with `offline-keygen.sh tls <name>`
+        on another machine; only its pin comes here). Its pin joins the bootstrap pins apps
+        carry (`GET` → `pins`, `offlinePins`) and stays there through every other change of the
+        certificate (renew, switch to the stored backup, regenerate, upload). Body:
+        `{"pin": "<Base64 SHA-256 of the key>"}`. The list changes; no key or certificate does.
+        A `bootstrap_pins` change under two-person approval; stale when the bootstrap pins moved.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      responses:
+        '200':
+          description: The pins with the new offline backup.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerTlsPinsMutation' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '400':
+          description: No pin or a malformed one.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfflineBackupError' }
+        '409':
+          description: The pin is already among the bootstrap pins.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfflineBackupError' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/server-tls-pins/offline-pins/remove:
+    post:
+      tags: [server-tls]
+      operationId: removeOfflineBootstrapPin
+      summary: Remove an offline backup pin
+      description: |
+        Body `{"pin": "…"}`: one of `offlinePins`. It leaves the list (installed apps keep the pin
+        until their next release; the server no longer accepts a switch to that key). The served
+        key and the stored backup cannot be removed this way.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      responses:
+        '200':
+          description: The pins without it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerTlsPinsMutation' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '404':
+          description: Not an offline backup pin.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfflineBackupError' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/server-tls-pins/rotate-to-offline:
+    post:
+      tags: [server-tls]
+      operationId: rotateServerTlsToOffline
+      summary: Move the server TLS certificate onto an offline backup key
+      description: |
+        For a server whose disk was read: the primary key and the stored backup count as gone
+        together. `multipart/form-data` with `file` (the offline key's PKCS#12 or JKS, as
+        `offline-keygen.sh tls` writes it), `password` and `format` (`pkcs12` default, or
+        `jks`). Only the key is taken; its pin must be one of `offlinePins`. The certificate is
+        issued here (self-signed, one year, the served certificate's subject and names), a NEW
+        stored backup is made, and the pins become that key, the new backup and the remaining
+        offline backups — the old primary and old stored backup leave the list. Installed apps
+        carry the offline pin, so they keep connecting without an update; put the new backup's
+        pin into the next release. Running listeners keep the old keystore until the process
+        restarts (`restartRequired: true`).
+
+        A `bootstrap_pins` change under two-person approval: the approver is shown the plan
+        (`detail.certificate`, `source: offline_promoted`) and exactly that is installed.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, password]
+              properties:
+                file: { type: string, format: binary }
+                password: { type: string }
+                format: { type: string, enum: [pkcs12, p12, pfx, jks] }
+      responses:
+        '200':
+          description: The new pins; restart the process to serve the certificate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerTlsPinsMutation' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '400':
+          description: No file or password, or the file cannot be opened.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfflineBackupError' }
+        '409':
+          description: The key in the file is not one of the offline backup pins.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfflineBackupError' }
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
 
@@ -7322,6 +7443,17 @@ components:
           enum: [no_keystore, not_self_signed, key_not_published]
         error: { type: string }
 
+    OfflineBackupError:
+      type: object
+      description: >
+        Why an offline backup change was refused. Branch on `reason`; `error`
+        is an English explanation.
+      properties:
+        reason:
+          type: string
+          enum: [pin_required, invalid_pin, pin_already_listed, not_an_offline_pin, password_required, invalid_keystore]
+        error: { type: string }
+
     ErrorList:
       type: object
       description: Multi-error envelope used by pin-config validation.
@@ -7697,6 +7829,14 @@ components:
           type: string
           format: date-time
           description: End of the certificate this server serves for the Config API. Absent when it serves none (pins read from a URL).
+        pins:
+          type: array
+          items: { type: string }
+          description: Every bootstrap pin apps must carry, in order — the served key, the stored backup, then the offline backups.
+        offlinePins:
+          type: array
+          items: { type: string }
+          description: Pins of the offline backup keys (kept off this server). A part of `pins`.
         renewable:
           type: boolean
           description: True when `POST /api/v1/server-tls-pins/renew` can reissue it over the same key (self-signed, and its key is one of the bootstrap pins).
@@ -7709,6 +7849,9 @@ components:
         regenerated: { type: boolean }
         rotated: { type: boolean }
         renewed: { type: boolean }
+        offlinePinAdded: { type: boolean }
+        offlinePinRemoved: { type: boolean }
+        rotatedToOffline: { type: boolean }
         uploaded: { type: boolean }
         restartRequired:
           type: boolean

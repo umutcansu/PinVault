@@ -72,7 +72,12 @@ class _MyHomePageState extends State<MyHomePage> {
             id: 'default-tls',
             url: 'https://192.168.1.80:8091/',
             bootstrapPins: const [
-              HostPin(hostname: '192.168.1.80', sha256: [_configApiPin, '<your-backup-pin>']),
+              // The served key, the server's stored backup and any offline backups
+              // (keys kept off the server: `offline-keygen.sh tls <name>`, then
+              // dashboard → Bootstrap → Offline Backups). These pins are the one
+              // thing a config cannot change; an offline one lets the server move
+              // to a key from the safe after its disk was read, with no app update.
+              HostPin(hostname: '192.168.1.80', sha256: [_configApiPin, '<your-backup-pin>', '<your-offline-backup-pin>']),
               HostPin(hostname: '192.168.1.80:8093', sha256: _recoveryPins),
             ],
             signaturePublicKey: '<your-signing-public-key>',

@@ -39,6 +39,16 @@ host_pins() {
     fi
 }
 
+# Config API sertifikasının çevrimdışı yedek pin'leri (panel → Bootstrap →
+# Çevrimdışı yedekler); yoksa boş.
+host_offline_pins() {
+    if [ -r data/certs/demo-server.offline.pins ]; then
+        cat data/certs/demo-server.offline.pins
+    elif [ ! -d data/certs ]; then
+        docker compose exec -T -u "$(container_user)" pinvault-host cat /data/certs/demo-server.offline.pins 2>/dev/null || true
+    fi
+}
+
 # Container içinde data/ dosyalarının sahibi olan kullanıcı (uid:gid): imajdaki
 # pinvault (10001) ya da .env'deki PINVAULT_UID / PINVAULT_GID (entrypoint.sh).
 # `docker compose exec -u` ile dosya okuyan betikler bunu kullanır.

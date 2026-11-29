@@ -32,17 +32,23 @@ class CertChangePlanner(
     private val hostStore: HostStore,
     /** Keystore id and current pins of the Config API's own TLS certificate (the apps' bootstrap pins). */
     private val serverCertId: String = "demo-server",
-    private val bootstrapPins: () -> List<String> = { emptyList() }
+    private val bootstrapPins: () -> List<String> = { emptyList() },
+    /** The pins of the Config API's OFFLINE backup keys (part of [bootstrapPins]; kept off this server). */
+    private val offlineBootstrapPins: () -> List<String> = { emptyList() }
 ) {
     enum class Kind(val host: Boolean, val adds: Boolean) {
         ADD_GENERATED(true, true), ADD_FETCHED(true, true), ADD_UPLOADED(true, true),
         REGENERATE(true, false), ROTATE(true, false), UPLOAD(true, false), FETCH(true, false),
         BOOTSTRAP_REGENERATE(false, false), BOOTSTRAP_ROTATE(false, false), BOOTSTRAP_RENEW(false, false),
-        BOOTSTRAP_UPLOAD(false, false), BOOTSTRAP_FETCH(false, false)
+        BOOTSTRAP_UPLOAD(false, false), BOOTSTRAP_FETCH(false, false),
+        BOOTSTRAP_OFFLINE_ADD(false, false), BOOTSTRAP_OFFLINE_REMOVE(false, false), BOOTSTRAP_ROTATE_OFFLINE(false, false)
     }
 
     /** The apps' bootstrap pins as published now. */
     fun currentBootstrapPins(): List<String> = bootstrapPins()
+
+    /** The offline backup pins as published now (a part of [currentBootstrapPins]). */
+    fun currentOfflineBootstrapPins(): List<String> = offlineBootstrapPins()
 
     /**
      * A fingerprint of what a bootstrap change starts from: the apps' current
@@ -51,7 +57,8 @@ class CertChangePlanner(
      * after a regenerate replaced it).
      */
     fun bootstrapState(): String =
-        bootstrapPins().sorted().joinToString(",") + "|" + (certService.backupPin(serverCertId) ?: "-")
+        bootstrapPins().sorted().joinToString(",") + "|" + (certService.backupPin(serverCertId) ?: "-") +
+            "|" + offlineBootstrapPins().sorted().joinToString(",")
 
     /** The planned change behind an admin route (a canonical path), or null when the route plans no certificate. */
     fun kindOf(canonicalPath: String): Kind? = ROUTES.firstOrNull { it.first.matches(canonicalPath) }?.second
@@ -156,10 +163,12 @@ class CertChangePlanner(
             Kind.BOOTSTRAP_REGENERATE -> certService.planGenerated(BOOTSTRAP_HOST)
             Kind.BOOTSTRAP_ROTATE -> certService.planRotation(serverCertId, BOOTSTRAP_HOST)
             // The pins stay exactly as apps hold them; check() made sure the served key is one of them.
-            Kind.BOOTSTRAP_RENEW -> certService.planRenewal(serverCertId, BOOTSTRAP_HOST, bootstrapPins())
+            Kind.BOOTSTRAP_RENEW -> certService.planRenewal(serverCertId, BOOTSTRAP_HOST, bootstrapPins().filter { it !in offlineBootstrapPins() })
             Kind.BOOTSTRAP_UPLOAD -> imported(form(contentType, body), BOOTSTRAP_HOST, keepBackupOf = serverCertId)
             Kind.BOOTSTRAP_FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), BOOTSTRAP_HOST, jsonField(body, "backupPin"))
-        }
+            Kind.BOOTSTRAP_OFFLINE_ADD, Kind.BOOTSTRAP_OFFLINE_REMOVE -> offlinePinChange(kind, jsonField(body, "pin"))
+            Kind.BOOTSTRAP_ROTATE_OFFLINE -> offlinePromotion(form(contentType, body))
+        }.let { if (kind.host) it else withOfflinePins(kind, it) }
         // The same host-name rules the library applies: an entry every device
         // would refuse is refused here, before anything is planned or stored.
         // The pins too (two distinct, well-formed): an uploaded keystore whose
@@ -177,6 +186,70 @@ class CertChangePlanner(
         }
         if (kind.adds) checkNew(scope, plan.hostname)
         return plan
+    }
+
+    /**
+     * A bootstrap plan with the offline backups added: they stay in the list
+     * apps carry whatever happens to the certificate's own two keys. A plan
+     * that changes the offline list itself (add, remove, promote) already
+     * says what it is.
+     */
+    private fun withOfflinePins(kind: Kind, plan: CertPlan): CertPlan {
+        if (plan.offlinePins != null) return plan
+        val offline = offlineBootstrapPins().filter { it !in plan.pins }
+        return plan.copy(pins = (plan.pins + offline).distinct(), offlinePins = offline)
+    }
+
+    /** Adds or removes one offline backup pin: the list changes, nothing else (no key, no certificate). */
+    private fun offlinePinChange(kind: Kind, pin: String?): CertPlan {
+        val value = pin ?: throw PlanRefused(HttpStatusCode.BadRequest, reason("pin_required", "The pin (SHA-256 of the key, Base64) is required."))
+        PinConfigRules.pinError(value)?.let { throw PlanRefused(HttpStatusCode.BadRequest, reason("invalid_pin", it)) }
+        val all = bootstrapPins()
+        val offline = offlineBootstrapPins()
+        val nextOffline = if (kind == Kind.BOOTSTRAP_OFFLINE_ADD) {
+            if (value in all) throw PlanRefused(HttpStatusCode.Conflict, reason("pin_already_listed", "This pin is already among the bootstrap pins."))
+            offline + value
+        } else {
+            if (value !in offline) throw PlanRefused(HttpStatusCode.NotFound, reason("not_an_offline_pin", "This pin is not one of the offline backup pins."))
+            offline - value
+        }
+        val own = all.filter { it !in offline }
+        val served = certService.servedCertificate(serverCertId)
+        return CertPlan(
+            source = if (kind == Kind.BOOTSTRAP_OFFLINE_ADD) "offline_pin_added" else "offline_pin_removed",
+            hostname = BOOTSTRAP_HOST,
+            pins = (own + nextOffline).distinct(),
+            subject = served?.subjectX500Principal?.name ?: "",
+            issuer = served?.issuerX500Principal?.name ?: "",
+            notBefore = served?.notBefore?.toInstant()?.toString() ?: "",
+            notAfter = served?.notAfter?.toInstant()?.toString() ?: "",
+            fingerprint = "",
+            offlinePins = nextOffline
+        )
+    }
+
+    /**
+     * The Config API certificate moved onto an offline backup key: the key in
+     * the uploaded file must be one of the offline pins (apps carry it), and it
+     * leaves the offline list — it now serves. The certificate's own two pins
+     * become that key and a NEW stored backup; the other offline pins stay.
+     */
+    private fun offlinePromotion(form: MultipartForm): CertPlan {
+        val bytes = form.file ?: throw PlanRefused(HttpStatusCode.BadRequest, "Dosya gerekli")
+        val password = form.fields["password"]?.takeIf { it.isNotEmpty() }
+            ?: throw PlanRefused(HttpStatusCode.BadRequest, reason("password_required", "The keystore's password is required."))
+        val (plan, offlinePin) = try {
+            certService.planOfflinePromotion(serverCertId, BOOTSTRAP_HOST, bytes, password, form.fields["format"] ?: "pkcs12")
+        } catch (e: Exception) {
+            throw PlanRefused(HttpStatusCode.BadRequest, reason("invalid_keystore", "Import hatasi: ${e.message}"))
+        }
+        val offline = offlineBootstrapPins()
+        if (offlinePin !in offline) {
+            throw PlanRefused(HttpStatusCode.Conflict, reason("not_an_offline_pin",
+                "The key in the file is not one of the offline backup pins, so apps would refuse it. Its pin: $offlinePin"))
+        }
+        val remaining = offline - offlinePin
+        return plan.copy(pins = (plan.pins + remaining).distinct(), offlinePins = remaining)
     }
 
     /** An uploaded client certificate, checked as the upload handler checks it (one end-entity certificate, never a CA). */
@@ -245,6 +318,9 @@ class CertChangePlanner(
             Regex("^/api/v1/server-tls-pins/regenerate$") to Kind.BOOTSTRAP_REGENERATE,
             Regex("^/api/v1/server-tls-pins/rotate-to-backup$") to Kind.BOOTSTRAP_ROTATE,
             Regex("^/api/v1/server-tls-pins/renew$") to Kind.BOOTSTRAP_RENEW,
+            Regex("^/api/v1/server-tls-pins/offline-pins$") to Kind.BOOTSTRAP_OFFLINE_ADD,
+            Regex("^/api/v1/server-tls-pins/offline-pins/remove$") to Kind.BOOTSTRAP_OFFLINE_REMOVE,
+            Regex("^/api/v1/server-tls-pins/rotate-to-offline$") to Kind.BOOTSTRAP_ROTATE_OFFLINE,
             Regex("^/api/v1/server-tls-pins/upload$") to Kind.BOOTSTRAP_UPLOAD,
             Regex("^/api/v1/server-tls-pins/fetch-from-url$") to Kind.BOOTSTRAP_FETCH
         )

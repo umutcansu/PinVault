@@ -678,8 +678,17 @@ class ChangeDescriber(
             val pinsLine = if (plan.pins.toSet() == planner.currentBootstrapPins().toSet())
                 "bootstrap pins stay $pins (same key) — apps keep connecting without an update"
             else "bootstrap pins become $pins — apps hold them as bootstrap pins"
+            val offlineNow = planner.currentOfflineBootstrapPins()
+            val offlineNext = plan.offlinePins ?: offlineNow
+            fun short(pin: String) = pin.take(12) + "…"
+            val what = when (plan.source) {
+                "offline_pin_added" -> "Config API offline backup pin added: ${(offlineNext - offlineNow.toSet()).joinToString { short(it) }}"
+                "offline_pin_removed" -> "Config API offline backup pin removed: ${(offlineNow - offlineNext.toSet()).joinToString { short(it) }}"
+                "offline_promoted" -> "Config API TLS certificate moved onto offline backup key ${short(plan.pins.first())} (a new stored backup is made) → $certificate"
+                else -> "Config API TLS certificate → $certificate"
+            }
             return Description(
-                "", "Config API TLS certificate → $certificate; $pinsLine",
+                "", "$what; $pinsLine",
                 JsonObject(detail + mapOf("certificate" to plan.publicJson())), prepared = plan.encode(),
                 // A rotate promotes the backup that is stored now; a regenerate approved in between replaces it.
                 stateRefs = mapOf(ref("bootstrap"))

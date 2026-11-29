@@ -539,10 +539,21 @@ public class App extends Application {
 
     // ── Config parçaları ─────────────────────────────────────────────────────
 
+    /**
+     * Config API'nin bütün başlangıç pin'leri: sunucunun anahtarı, sunucudaki
+     * yedek ve kasadaki çevrimdışı yedekler. Sunucunun diski ele geçirilip
+     * çevrimdışı bir yedeğe geçildiğinde uygulama güncellenmeden bağlanır.
+     */
+    static List<String> hostBootstrapPins() {
+        List<String> pins = new ArrayList<>(Arrays.asList(BuildConfig.HOST_BOOTSTRAP_PIN_PRIMARY, BuildConfig.HOST_BOOTSTRAP_PIN_BACKUP));
+        for (String pin : splitPins(BuildConfig.HOST_BOOTSTRAP_PINS_OFFLINE)) if (!pins.contains(pin)) pins.add(pin);
+        return pins;
+    }
+
     private static HostPin hostBootstrapPin() {
         return new HostPin(
                 SAMPLE_HOST_IP,
-                Arrays.asList(BuildConfig.HOST_BOOTSTRAP_PIN_PRIMARY, BuildConfig.HOST_BOOTSTRAP_PIN_BACKUP),
+                hostBootstrapPins(),
                 0,        // version
                 false,    // forceUpdate
                 false,    // mtls
@@ -799,8 +810,7 @@ public class App extends Application {
     private PinVaultConnectionListener listener() {
         // Raporlar Config API portuna gider (REPORT_URL): config'le aynı sunucu
         // sertifikası, aynı başlangıç pin'leri. Yönetim portuna bağlanılmaz.
-        OkHttpClient telemetryClient = PinVaultBackendReporter.pinnedClient(SAMPLE_HOST_IP,
-                java.util.Arrays.asList(BuildConfig.HOST_BOOTSTRAP_PIN_PRIMARY, BuildConfig.HOST_BOOTSTRAP_PIN_BACKUP));
+        OkHttpClient telemetryClient = PinVaultBackendReporter.pinnedClient(SAMPLE_HOST_IP, hostBootstrapPins());
         PinVaultBackendReporter reporter = new PinVaultBackendReporter(
                 REPORT_URL, telemetryClient, AppSettings.reportSuccess(this), AppSettings.dedupMs(this));
         return event -> {

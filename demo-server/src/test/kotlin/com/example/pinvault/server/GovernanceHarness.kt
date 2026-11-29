@@ -87,7 +87,7 @@ class GovernanceHarness(
     val registry = ConfigApiRegistry(db)
     val changeRequests = ChangeRequestStore(db)
     val serverPins = ServerTlsPins(certService, File(dir, "server.pins"), "demo-server", emptyList())
-    val planner = CertChangePlanner(certService, pins, hosts, "demo-server") { serverPins.pins }
+    val planner = CertChangePlanner(certService, pins, hosts, "demo-server", { serverPins.pins }, { serverPins.offline })
     val trustRefreshes = mutableListOf<String>()
     val port: Int = java.net.ServerSocket(0).use { it.localPort }
 

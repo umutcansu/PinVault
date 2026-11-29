@@ -181,6 +181,7 @@ fields=(
     "hostMtlsScope|host.mtlsScope|scope|Config API kimliği"
     "hostBootstrapPinPrimary|host.bootstrapPinPrimary|pin|Base64 SHA-256 pin"
     "hostBootstrapPinBackup|host.bootstrapPinBackup|pin|Base64 SHA-256 pin"
+    "hostBootstrapPinsOffline|host.bootstrapPinsOffline|pins|virgülle ayrılmış pin'ler"
     "hostSigningPublicKey|host.signingPublicKey|key|Base64 public key"
     "hostSigningPublicKeys|host.signingPublicKeys|keys|virgülle ayrılmış Base64 public key'ler"
     "hostRecoveryPublicKeys|host.recoveryPublicKeys|keys|virgülle ayrılmış Base64 public key'ler"

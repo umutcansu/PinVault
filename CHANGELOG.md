@@ -4,6 +4,18 @@
 
 ### Server
 
+- **Offline backups for the Config API certificate.** The stored backup key lives in
+  `certs/` next to the primary, so a server whose disk was read lost both, and the
+  Config API's pins (the apps' bootstrap pins) can only change with an app release.
+  `offline-keygen.sh tls <name>` makes a key on another machine (`<name>.p12`,
+  encrypted, and `<name>.pin`); its pin is added under *Bootstrap Pins* → *Offline
+  Backups* (`POST /api/v1/server-tls-pins/offline-pins`, `…/remove`), kept in
+  `certs/demo-server.offline.pins`, carried by apps next to the other two pins and
+  kept through every other certificate change. `POST /api/v1/server-tls-pins/rotate-to-offline`
+  takes the key from the `.p12`, issues the certificate over it, makes a new stored
+  backup and drops the old primary and backup: installed apps keep connecting. All
+  three are `bootstrap_pins` changes under two-person approval. `GET` answers `pins`
+  and `offlinePins`; the sample apps read `host.bootstrapPinsOffline`.
 - **The Config API certificate renews itself.** A minute after start and then every
   twelve hours the server checks it; within `CONFIG_API_CERT_RENEW_DAYS` (30) of its
   end it is renewed over the same key (the plan `POST /api/v1/server-tls-pins/renew`

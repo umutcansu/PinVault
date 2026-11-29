@@ -288,6 +288,16 @@ The renewal is refused (`409`) when the certificate is not this server's to reis
 
 Certificates generated before backup keys were kept, and hosts whose pins were fetched from a URL, have no stored backup (the endpoints answer 409). An uploaded certificate gets one when it is uploaded. Regenerate once to get one; for the config server's certificate that costs one more app update.
 
+### Offline backups of the Config API certificate
+
+The stored backup key sits in `certs/` next to the primary: a server whose disk was read loses both, and the Config API's pins are the one thing no config can replace. An offline backup is a key that never touches the server until the day it is needed; apps carry its pin with the other two.
+
+1. On a machine that is not the server (the script refuses to run next to a `.env` or a filled `data/`): `./offline-keygen.sh tls config-backup-1 config-backup-2`. Each name gets `<name>.p12` (the key, encrypted with the passphrase it asks for) and `<name>.pin`. Keep the `.p12` files and the passphrase apart, like the offline signing keys.
+2. *Bootstrap Pins* → *Offline Backups* → add each pin (`POST /api/v1/server-tls-pins/offline-pins`). The list is kept in `certs/demo-server.offline.pins`, and the pins join `GET /api/v1/server-tls-pins` → `pins`, the dashboard's code snippet and the setup wizard's code step. They stay through renewals, switches to the stored backup and regenerations.
+3. Ship an app release with every pin (`host.bootstrapPinsOffline` in the sample apps). A pin is not a secret; writing it in the code in the clear is fine.
+
+When the disk was read: bring one `.p12` and its passphrase, *Switch to an Offline Backup* (`POST /api/v1/server-tls-pins/rotate-to-offline`), restart. The server takes only the key, issues the certificate itself (self-signed, one year, the served certificate's subject and names), makes a NEW stored backup, and publishes that key, the new backup and the remaining offline pins; the old primary and old stored backup leave the list. Installed apps keep connecting. Put the new backup's pin into the next release, and make a new offline backup to replace the one used. Every step is a `bootstrap_pins` change under two-person approval. Removing a pin (`…/offline-pins/remove`) takes it off the list only: installed apps keep it until their next release.
+
 ### Hosts pinned from a URL: whose key the backup pin trusts
 
 For a site the server only looked at ("Add a host from a URL", `fetch-from-url`), the second pin is the pin of the certificate above the leaf in the served chain: the issuing CA's. Devices accept any leaf that chains to a pinned CA (`ChainPinMatcher`), so the host stays reachable when the site renews with the same CA — and so does a certificate that CA's **stolen private key** signed. A CA pin narrows trust from every CA the phone ships with to that one CA; it does not make the host independent of it. Pinning the root instead of the intermediate, or both, changes nothing: devices accept whichever matches. The dashboard says so on the form, the approval card shows `backupFromIssuer`, and a stored pin the probe finds above the leaf is labelled *Backup pin — the issuing CA* on the host.
@@ -299,7 +309,7 @@ Where you can get a second pin of the site itself (a backup key its owner publis
 Which backup is still safe depends on where the key leaked from.
 
 - **Somewhere other than the server's `certs/` directory** (a load balancer it was exported to, a backup copy, a laptop): switch to the stored backup key as in the planned rotation above. The stolen key's pin leaves the list in the same step.
-- **The server's `certs/` directory was read.** The stored backup was taken with the key, so regenerate the certificate instead. Devices recover through pin-mismatch recovery. For the config server's own certificate, apps need an update with the new bootstrap pins.
+- **The server's `certs/` directory was read.** The stored backup was taken with the key, so regenerate the certificate instead. Devices recover through pin-mismatch recovery. For the config server's own certificate, switch to an offline backup (below) if apps carry one; otherwise apps need an update with the new bootstrap pins.
 - **A host whose pins were fetched from a URL:** its backup pin is its CA's (unless a second pin of the site was given). Have the site reissued by the same CA with a new key; devices accept the new leaf through the CA pin. Then publish the new leaf with the CA pin to drop the stolen key's pin. With `PIN_LIVE_CHECK=enforce` a set is accepted only if devices would accept what the host serves at that moment, which this order satisfies.
 
 ### A certificate authority's key is compromised

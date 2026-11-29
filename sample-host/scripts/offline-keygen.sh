@@ -16,6 +16,9 @@
 #   ./offline-keygen.sh keys recovery-1 backup-1   # her ad için <ad>.pem (şifreli) + <ad>.pub
 #   ./offline-keygen.sh pub recovery-1             # public yarıyı yeniden yazdır
 #   ./offline-keygen.sh admin ayse                 # kişisel yönetici anahtarı + ad:sha256
+#   ./offline-keygen.sh tls config-yedek-1          # Config API sertifikası için çevrimdışı yedek:
+#                                                   #   <ad>.p12 (parolayla şifreli) + <ad>.pin
+#   ./offline-keygen.sh tls-pin config-yedek-1      # o yedeğin pin'ini yeniden yazdır
 #
 # Çıktı dizini: OFFLINE_KEYS_DIR (varsayılan: bulunduğun dizinde ./offline-keys, 0700).
 # Parola sorulur (en az 12 karakter, iki kez). Otomasyon için parola bir dosyadan
@@ -126,6 +129,57 @@ Sunucuya verilecek olan (gizli değil):
   ${name}:${hash}
 EOF
         ;;
+    tls)
+        # Config API'nin TLS sertifikası için çevrimdışı yedek anahtar. Pin'i
+        # uygulamaya (bootstrap pin'leri) ve panele (Bootstrap → Çevrimdışı
+        # yedekler) girer; anahtar burada kalır. Sunucunun diski okunursa
+        # (asıl anahtar ve sunucudaki yedek birlikte giderse) bu dosya ve
+        # parolası panelde "Çevrimdışı yedeğe geç" ile yüklenir.
+        [ $# -ge 1 ] || die "Kullanım: $0 tls <ad> [<ad> …]   (ör. config-yedek-1 config-yedek-2)"
+        refuse_on_server
+        for name in "$@"; do
+            [[ "${name}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "Ad yalnızca harf, rakam, . _ - olabilir: ${name}"
+            [ ! -e "${KEYS_DIR}/${name}.p12" ] || die "Zaten var: ${KEYS_DIR}/${name}.p12 (üzerine yazılmaz)"
+        done
+        read_passphrase
+        mkdir -p "${KEYS_DIR}"; chmod 700 "${KEYS_DIR}"
+        echo ""
+        for name in "$@"; do
+            work="$(mktemp -d)"
+            # RSA 2048 (sunucunun kendi sertifikaları gibi). Şifresiz ara dosya
+            # yalnızca geçici dizinde (0700), PKCS#12 yazılınca silinir.
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${work}/key.pem" 2>/dev/null \
+                || { rm -rf "${work}"; die "Anahtar üretilemedi (openssl genpkey)."; }
+            # Yer tutucu sertifika: sunucu geçişte sertifikayı kendi adlarıyla
+            # yeniden üretir, bundan yalnızca anahtarı alır.
+            openssl req -new -x509 -key "${work}/key.pem" -subj "/CN=PinVault offline backup ${name}" -days 3650 \
+                -out "${work}/cert.pem" 2>/dev/null || { rm -rf "${work}"; die "Sertifika yazılamadı (openssl req)."; }
+            openssl pkcs12 -export -inkey "${work}/key.pem" -in "${work}/cert.pem" -name server \
+                -passout env:OFFLINE_KEY_PASSPHRASE -out "${KEYS_DIR}/${name}.p12" 2>/dev/null \
+                || { rm -rf "${work}"; die "PKCS#12 yazılamadı (openssl pkcs12)."; }
+            pin="$(openssl x509 -in "${work}/cert.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)"
+            rm -rf "${work}"
+            chmod 600 "${KEYS_DIR}/${name}.p12"
+            printf '%s\n' "${pin}" > "${KEYS_DIR}/${name}.pin"
+            chmod 644 "${KEYS_DIR}/${name}.pin"
+            echo "${name}"
+            echo "  anahtar : ${KEYS_DIR}/${name}.p12  (parolayla şifreli; kasada durur, sunucuya yalnızca geçiş günü gelir)"
+            echo "  pin     : ${pin}"
+            echo ""
+        done
+        unset OFFLINE_KEY_PASSPHRASE
+        cat <<'EOF'
+Götürülecek olan yalnızca yukarıdaki "pin" satırlarıdır (gizli değil):
+  - Panel → Config API → Bootstrap Pin → Çevrimdışı yedekler → pin'i ekle
+  - Uygulamanın bootstrap pin'lerine (bir sonraki sürümde)
+*.p12 dosyasını sunucuya, e-postaya, sohbet uygulamasına ya da depoya KOYMA.
+EOF
+        ;;
+    tls-pin)
+        name="${1:?Kullanım: $0 tls-pin <ad>}"
+        [ -f "${KEYS_DIR}/${name}.pin" ] || die "Yok: ${KEYS_DIR}/${name}.pin"
+        tr -d ' \n' < "${KEYS_DIR}/${name}.pin"; echo
+        ;;
     *)
-        sed -n '2,28p' "$0"; exit 2 ;;
+        sed -n '2,31p' "$0"; exit 2 ;;
 esac

@@ -111,7 +111,13 @@ const host = {
   tlsScope: checked('host.tlsScope', 'scope'),
   mtlsScope: checked('host.mtlsScope', 'scope'),
   attestation: checked('host.attestation', 'bool') !== 'false',
-  bootstrapPins: [checked('host.bootstrapPinPrimary', 'pin'), checked('host.bootstrapPinBackup', 'pin')],
+  // Config API'nin başlangıç pin'leri: sunucunun anahtarı, sunucudaki yedek ve
+  // kasadaki çevrimdışı yedekler (host.bootstrapPinsOffline, boş olabilir). Sunucunun
+  // diski ele geçirilip çevrimdışı yedeğe geçildiğinde uygulama güncellenmeden bağlanır.
+  bootstrapPins: [...new Set([
+    checked('host.bootstrapPinPrimary', 'pin'), checked('host.bootstrapPinBackup', 'pin'),
+    ...csv(checked('host.bootstrapPinsOffline', 'pins')),
+  ])],
   signingPublicKey: checked('host.signingPublicKey', 'key'),
   signingPublicKeys: csv(checked('host.signingPublicKeys', 'keys')),
   requiredSignatures: Number(checked('host.requiredSignatures', 'signatures') || '1'),
@@ -126,7 +132,7 @@ const host = {
 for (const required of ['ip', 'httpsPort', 'mtlsPort', 'signingPublicKey', 'targetHost']) {
   if (!host[required]) fail(`${props}: '${required}' boş; uygulama host'a bağlanamaz.`);
 }
-if (!host.bootstrapPins.every(Boolean)) fail(`${props}: host.bootstrapPinPrimary / host.bootstrapPinBackup boş.`);
+if (host.bootstrapPins.length < 2 || !host.bootstrapPins.every(Boolean)) fail(`${props}: host.bootstrapPinPrimary / host.bootstrapPinBackup boş.`);
 
 // ── Release kapısı (build.gradle.kts → preReleaseBuild ile aynı kurallar) ─────
 if (release) {

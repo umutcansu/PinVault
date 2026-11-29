@@ -84,6 +84,14 @@ enum Endpoints {
     static func splitPins(_ csv: String) -> [String] {
         csv.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
+
+    /// Config API'nin bütün başlangıç pin'leri: sunucunun anahtarı, sunucudaki yedek
+    /// ve kasadaki çevrimdışı yedekler (Android: App.hostBootstrapPins).
+    static var hostBootstrapPins: [String] {
+        var pins = [SampleHostConfig.hostBootstrapPinPrimary, SampleHostConfig.hostBootstrapPinBackup]
+        for pin in splitPins(SampleHostConfig.hostBootstrapPinsOffline) where !pins.contains(pin) { pins.append(pin) }
+        return pins
+    }
 }
 
 /// PinVault'un başlatılma durumu (Android: InitState); ekranlar gösterir.
@@ -363,7 +371,7 @@ final class AppModel: ObservableObject {
     private static func hostBootstrapPin() -> HostPin {
         HostPin(
             hostname: Endpoints.hostIp,
-            sha256: [SampleHostConfig.hostBootstrapPinPrimary, SampleHostConfig.hostBootstrapPinBackup],
+            sha256: Endpoints.hostBootstrapPins,
             version: 0,
             forceUpdate: false,
             mtls: false,
@@ -581,7 +589,7 @@ final class AppModel: ObservableObject {
         // başlangıç pin'leri. Yönetim portuna bağlanılmaz.
         let telemetry = PinVaultBackendReporter.pinnedClient(
             hostname: Endpoints.hostIp,
-            pins: [SampleHostConfig.hostBootstrapPinPrimary, SampleHostConfig.hostBootstrapPinBackup]
+            pins: Endpoints.hostBootstrapPins
         )
         let reporter = PinVaultBackendReporter(
             managementUrl: Endpoints.reportUrl,

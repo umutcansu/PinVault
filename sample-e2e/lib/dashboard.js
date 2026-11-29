@@ -642,6 +642,55 @@ class Dashboard {
     return res && res.validUntil ? res.validUntil : null;
   }
 
+  /**
+   * Config API'nin bootstrap pin'leri sunucunun söylediği gibi ({ pins,
+   * offlinePins }): panelin yeniden çizilmesini beklemeden, toast'tan hemen
+   * sonra da doğru.
+   */
+  async serverTlsPins(apiId) {
+    await this.openConfigApiTab(apiId, 'bootstrap');
+    return this.page.evaluate(async () => {
+      const r = await apiFetch('/api/v1/server-tls-pins');
+      return r.ok ? r.json() : null;
+    });
+  }
+
+  /** Çevrimdışı yedek pin'leri (sunucudan). */
+  async offlinePins(apiId) {
+    const res = await this.serverTlsPins(apiId);
+    return (res && res.offlinePins) || [];
+  }
+
+  /** Bootstrap sekmesi → Çevrimdışı Yedekler → pin'i ekle; toast metnini döndürür. */
+  async addOfflinePin(apiId, pin) {
+    await this.openConfigApiTab(apiId, 'bootstrap');
+    await this.page.fill('#offline-pin-input', pin);
+    await this.page.locator('form[data-action-submit="addOfflinePin"] button[type="submit"]').click();
+    const toast = await this.toastText(20_000);
+    // Kart yeniden çizilir: yeni pin satırı görünene kadar bekle (kanıt görüntüsü için).
+    await expect(this.page.locator(`#bootstrap-offline-card [data-offline-pin="${pin}"]`)).toBeVisible({ timeout: 20_000 }).catch(() => {});
+    return toast;
+  }
+
+  /**
+   * Bootstrap sekmesi → "Çevrimdışı Yedeğe Geç": kasadaki .p12 ve parolası
+   * yüklenir (onay fixture'da kabul edilir). { status, json, toast } döner.
+   */
+  async rotateToOffline(apiId, filePath, password) {
+    await this.openConfigApiTab(apiId, 'bootstrap');
+    await this.page.locator('[data-action="toggleOfflineRotate"]').first().click();
+    await this.page.setInputFiles('#offline-rotate-file', filePath);
+    await this.page.fill('#offline-rotate-password', password);
+    const response = this.page.waitForResponse((r) => r.url().includes('/server-tls-pins/rotate-to-offline'), { timeout: 60_000 });
+    await this.page.locator('form[data-action-submit="rotateToOffline"] button[type="submit"]').click();
+    const res = await response;
+    const body = (await res.text()).trim();
+    let json = null;
+    try { json = JSON.parse(body); } catch { /* düz metin */ }
+    const toast = await this.toastText(20_000);
+    return { status: res.status(), json, toast };
+  }
+
   /** Bootstrap sekmesi → "Yedek Anahtara Geç" (onay fixture'da kabul edilir). */
   async rotateBootstrapToBackup(apiId) {
     await this.openConfigApiTab(apiId, 'bootstrap');

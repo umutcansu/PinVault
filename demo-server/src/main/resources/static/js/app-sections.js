@@ -222,12 +222,34 @@ async function renderBootstrapSection() {
         <div id="bootstrap-upload-form" style="display:none"></div>
         <div id="bootstrap-fetch-form" style="display:none"></div>
       </div>
+      <div class="card" id="bootstrap-offline-card">
+        <div class="card-title">${t('offlineBackupsTitle')}</div>
+        <div style="color:#94a3b8;line-height:1.6;font-size:13px;margin-bottom:12px">${t('offlineBackupsExplain')}</div>
+        ${(data.offlinePins || []).length ? (data.offlinePins || []).map((pin) => `
+        <div class="hash-box" data-offline-pin="${esc(pin)}">
+          <span>sha256/${esc(pin)}</span>
+          <button class="copy-btn" data-action="copyText" data-arg0="${esc(pin)}">${t('copy')}</button>
+          <button class="copy-btn" data-action="removeOfflinePin" data-arg0="${esc(pin)}">${t('offlineRemove')}</button>
+        </div>`).join('') : `<div class="empty-msg" style="padding:8px 0">${t('offlineNone')}</div>`}
+        <form data-action-submit="addOfflinePin" style="margin-top:12px">
+          <div class="form-group">
+            <label class="form-label">${t('offlineAddLabel')}</label>
+            <input type="text" id="offline-pin-input" class="form-input mono" placeholder="AAAA…=" maxlength="44" autocomplete="off" required/>
+            <div class="form-hint">${t('offlineAddHint')}</div>
+          </div>
+          <button type="submit" class="btn btn-secondary">${t('offlineAddBtn')}</button>
+        </form>
+        ${(data.offlinePins || []).length ? `
+        <div style="margin-top:16px;padding-top:16px;border-top:1px solid #334155">
+          <button class="btn btn-warning" data-action="toggleOfflineRotate">${t('offlineRotateBtn')}</button>
+          <div id="offline-rotate-form" style="display:none"></div>
+        </div>` : ''}
+      </div>
       <div class="card">
         <div class="card-title">${t('androidIntegration')}</div>
         <div class="key-box">private val BOOTSTRAP_PINS = listOf(
     HostPin("${location.hostname}:${data.httpsPort}", listOf(
-        "${esc(data.primaryPin)}",
-        "${esc(data.backupPin || 'BACKUP_PIN')}"
+${((data.pins && data.pins.length) ? data.pins : [data.primaryPin, data.backupPin || 'BACKUP_PIN']).map((pin) => `        "${esc(pin)}"`).join(',\n')}
     ), 0, false, false, null)
 )
 
@@ -307,6 +329,10 @@ const REASON_TEXTS = {
   no_keystore: 'renewNoKeystore',
   not_self_signed: 'renewNotSelfSigned',
   key_not_published: 'renewKeyNotPublished',
+  pin_already_listed: 'offlinePinAlreadyListed',
+  invalid_pin: 'offlineInvalidPin',
+  not_an_offline_pin: 'offlineNotOffline',
+  invalid_keystore: 'offlineInvalidKeystore',
   no_second_certificate: 'noSecondCertificate',
 };
 function reasonError(data) {
@@ -347,6 +373,74 @@ async function regenerateBootstrapCert() {
     toast(t('bootstrapRegenerated'), 'success');
     renderBootstrapSection();
   } catch (e) { toast(t('error'), 'error'); }
+}
+
+async function addOfflinePin(e) {
+  e.preventDefault();
+  const pin = document.getElementById('offline-pin-input').value.trim().replace(/^sha256\//, '');
+  if (!pin) return;
+  try {
+    const res = await apiFetch('/api/v1/server-tls-pins/offline-pins', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
+    });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    const data = await res.json().catch(() => null);
+    if (!res.ok) { toast(reasonError(data), 'error'); return; }
+    toast(t('offlineAdded'), 'success');
+    renderBootstrapSection();
+  } catch (err) { toast(t('error'), 'error'); }
+}
+
+async function removeOfflinePin(pin) {
+  if (!confirm(t('offlineRemoveConfirm'))) return;
+  try {
+    const res = await apiFetch('/api/v1/server-tls-pins/offline-pins/remove', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
+    });
+    if (res.status === 202) return;
+    const data = await res.json().catch(() => null);
+    if (!res.ok) { toast(reasonError(data), 'error'); return; }
+    toast(t('offlineRemoved'), 'success');
+    renderBootstrapSection();
+  } catch (err) { toast(t('error'), 'error'); }
+}
+
+function toggleOfflineRotate() {
+  const form = document.getElementById('offline-rotate-form');
+  if (!form) return;
+  if (form.style.display !== 'none') { form.style.display = 'none'; return; }
+  form.style.display = 'block';
+  form.innerHTML = `<form data-action-submit="rotateToOffline" style="margin-top:12px">
+    <div class="notice notice-warn">${t('offlineRotateWarn')}</div>
+    <div class="form-group">
+      <label class="form-label">${t('offlineRotateFile')}</label>
+      <input type="file" id="offline-rotate-file" accept=".p12,.pfx,.jks" required style="color:#94a3b8"/>
+    </div>
+    <div class="form-group">
+      <label class="form-label">${t('uploadPassword')}</label>
+      <input type="password" id="offline-rotate-password" class="form-input" required autocomplete="off"/>
+    </div>
+    <button type="submit" class="btn btn-warning">${t('offlineRotateSubmit')}</button>
+  </form>`;
+}
+
+async function rotateToOffline(e) {
+  e.preventDefault();
+  const file = document.getElementById('offline-rotate-file').files[0];
+  if (!file) return;
+  if (!confirm(t('offlineRotateConfirm'))) return;
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('password', document.getElementById('offline-rotate-password').value);
+  formData.append('format', file.name.endsWith('.jks') ? 'jks' : 'pkcs12');
+  try {
+    const res = await apiFetch('/api/v1/server-tls-pins/rotate-to-offline', { method: 'POST', body: formData });
+    if (res.status === 202) return;
+    const data = await res.json().catch(() => null);
+    if (!res.ok) { toast(reasonError(data), 'error'); return; }
+    toast(t('offlineRotated'), 'success');
+    renderBootstrapSection();
+  } catch (err) { toast(t('error'), 'error'); }
 }
 
 async function uploadBootstrapCert(e) {

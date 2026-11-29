@@ -45,7 +45,15 @@ data class CertPlan(
      * that the CA's key, not a second key of the site, is what the second pin
      * trusts. False when the requester supplied the backup pin.
      */
-    val backupFromIssuer: Boolean = false
+    val backupFromIssuer: Boolean = false,
+    /**
+     * Config API certificate only: the pins in [pins] that belong to OFFLINE
+     * backup keys (kept off this server, e.g. in a safe; apps carry their pins
+     * next to the primary and the stored backup). Null: the plan does not say
+     * (a request stored before offline backups existed) — the server keeps the
+     * list it has.
+     */
+    val offlinePins: List<String>? = null
 ) {
     /** What an approver is shown and the audit log keeps: everything but the keystores. */
     fun publicJson(): JsonObject = buildJsonObject {
@@ -59,6 +67,7 @@ data class CertPlan(
         put("fingerprint", fingerprint)
         fetchedFrom?.let { put("fetchedFrom", it) }
         if (source == "fetched") put("backupFromIssuer", backupFromIssuer)
+        offlinePins?.let { list -> putJsonArray("offlinePins") { list.forEach { add(it) } } }
     }
 
     fun encode(): ByteArray = Json.encodeToString(serializer(), this).toByteArray(Charsets.UTF_8)

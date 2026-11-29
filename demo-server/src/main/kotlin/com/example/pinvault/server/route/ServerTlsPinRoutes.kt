@@ -19,6 +19,13 @@ import java.io.File
 /**
  * The pins of the Config API's own TLS certificate — what apps carry as
  * bootstrap pins — and the keystore behind them (`certs/<certId>.jks`).
+ *
+ * Two lists, one file each: the certificate's own pins (`<certId>.pins`:
+ * the served key first, then the stored backup) and the OFFLINE backups
+ * (`<certId>.offline.pins`): keys kept off this server, whose pins apps carry
+ * too, so a server whose disk was read — primary and stored backup gone
+ * together — can switch to one of them without an app update. [pins] is
+ * both, in that order: what apps compile in.
  */
 class ServerTlsPins(
     private val certService: CertificateService,
@@ -26,9 +33,21 @@ class ServerTlsPins(
     val certId: String,
     initial: List<String>
 ) {
+    private val offlineFile = File(pinsFile.path.removeSuffix(".pins") + ".offline.pins")
+
     @Volatile
-    var pins: List<String> = initial
+    private var own: List<String> = initial
+
+    /** Pins of the offline backup keys, in the order they were added. */
+    @Volatile
+    var offline: List<String> = if (offlineFile.exists()) offlineFile.readLines().map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
         private set
+
+    /** Every bootstrap pin apps carry: the served key, the stored backup, then the offline backups. */
+    val pins: List<String> get() = (own + offline).distinct()
+
+    /** The certificate's own pins: the served key first, the stored backup second. */
+    val ownPins: List<String> get() = own
 
     /** The certificate this server serves for the Config API, or null (pins fetched from a URL). */
     fun served(): java.security.cert.X509Certificate? = certService.servedCertificate(certId)
@@ -37,12 +56,20 @@ class ServerTlsPins(
     fun renewable(served: java.security.cert.X509Certificate): Boolean =
         certService.isSelfSigned(served) && certService.spkiSha256(served.publicKey) in pins
 
-    /** Installs [plan] (its keystores, when it has any) and publishes its pins. */
+    /**
+     * Installs [plan] (its keystores, when it has any) and publishes its pins.
+     * [CertPlan.offlinePins] says which of them are offline backups; a plan
+     * that does not say keeps the offline list as it is.
+     */
     @Synchronized
     fun apply(plan: CertPlan) {
         if (plan.keystore != null) certService.install(certId, plan)
-        pinsFile.writeText(plan.pins.joinToString("\n"))
-        pins = plan.pins
+        val nextOffline = plan.offlinePins ?: offline
+        val nextOwn = plan.pins.filter { it !in nextOffline }
+        pinsFile.writeText(nextOwn.joinToString("\n"))
+        if (nextOffline.isEmpty()) offlineFile.delete() else offlineFile.writeText(nextOffline.joinToString("\n"))
+        own = nextOwn
+        offline = nextOffline
     }
 }
 
@@ -64,8 +91,11 @@ fun Route.serverTlsPinRoutes(
     maxUploadBytes: Long = DEFAULT_ADMIN_BODY_MAX_BYTES
 ) {
     fun answer(plan: CertPlan?, extra: JsonObject = buildJsonObject { }): String = buildJsonObject {
-        put("primaryPin", state.pins.getOrNull(0) ?: "")
-        put("backupPin", state.pins.getOrNull(1) ?: "")
+        put("primaryPin", state.ownPins.getOrNull(0) ?: "")
+        put("backupPin", state.ownPins.getOrNull(1) ?: "")
+        // Every pin apps must carry, and which of them are offline backups.
+        put("pins", kotlinx.serialization.json.JsonArray(state.pins.map { JsonPrimitive(it) }))
+        put("offlinePins", kotlinx.serialization.json.JsonArray(state.offline.map { JsonPrimitive(it) }))
         extra.forEach { (name, value) -> put(name, value) }
         // A new certificate is served only by a listener started after it was installed.
         if (plan?.keystore != null) put("restartRequired", true)
@@ -118,6 +148,15 @@ fun Route.serverTlsPinRoutes(
     change("renew", CertChangePlanner.Kind.BOOTSTRAP_RENEW, "renewed")
 
     change("upload", CertChangePlanner.Kind.BOOTSTRAP_UPLOAD, "uploaded")
+
+    // Çevrimdışı yedekler: anahtarı sunucuda olmayan, pin'i uygulamalarda olan
+    // yedekler. Pin eklemek/kaldırmak yalnızca listeyi değiştirir (anahtar
+    // gelmez); "rotate-to-offline" kasadan getirilen anahtarla sertifikayı
+    // yeniden üretir — sunucunun diski okunduğunda (asıl + saklı yedek birlikte
+    // gittiğinde) uygulama güncellemesi olmadan çıkış yolu.
+    change("offline-pins", CertChangePlanner.Kind.BOOTSTRAP_OFFLINE_ADD, "offlinePinAdded")
+    change("offline-pins/remove", CertChangePlanner.Kind.BOOTSTRAP_OFFLINE_REMOVE, "offlinePinRemoved")
+    change("rotate-to-offline", CertChangePlanner.Kind.BOOTSTRAP_ROTATE_OFFLINE, "rotatedToOffline")
 
     // Fetch sadece pin'leri alır, keystore oluşturmaz — pin'leri kaydeder.
     change("fetch-from-url", CertChangePlanner.Kind.BOOTSTRAP_FETCH, "fetched") { plan ->

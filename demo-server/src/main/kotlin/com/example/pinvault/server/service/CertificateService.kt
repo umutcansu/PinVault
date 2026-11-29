@@ -202,21 +202,68 @@ class CertificateService(
         val key = ks.getKey(alias, KEYSTORE_PASSWORD.toCharArray()) as PrivateKey
         check(isSelfSigned(current)) { "$id is not self-signed" }
 
-        val now = System.currentTimeMillis()
-        val subject = X500Name.getInstance(current.subjectX500Principal.encoded)
-        val builder = JcaX509v3CertificateBuilder(
-            // Back-dated like the CA certificates: a phone whose clock is a little
-            // behind must not see the renewed certificate as "not yet valid".
-            subject, randomSerial(), Date(now - CLOCK_SKEW_MS), Date(now + 365L * DAY_MS), subject, current.publicKey
-        )
-        builder.addExtension(Extension.subjectAlternativeName, false, renewedSanNames(current, hostname))
-        val algorithm = if (key.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
-        val cert = JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder(algorithm).build(key)))
-
-        val keyStore = ServerKeyStores.empty()
-        keyStore.setKeyEntry("server", key, KEYSTORE_PASSWORD.toCharArray(), arrayOf(cert))
-        val keystore = java.io.ByteArrayOutputStream().also { keyStore.store(it, KEYSTORE_PASSWORD.toCharArray()) }.toByteArray()
+        val (keystore, cert) = reissuedKeystore(KeyPair(current.publicKey, key), current, hostname)
         return certPlan("renewed", hostname, cert, "", keystore, storedBackup(id)?.second).copy(pins = pins)
+    }
+
+    /**
+     * A self-signed certificate over [keyPair] for one year, as a `server`
+     * keystore: back-dated [CLOCK_SKEW_MS] (a phone whose clock is a little
+     * behind must not see it as "not yet valid"), [previous]'s subject and
+     * names kept when there is one, plus what [hostname] gets today.
+     */
+    private fun reissuedKeystore(keyPair: KeyPair, previous: X509Certificate?, hostname: String): Pair<ByteArray, X509Certificate> {
+        val now = System.currentTimeMillis()
+        val subject = previous?.let { X500Name.getInstance(it.subjectX500Principal.encoded) }
+            ?: X500Name("CN=$hostname, O=PinVault Demo, C=TR")
+        val builder = JcaX509v3CertificateBuilder(
+            subject, randomSerial(), Date(now - CLOCK_SKEW_MS), Date(now + 365L * DAY_MS), subject, keyPair.public
+        )
+        builder.addExtension(Extension.subjectAlternativeName, false,
+            if (previous != null) renewedSanNames(previous, hostname) else buildSanNames(hostname))
+        val algorithm = if (keyPair.private.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
+        val cert = JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder(algorithm).build(keyPair.private)))
+        val keyStore = ServerKeyStores.empty()
+        keyStore.setKeyEntry("server", keyPair.private, KEYSTORE_PASSWORD.toCharArray(), arrayOf(cert))
+        return java.io.ByteArrayOutputStream().also { keyStore.store(it, KEYSTORE_PASSWORD.toCharArray()) }.toByteArray() to cert
+    }
+
+    /**
+     * The certificate of `<id>.jks` moved onto an OFFLINE backup key brought
+     * from where it is kept ([fileBytes]: a PKCS#12 / JKS with one private key,
+     * as `offline-keygen.sh tls` writes it). Only the key is taken: the
+     * certificate is issued here, self-signed for one year, with the subject
+     * and names the served one has. A NEW stored backup is made beside it —
+     * this path is for a server whose disk was read, so the old stored backup
+     * counts as gone with the primary. Returns the plan and the offline key's
+     * pin. Nothing is written: see [install].
+     */
+    fun planOfflinePromotion(id: String, hostname: String, fileBytes: ByteArray, password: String, format: String): Pair<CertPlan, String> {
+        val storeType = when (format.lowercase()) {
+            "jks" -> "JKS"
+            "pkcs12", "p12", "pfx" -> "PKCS12"
+            else -> throw IllegalArgumentException("Desteklenmeyen format: $format (jks, pkcs12, p12, pfx)")
+        }
+        val source = KeyStore.getInstance(storeType).apply { fileBytes.inputStream().use { load(it, password.toCharArray()) } }
+        val alias = source.aliases().asSequence().firstOrNull { source.isKeyEntry(it) }
+            ?: throw IllegalArgumentException("Keystore'da private key entry bulunamadı")
+        val key = source.getKey(alias, password.toCharArray()) as? PrivateKey
+            ?: throw IllegalArgumentException("Private key okunamadı")
+        val publicKey = source.getCertificate(alias)?.publicKey
+            ?: throw IllegalArgumentException("Anahtarın sertifikası (public key) bulunamadı")
+        // The pin is checked against the public key; the private key must be ITS
+        // half, or the certificate would name a key nobody can serve.
+        val probe = "pinvault-offline-key-check".toByteArray()
+        val algorithm = if (key.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
+        val signature = java.security.Signature.getInstance(algorithm).apply { initSign(key); update(probe) }.sign()
+        val matches = runCatching {
+            java.security.Signature.getInstance(algorithm).apply { initVerify(publicKey); update(probe) }.verify(signature)
+        }.getOrDefault(false)
+        require(matches) { "The private key does not belong to the certificate in the file" }
+        val offlinePin = sha256Base64(publicKey.encoded)
+        val (keystore, cert) = reissuedKeystore(KeyPair(publicKey, key), servedCertificate(id), hostname)
+        val nextBackup = newRsaKeyPair()
+        return certPlan("offline_promoted", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup)) to offlinePin
     }
 
     /** [current]'s subject alternative names followed by the ones [buildSanNames] gives [hostname] now, without repeats. */
