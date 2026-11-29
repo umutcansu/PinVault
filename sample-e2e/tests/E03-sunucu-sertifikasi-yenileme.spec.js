@@ -55,7 +55,7 @@ test('Sunucu: sunucu sertifikası (bootstrap) yenilenince eski APK bağlanamıyo
       expect(status).toMatch(/Hazır — config v\d+/);
     });
 
-    await test.step('Web: "Bootstrap Pin" sekmesinde "Sertifikayı Yenile" ile sunucu sertifikası yenilenir', async () => {
+    await test.step('Web: "Bootstrap Pin" sekmesinde "Yeni Anahtarla Üret" ile sunucu sertifikası yeni anahtarla üretilir', async () => {
       const before = await dashboard.bootstrapPins('default-tls');
       await dashboard.snap('yenilemeden önceki pin\'ler');
       const toast = await dashboard.regenerateBootstrapCert('default-tls');
@@ -162,7 +162,7 @@ test('Sunucu: sunucu sertifikası (bootstrap) yenilenince eski APK bağlanamıyo
           '',
           'Yedek pin, sunucunun yüklenen sertifika için ürettiği ve sakladığı yedek anahtara',
           'ait (data/certs/demo-server.backup.jks); "Yedek Anahtara Geç" onunla çalışır.',
-          'Telefon tarafı yukarıdaki "Sertifikayı Yenile" akışıyla aynı: yeni pin\'lerle',
+          'Telefon tarafı yukarıdaki "Yeni Anahtarla Üret" akışıyla aynı: yeni pin\'lerle',
           'yeniden derlenmeyen APK bağlanamaz.',
         ].join('\n'),
       );

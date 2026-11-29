@@ -636,8 +636,11 @@ class ChangeDescriber(
             (plan.fetchedFrom?.let { " (read from ${ApprovalService.plainText(it, 80)})" } ?: "")
 
         if (!kind.host) {
+            val pinsLine = if (plan.pins.toSet() == planner.currentBootstrapPins().toSet())
+                "bootstrap pins stay $pins (same key) — apps keep connecting without an update"
+            else "bootstrap pins become $pins — apps hold them as bootstrap pins"
             return Description(
-                "", "Config API TLS certificate → $certificate; bootstrap pins become $pins — apps hold them as bootstrap pins",
+                "", "Config API TLS certificate → $certificate; $pinsLine",
                 JsonObject(detail + mapOf("certificate" to plan.publicJson())), prepared = plan.encode(),
                 // A rotate promotes the backup that is stored now; a regenerate approved in between replaces it.
                 stateRefs = mapOf(ref("bootstrap"))

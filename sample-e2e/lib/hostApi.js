@@ -399,7 +399,7 @@ function servedCert(port, servername, host = 'localhost') {
       const cert = socket.getPeerCertificate();
       socket.end();
       if (!cert || !cert.raw) reject(new Error(`${servername}:${port} sertifika vermedi`));
-      else resolve({ pin: spkiPin(cert.raw), validFromMs: Date.parse(cert.valid_from) });
+      else resolve({ pin: spkiPin(cert.raw), validFromMs: Date.parse(cert.valid_from), validToMs: Date.parse(cert.valid_to), serial: cert.serialNumber });
     });
     socket.setTimeout(10_000, () => socket.destroy(new Error(`${servername}:${port} TLS zaman aşımı`)));
     socket.on('error', reject);

@@ -71,7 +71,7 @@ const _actionHandlers = {
   pagGo, pagSize, regenerateBootstrapCert, regenerateSigningKey, renderApiVaultTab,
   renderConfigApiDetail, renderEditPins, renderEmpty, renderHostList, renderInlineEditPins,
   renewCertAuto, renewCertUpload, revokeClientCert, revokeVaultToken, runHealthCheck,
-  rotateBootstrapToBackup, rotateHostToBackup,
+  renewBootstrapCert, rotateBootstrapToBackup, rotateHostToBackup,
   saveDefaultAcl, saveInlinePins, savePins, saveTrustRoots, saveVaultFilePolicy, selectHost,
   selectHostInApi, setLang,
   setVaultEnabled, setVaultStatusFilter, showAddConfigApi, showAddHost, showCertUploadForm,

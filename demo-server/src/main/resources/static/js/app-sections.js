@@ -210,7 +210,10 @@ async function renderBootstrapSection() {
           <span>sha256/${esc(data.backupPin)}</span>
           <button class="copy-btn" data-action="copyText" data-arg0="${esc(data.backupPin)}">${t('copy')}</button>
         </div>` : ''}
+        ${data.validUntil ? `<div class="hash-label">${t('bootstrapValidUntil')}</div>
+        <div style="color:#cbd5e1;font-size:13px">${esc(data.validUntil.slice(0, 10))}${data.renewable ? '' : ` — <span style="color:#94a3b8">${t('bootstrapNotRenewable')}</span>`}</div>` : ''}
         <div style="margin-top:16px;padding-top:16px;border-top:1px solid #334155;display:flex;gap:8px;flex-wrap:wrap">
+          ${data.renewable ? `<button class="btn btn-primary" data-action="renewBootstrapCert">${t('renewBootstrap')}</button>` : ''}
           <button class="btn btn-secondary" data-action="rotateBootstrapToBackup">${t('rotateToBackup')}</button>
           <button class="btn btn-warning" data-action="regenerateBootstrapCert">${t('regenerateBootstrap')}</button>
           <button class="btn btn-secondary" data-action="toggleBootstrapUpload">${t('tabUploadJks')}</button>
@@ -301,11 +304,26 @@ function toggleBootstrapFetch() {
 const REASON_TEXTS = {
   no_backup_key: 'noBackupKey',
   backup_not_published: 'backupNotPublished',
+  no_keystore: 'renewNoKeystore',
+  not_self_signed: 'renewNotSelfSigned',
+  key_not_published: 'renewKeyNotPublished',
   no_second_certificate: 'noSecondCertificate',
 };
 function reasonError(data) {
   const key = data && REASON_TEXTS[data.reason];
   return key ? t(key) : (data && data.error) || t('error');
+}
+
+async function renewBootstrapCert() {
+  if (!confirm(t('renewBootstrapConfirm'))) return;
+  try {
+    const res = await apiFetch('/api/v1/server-tls-pins/renew', { method: 'POST' });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    const data = await res.json().catch(() => null);
+    if (!res.ok) { toast(reasonError(data), 'error'); return; }
+    toast(t('bootstrapRenewed'), 'success');
+    renderBootstrapSection();
+  } catch (e) { toast(t('error'), 'error'); }
 }
 
 async function rotateBootstrapToBackup() {

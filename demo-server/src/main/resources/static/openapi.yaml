@@ -227,7 +227,7 @@ info:
       changes (`/api/v1/hosts/{hostname}/regenerate-cert|rotate-to-backup|upload-cert|fetch-cert-url|toggle-mtls|upload-client-cert`),
       `POST /api/v1/config-apis/delete`, `POST /api/v1/config-apis/start|stop`
       (`config_api_lifecycle`),
-      `/api/v1/server-tls-pins/regenerate|rotate-to-backup|upload|fetch-from-url`,
+      `/api/v1/server-tls-pins/regenerate|rotate-to-backup|renew|upload|fetch-from-url`,
       `POST /api/v1/signing-key/regenerate`, `PUT /api/v1/signing-keyset`,
       `PUT /api/v1/server-settings` (`server_settings`) and the
       host ACL writes (`PUT /api/v1/config-apis/{configApiId}/default-host-acl`,
@@ -1523,6 +1523,46 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ServerTlsPinsMutation' }
         '202': { $ref: '#/components/responses/PendingApproval' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/server-tls-pins/renew:
+    post:
+      tags: [server-tls]
+      operationId: renewServerTlsCertificate
+      summary: Renew the server TLS certificate over the same key
+      description: |
+        Reissues the Config API's self-signed certificate (`certs/demo-server.jks`)
+        over the key it already has: a new serial and a new validity (one year,
+        back-dated one hour for phones whose clock is behind), the same subject,
+        and the old names plus the ones the server gives the certificate today
+        (`EXTRA_CERT_SANS`, the machine's addresses). The pins name the key, so
+        they do not change and installed apps keep connecting; the stored backup
+        key is kept unused. Use it every year instead of `rotate-to-backup`, which
+        spends the one backup apps hold. Running listeners keep the old keystore
+        until the process restarts (`restartRequired: true`). Takes no request body.
+
+        A certificate a CA issued is renewed at that CA (`not_self_signed`): upload
+        the reissued one over the same key; the pins and the backup stay.
+
+        Planned, then applied, like a host certificate change: with two-person approval the approver is shown the certificate (`detail.certificate`, `source: renewed`) and that the bootstrap pins stay, and exactly that plan is installed. Stale when the bootstrap pins or the stored backup moved in between. Audited as `bootstrap_pins_changed`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      responses:
+        '200':
+          description: 'The same pins (`renewed` is true); restart the process to serve the renewed certificate.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerTlsPinsMutation' }
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '409':
+          description: The server holds no Config API certificate, a CA issued it, or its key is not among the bootstrap pins.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BootstrapRenewError' }
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
 
@@ -7032,6 +7072,17 @@ components:
           enum: [no_backup_key, backup_not_published]
         error: { type: string }
 
+    BootstrapRenewError:
+      type: object
+      description: >
+        Why renewing the Config API certificate over its key was refused. Branch
+        on `reason`; `error` is an English explanation.
+      properties:
+        reason:
+          type: string
+          enum: [no_keystore, not_self_signed, key_not_published]
+        error: { type: string }
+
     ErrorList:
       type: object
       description: Multi-error envelope used by pin-config validation.
@@ -7403,6 +7454,13 @@ components:
         backupPin: { type: string, description: 'Empty string when only one pin exists.' }
         httpsPort: { type: integer }
         hostname: { type: string, example: localhost }
+        validUntil:
+          type: string
+          format: date-time
+          description: End of the certificate this server serves for the Config API. Absent when it serves none (pins read from a URL).
+        renewable:
+          type: boolean
+          description: True when `POST /api/v1/server-tls-pins/renew` can reissue it over the same key (self-signed, and its key is one of the bootstrap pins).
 
     ServerTlsPinsMutation:
       type: object
@@ -7411,6 +7469,7 @@ components:
         backupPin: { type: string }
         regenerated: { type: boolean }
         rotated: { type: boolean }
+        renewed: { type: boolean }
         uploaded: { type: boolean }
         restartRequired:
           type: boolean

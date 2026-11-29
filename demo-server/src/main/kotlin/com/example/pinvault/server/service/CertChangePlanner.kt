@@ -37,9 +37,12 @@ class CertChangePlanner(
     enum class Kind(val host: Boolean, val adds: Boolean) {
         ADD_GENERATED(true, true), ADD_FETCHED(true, true), ADD_UPLOADED(true, true),
         REGENERATE(true, false), ROTATE(true, false), UPLOAD(true, false), FETCH(true, false),
-        BOOTSTRAP_REGENERATE(false, false), BOOTSTRAP_ROTATE(false, false),
+        BOOTSTRAP_REGENERATE(false, false), BOOTSTRAP_ROTATE(false, false), BOOTSTRAP_RENEW(false, false),
         BOOTSTRAP_UPLOAD(false, false), BOOTSTRAP_FETCH(false, false)
     }
+
+    /** The apps' bootstrap pins as published now. */
+    fun currentBootstrapPins(): List<String> = bootstrapPins()
 
     /**
      * A fingerprint of what a bootstrap change starts from: the apps' current
@@ -91,6 +94,22 @@ class CertChangePlanner(
                     "The stored backup key's pin is not among the current bootstrap pins, so apps would reject it."))
             }
         }
+        if (kind == Kind.BOOTSTRAP_RENEW) {
+            val served = certService.servedCertificate(serverCertId)
+                ?: throw PlanRefused(HttpStatusCode.Conflict, reason("no_keystore",
+                    "This server holds no certificate for the Config API: its pins were fetched from a URL, so the " +
+                        "certificate is served elsewhere (a proxy). Renew it there with the same key."))
+            if (!certService.isSelfSigned(served)) {
+                throw PlanRefused(HttpStatusCode.Conflict, reason("not_self_signed",
+                    "The Config API certificate was issued by ${served.issuerX500Principal.name.take(80)}, so only that CA can renew it. " +
+                        "Have it reissued over the same key and upload it: the pins and the stored backup stay."))
+            }
+            if (certService.spkiSha256(served.publicKey) !in bootstrapPins()) {
+                throw PlanRefused(HttpStatusCode.Conflict, reason("key_not_published",
+                    "The key the Config API serves is not among the bootstrap pins, so renewing it would not help apps. " +
+                        "Rotate to the backup key or regenerate."))
+            }
+        }
     }
 
     /** A host that is being ADDED must not be pinned in [scope] yet. */
@@ -136,6 +155,8 @@ class CertChangePlanner(
             Kind.FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), hostname!!, jsonField(body, "backupPin"))
             Kind.BOOTSTRAP_REGENERATE -> certService.planGenerated(BOOTSTRAP_HOST)
             Kind.BOOTSTRAP_ROTATE -> certService.planRotation(serverCertId, BOOTSTRAP_HOST)
+            // The pins stay exactly as apps hold them; check() made sure the served key is one of them.
+            Kind.BOOTSTRAP_RENEW -> certService.planRenewal(serverCertId, BOOTSTRAP_HOST, bootstrapPins())
             Kind.BOOTSTRAP_UPLOAD -> imported(form(contentType, body), BOOTSTRAP_HOST, keepBackupOf = serverCertId)
             Kind.BOOTSTRAP_FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), BOOTSTRAP_HOST, jsonField(body, "backupPin"))
         }
@@ -223,6 +244,7 @@ class CertChangePlanner(
             Regex("^/api/v1/hosts/[^/]+/fetch-cert-url$") to Kind.FETCH,
             Regex("^/api/v1/server-tls-pins/regenerate$") to Kind.BOOTSTRAP_REGENERATE,
             Regex("^/api/v1/server-tls-pins/rotate-to-backup$") to Kind.BOOTSTRAP_ROTATE,
+            Regex("^/api/v1/server-tls-pins/renew$") to Kind.BOOTSTRAP_RENEW,
             Regex("^/api/v1/server-tls-pins/upload$") to Kind.BOOTSTRAP_UPLOAD,
             Regex("^/api/v1/server-tls-pins/fetch-from-url$") to Kind.BOOTSTRAP_FETCH
         )

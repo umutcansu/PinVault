@@ -30,6 +30,13 @@ class ServerTlsPins(
     var pins: List<String> = initial
         private set
 
+    /** The certificate this server serves for the Config API, or null (pins fetched from a URL). */
+    fun served(): java.security.cert.X509Certificate? = certService.servedCertificate(certId)
+
+    /** Whether [served] can be renewed over its key: self-signed, and its key is one of the pins apps hold. */
+    fun renewable(served: java.security.cert.X509Certificate): Boolean =
+        certService.isSelfSigned(served) && certService.spkiSha256(served.publicKey) in pins
+
     /** Installs [plan] (its keystores, when it has any) and publishes its pins. */
     @Synchronized
     fun apply(plan: CertPlan) {
@@ -65,8 +72,17 @@ fun Route.serverTlsPinRoutes(
     }.toString()
 
     get("/api/v1/server-tls-pins") {
+        // What the panel needs to offer "renew": the served certificate's end date
+        // and whether this server can reissue it over the same key.
+        val served = runCatching { state.served() }.getOrNull()
         call.respondText(
-            answer(null, buildJsonObject { put("httpsPort", httpsPort); put("hostname", CertChangePlanner.BOOTSTRAP_HOST) }),
+            answer(null, buildJsonObject {
+                put("httpsPort", httpsPort); put("hostname", CertChangePlanner.BOOTSTRAP_HOST)
+                served?.let {
+                    put("validUntil", it.notAfter.toInstant().toString())
+                    put("renewable", state.renewable(it))
+                }
+            }),
             ContentType.Application.Json
         )
     }
@@ -95,6 +111,11 @@ fun Route.serverTlsPinRoutes(
     // taşır, yedeğe geçmek uygulama güncellemesi istemez. Yeni asıl
     // pin eski yedek olur; yeni yedeğin pin'i sonraki sürüme gömülür.
     change("rotate-to-backup", CertChangePlanner.Kind.BOOTSTRAP_ROTATE, "rotated")
+
+    // Aynı anahtarla yenileme: sertifikanın süresi uzar, pin'ler ve saklı
+    // yedek olduğu gibi kalır. Kendinden imzalı sertifika her yıl dolarken
+    // yedeği harcamadan (ve uygulama güncellemesi istemeden) güncel tutulur.
+    change("renew", CertChangePlanner.Kind.BOOTSTRAP_RENEW, "renewed")
 
     change("upload", CertChangePlanner.Kind.BOOTSTRAP_UPLOAD, "uploaded")
 

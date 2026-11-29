@@ -163,17 +163,84 @@ class CertificateService(
         return certPlan("rotated", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup))
     }
 
+    /** The certificate `<id>.jks` serves (its first key entry's leaf), or null when there is no such keystore. */
+    fun servedCertificate(id: String): X509Certificate? {
+        val file = File(certsDir, "$id.jks")
+        if (!file.exists()) return null
+        val ks = ServerKeyStores.load(file, KEYSTORE_PASSWORD.toCharArray())
+        val alias = ks.aliases().asSequence().firstOrNull { ks.isKeyEntry(it) } ?: return null
+        return ks.getCertificate(alias) as? X509Certificate
+    }
+
+    /**
+     * True when [cert] is signed by its own key: a certificate this server can
+     * reissue itself. One a CA issued is renewed at that CA.
+     */
+    fun isSelfSigned(cert: X509Certificate): Boolean =
+        cert.subjectX500Principal == cert.issuerX500Principal &&
+            runCatching { cert.verify(cert.publicKey) }.isSuccess
+
+    /**
+     * The certificate `<id>.jks` serves, reissued over the SAME key with a new
+     * validity: the pins do not change and the stored backup key is kept
+     * unused. This is how a self-signed certificate is kept current without
+     * an app update — its pin names the key, not the certificate — and
+     * without spending the backup, which apps only get again with a release.
+     *
+     * The subject is kept; the names are the old certificate's plus what
+     * [hostname] gets today (`EXTRA_CERT_SANS`, the machine's addresses), so a
+     * renewal never drops a name phones connect with and can add one. [pins]
+     * are published as they are (the caller checked the key is among them).
+     * Nothing is written: see [install].
+     */
+    fun planRenewal(id: String, hostname: String, pins: List<String>): CertPlan {
+        val file = File(certsDir, "$id.jks")
+        check(file.exists()) { "No keystore for $id" }
+        val ks = ServerKeyStores.load(file, KEYSTORE_PASSWORD.toCharArray())
+        val alias = ks.aliases().asSequence().first { ks.isKeyEntry(it) }
+        val current = ks.getCertificate(alias) as X509Certificate
+        val key = ks.getKey(alias, KEYSTORE_PASSWORD.toCharArray()) as PrivateKey
+        check(isSelfSigned(current)) { "$id is not self-signed" }
+
+        val now = System.currentTimeMillis()
+        val subject = X500Name.getInstance(current.subjectX500Principal.encoded)
+        val builder = JcaX509v3CertificateBuilder(
+            // Back-dated like the CA certificates: a phone whose clock is a little
+            // behind must not see the renewed certificate as "not yet valid".
+            subject, randomSerial(), Date(now - CLOCK_SKEW_MS), Date(now + 365L * DAY_MS), subject, current.publicKey
+        )
+        builder.addExtension(Extension.subjectAlternativeName, false, renewedSanNames(current, hostname))
+        val algorithm = if (key.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
+        val cert = JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder(algorithm).build(key)))
+
+        val keyStore = ServerKeyStores.empty()
+        keyStore.setKeyEntry("server", key, KEYSTORE_PASSWORD.toCharArray(), arrayOf(cert))
+        val keystore = java.io.ByteArrayOutputStream().also { keyStore.store(it, KEYSTORE_PASSWORD.toCharArray()) }.toByteArray()
+        return certPlan("renewed", hostname, cert, "", keystore, storedBackup(id)?.second).copy(pins = pins)
+    }
+
+    /** [current]'s subject alternative names followed by the ones [buildSanNames] gives [hostname] now, without repeats. */
+    private fun renewedSanNames(current: X509Certificate, hostname: String): GeneralNames {
+        val old = current.getExtensionValue(Extension.subjectAlternativeName.id)
+            ?.let { GeneralNames.getInstance(org.bouncycastle.asn1.ASN1OctetString.getInstance(it).octets).names.toList() }
+            .orEmpty()
+        return GeneralNames((old + buildSanNames(hostname).names).distinct().toTypedArray())
+    }
+
     /**
      * Writes the keystores of [plan] as `<id>.jks` and `<id>.backup.jks`:
-     * exactly the certificate and backup key the plan names.
+     * exactly the certificate and backup key the plan names. A `renewed`
+     * plan may carry no backup (none was stored); the backup file is then
+     * left as it is.
      */
     fun install(id: String, plan: CertPlan): CertGenResult {
         val keystore = requireNotNull(plan.keystore) { "A ${plan.source} certificate has no keystore to install" }
-        val backup = requireNotNull(plan.backupKeystore) { "A ${plan.source} certificate has no backup key to install" }
+        val backup = plan.backupKeystore
+        require(backup != null || plan.source == "renewed") { "A ${plan.source} certificate has no backup key to install" }
         val jksFile = File(certsDir, "$id.jks")
         jksFile.writeBytes(Base64.getDecoder().decode(keystore))
         // Replaces any backup kept for an earlier certificate of this id.
-        backupKeyFile(id).writeBytes(Base64.getDecoder().decode(backup))
+        if (backup != null) backupKeyFile(id).writeBytes(Base64.getDecoder().decode(backup))
         return CertGenResult(keystorePath = jksFile.absolutePath, sha256Pins = plan.pins, validUntil = plan.notAfter)
     }
 

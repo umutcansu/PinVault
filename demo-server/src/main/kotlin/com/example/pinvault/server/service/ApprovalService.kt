@@ -35,7 +35,7 @@ object PinAffectingRoutes {
         // serves — stopping production and starting another scope on its port
         // would publish that scope's pins without touching a single pin.
         Triple(HttpMethod.Post, Regex("^/api/v1/config-apis/(start|stop)$"), "config_api_lifecycle"),
-        Triple(HttpMethod.Post, Regex("^/api/v1/server-tls-pins/(regenerate|rotate-to-backup|upload|fetch-from-url)$"), "bootstrap_pins"),
+        Triple(HttpMethod.Post, Regex("^/api/v1/server-tls-pins/(regenerate|rotate-to-backup|renew|upload|fetch-from-url)$"), "bootstrap_pins"),
         Triple(HttpMethod.Post, Regex("^/api/v1/signing-key/regenerate$"), "signing_key"),
         Triple(HttpMethod.Put, Regex("^/api/v1/signing-keyset$"), "signing_keyset"),
         // Server settings saved from the setup wizard: approvals, the live

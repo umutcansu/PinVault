@@ -117,8 +117,8 @@ Object.assign(i18n.tr, {
 
   // ── Step 2: certificates ────────────────────────────────────────────
   setuph_config_api_cert: [
-    'Süre dolmadan önce yeni sertifika: {0} → Bootstrap sekmesi → "Sertifikayı Yenile" (ya da kendi sertifikanı "JKS Yükle"). Yeni pin\'ler 4. adımdaki koda girer.',
-    'Sıra önemli: önce yeni pin\'leri taşıyan uygulama sürümünü dağıt, telefonlar güncellenince sunucuyu yeni sertifikayla yeniden başlat. Eski pin\'li bir uygulama yeni sertifikaya bağlanamaz.',
+    'Süre dolmadan önce: {0} → Bootstrap sekmesi → "Süresini Uzat (aynı anahtar)", sonra sunucuyu yeniden başlat. Anahtar aynı kaldığı için pin\'ler değişmez, uygulama güncellemesi gerekmez.',
+    'Sertifikayı bir CA verdiyse: aynı anahtarla yeniden aldır ve "JKS Yükle" ile yükle; pin\'ler yine değişmez. "Yeni Anahtarla Üret" pin\'leri değiştirir: o zaman önce yeni pin\'leri taşıyan uygulama sürümünü dağıt, sonra sunucuyu yeniden başlat.',
     'Doğrula: bu satır yeni tarihle HAZIR; Bağlantı Geçmişi\'nde telefonlar bağlanmaya devam eder.'
   ],
   setuph_config_api_cert_source: [
@@ -127,13 +127,13 @@ Object.assign(i18n.tr, {
     'Doğrula: bu satır yeni kaynakla HAZIR.'
   ],
   setuph_config_api_backup_key: [
-    'Yedek anahtar, imza anahtarı değil sertifika anahtarıdır: çalınırsa uygulama güncellemesi olmadan yedeğe geçmeyi sağlar. {0} → Bootstrap sekmesi → "Sertifikayı Yenile": yeni sertifika ile birlikte yedek anahtar üretilir, iki pin (birincil + yedek) 4. adımdaki koda girer.',
+    'Yedek anahtar, imza anahtarı değil sertifika anahtarıdır: çalınırsa uygulama güncellemesi olmadan yedeğe geçmeyi sağlar. {0} → Bootstrap sekmesi → "Yeni Anahtarla Üret": yeni sertifika ile birlikte yedek anahtar üretilir, iki pin (birincil + yedek) 4. adımdaki koda girer.',
     'Sıra: önce iki pin\'i taşıyan uygulama sürümünü dağıt, sonra yeni sertifikayı sun (yeniden başlat). Anahtar çalındığında "Yedek Anahtara Geç" tek tıkla yedeğe geçer ve yeni bir yedek hazırlar.',
     'Doğrula: bu satır HAZIR; kod adımındaki `bootstrapPins` iki pin taşır.'
   ],
   setuph_config_api_cert_name: [
     'Telefonların bağlandığı ad (IP ya da alan adı) sertifikanın adlarında (SAN) olmalı: PinVault pin\'i doğrular ama OkHttp adı da arar.',
-    '.env: `EXTRA_CERT_SANS=<adres>` (virgülle birden çok), yeniden başlat, sonra {0} → Bootstrap sekmesi → "Sertifikayı Yenile"; ya da adı taşıyan kendi sertifikanı "JKS Yükle". Pin\'ler değişir: 4. adımdaki kodu yeniden al.',
+    '.env: `EXTRA_CERT_SANS=<adres>` (virgülle birden çok), yeniden başlat, sonra {0} → Bootstrap sekmesi → "Süresini Uzat (aynı anahtar)": yeni ad sertifikaya eklenir, eski adlar kalır, pin\'ler değişmez. Kendi sertifikanı kullanıyorsan adı taşıyanı aynı anahtarla aldırıp "JKS Yükle".',
     'Doğrula: bu satırda adres görünür ve HAZIR.'
   ],
   setuph_client_ca: [
@@ -295,8 +295,8 @@ Object.assign(i18n.en, {
 
   // ── Step 2: certificates ────────────────────────────────────────────
   setuph_config_api_cert: [
-    'A new certificate before it expires: {0} → Bootstrap tab → "Renew Certificate" (or "Upload JKS" with your own). The new pins go into the code in step 4.',
-    'The order matters: ship the app version with the new pins first; once the phones have updated, restart the server with the new certificate. An app with the old pins cannot connect to the new certificate.',
+    'Before it expires: {0} → Bootstrap tab → "Renew (same key)", then restart the server. The key stays, so the pins do not change and no app update is needed.',
+    'If a CA issued the certificate: have it reissued over the same key and upload it with "Upload JKS"; the pins stay too. "Regenerate with a New Key" changes the pins: then ship the app version with the new pins first, and restart the server after that.',
     'Verify: this row is READY with the new date; Connection History shows phones still connecting.'
   ],
   setuph_config_api_cert_source: [
@@ -305,13 +305,13 @@ Object.assign(i18n.en, {
     'Verify: this row is READY with the new source.'
   ],
   setuph_config_api_backup_key: [
-    'The backup key is the certificate\'s, not the signing key\'s: if the key is stolen it lets you switch without an app update. {0} → Bootstrap tab → "Renew Certificate": a backup key is made with the new certificate, and two pins (primary + backup) go into the code in step 4.',
+    'The backup key is the certificate\'s, not the signing key\'s: if the key is stolen it lets you switch without an app update. {0} → Bootstrap tab → "Regenerate with a New Key": a backup key is made with the new certificate, and two pins (primary + backup) go into the code in step 4.',
     'Order: ship the app version carrying both pins first, then serve the new certificate (restart). When the key is stolen, "Switch to Backup Key" moves over in one click and prepares a new backup.',
     'Verify: this row is READY; `bootstrapPins` in the code step carries two pins.'
   ],
   setuph_config_api_cert_name: [
     'The name phones connect to (IP or domain) must be among the certificate\'s names (SAN): PinVault checks the pin, but OkHttp looks for the name too.',
-    '.env: `EXTRA_CERT_SANS=<address>` (several with commas), restart, then {0} → Bootstrap tab → "Renew Certificate"; or "Upload JKS" with your own certificate that carries the name. The pins change: take the code in step 4 again.',
+    '.env: `EXTRA_CERT_SANS=<address>` (several with commas), restart, then {0} → Bootstrap tab → "Renew (same key)": the new name is added, the old names stay, the pins do not change. With your own certificate, have one that carries the name reissued over the same key and "Upload JKS".',
     'Verify: the address shows in this row and it is READY.'
   ],
   setuph_client_ca: [

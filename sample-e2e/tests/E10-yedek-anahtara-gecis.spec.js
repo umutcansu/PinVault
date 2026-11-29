@@ -80,7 +80,7 @@ test('Sunucu: sertifika saklı yedek anahtara geçince aynı uygulama bağlanmay
             `"Yedek Anahtara Geç" → ${refusal}`,
             `pin'ler değişmedi: ${unchanged.join(' | ')}`,
             '',
-            `"Sertifikayı Yenile" → ${toast}`,
+            `"Yeni Anahtarla Üret" → ${toast}`,
             `sonra: ${after.join(' | ')}`,
             `data/certs/demo-server.backup.jks: ${fs.existsSync(BACKUP_FILE) ? 'var' : 'yok'}`,
             'docker compose restart + scripts/provision.sh',

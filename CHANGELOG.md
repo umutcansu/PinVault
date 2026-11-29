@@ -4,6 +4,20 @@
 
 ### Server
 
+- **The Config API certificate can be renewed over the same key.** It is self-signed
+  and valid for one year, and its pins are the apps' bootstrap pins, which no config
+  can change. The only ways to keep it current were *Switch to backup key* (once: the
+  new backup's pin is in no installed app, so the next year needed an app release)
+  and *Regenerate* (new pins, an app release at once). `POST /api/v1/server-tls-pins/renew`
+  (*Bootstrap Pins* → *Renew (same key)*) signs a new certificate over the served key:
+  new serial, one more year, back-dated one hour, same subject, old names plus today's
+  `EXTRA_CERT_SANS` and machine addresses. The pins and the stored backup stay. Under
+  two-person approval it is a `bootstrap_pins` change whose card says the pins stay;
+  refused with `409` for a CA-issued certificate (`not_self_signed`), pins read from a
+  URL (`no_keystore`) or a served key that is not a bootstrap pin (`key_not_published`).
+  `GET /api/v1/server-tls-pins` reports `validUntil` and `renewable`. The dashboard's
+  Turkish label for *Regenerate* was "Sertifikayı Yenile", which read like this
+  renewal; it is now "Yeni Anahtarla Üret", and the setup wizard points to the renewal.
 - **A `LIVE_CHECK_HOST_MAP` target may be on loopback or a private network.** The
   live certificate check sent a mapped target through the same egress filter as a
   name an admin types, so without `FETCH_ALLOW_PRIVATE_TARGETS=true` a mapping to

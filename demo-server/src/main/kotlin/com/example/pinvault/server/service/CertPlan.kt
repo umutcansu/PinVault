@@ -22,7 +22,7 @@ import kotlinx.serialization.json.putJsonArray
  */
 @Serializable
 data class CertPlan(
-    /** `generated`, `uploaded`, `rotated` (the stored backup key takes over) or `fetched`. */
+    /** `generated`, `uploaded`, `rotated` (the stored backup key takes over), `renewed` (same key, new validity) or `fetched`. */
     val source: String,
     /** The pinned host whose pins change. */
     val hostname: String,

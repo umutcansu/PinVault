@@ -618,11 +618,28 @@ class Dashboard {
     return out;
   }
 
-  /** Bootstrap sekmesi → "Sertifikayı Yenile" (onay fixture'da kabul edilir). */
+  /** Bootstrap sekmesi → "Yeni Anahtarla Üret" (onay fixture'da kabul edilir). */
   async regenerateBootstrapCert(apiId) {
     await this.openConfigApiTab(apiId, 'bootstrap');
     await this.page.locator('[data-action="regenerateBootstrapCert"]').first().click();
     return this.toastText(20_000);
+  }
+
+  /** Bootstrap sekmesi → "Süresini Uzat (aynı anahtar)" (onay fixture'da kabul edilir). */
+  async renewBootstrapCert(apiId) {
+    await this.openConfigApiTab(apiId, 'bootstrap');
+    await this.page.locator('[data-action="renewBootstrapCert"]').first().click();
+    return this.toastText(20_000);
+  }
+
+  /** Bootstrap sekmesinde gösterilen sertifika bitiş tarihi (YYYY-MM-DD) ya da null. */
+  async bootstrapValidUntil(apiId) {
+    await this.openConfigApiTab(apiId, 'bootstrap');
+    const res = await this.page.evaluate(async () => {
+      const r = await apiFetch('/api/v1/server-tls-pins');
+      return r.ok ? r.json() : null;
+    });
+    return res && res.validUntil ? res.validUntil.slice(0, 10) : null;
   }
 
   /** Bootstrap sekmesi → "Yedek Anahtara Geç" (onay fixture'da kabul edilir). */
