@@ -60,6 +60,15 @@ export function MtlsScreen() {
     action.run(`mTLS isteği: ${MTLS_TEST_URL}`, async () => {
       try {
         const r = await PinVault.fetch(MTLS_TEST_URL, { timeoutMs: 20000 });
+        // mTLS dinleyicisi iptal edilmiş kimliği el sıkışmada değil, her istekte
+        // reddeder (403 reenroll_required): bağlantı kuruldu ama sertifika kabul
+        // edilmedi. Bunu "başarılı" göstermek yanlış olurdu.
+        if (r.status === 403 && r.body.includes('reenroll_required')) {
+          return `❌ mTLS isteği reddedildi — HTTP 403\n${MTLS_TEST_URL}\n(sertifika kabul edilmedi: kimlik iptal edilmiş, yeniden kayıt gerekli)`;
+        }
+        if (!r.ok) {
+          return `❌ mTLS isteği reddedildi — HTTP ${r.status}\n${MTLS_TEST_URL}\n(bağlantı kuruldu, sunucu isteği kabul etmedi)`;
+        }
         return `✅ mTLS isteği başarılı — HTTP ${r.status}\n${MTLS_TEST_URL}\n(istemci sertifikası sunuldu)`;
       } catch (e) {
         return `❌ mTLS isteği başarısız\n${describeError(e)}`;

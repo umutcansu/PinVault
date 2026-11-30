@@ -517,7 +517,7 @@ async function main() {
     await device.tapControl('mtlsRequestButton', 'mTLS isteği gönder');
     const revokedRes = await device.waitForNode(
       'mtlsResultView',
-      (n) => /HTTP 403|mTLS isteği başarısız/.test(n.text) && !/HTTP 200/.test(n.text),
+      (n) => /^❌ mTLS isteği (reddedildi|başarısız)/.test(n.text),
     );
     console.log(`      revoked mTLS outcome: ${revokedRes.text.split('\n')[0]}`);
 
