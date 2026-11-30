@@ -28,6 +28,7 @@ const GROUPS = {
   Y: 'Değişiklik denetimi ve onay (isteğe bağlı)',
   U: 'Sürüm yükseltme',
   I: "iOS'a özgü",
+  X: 'Çapraz etkileşimler (bileşik)',
 };
 
 const FEATURES = [
@@ -187,6 +188,12 @@ const FEATURES = [
   { id: 'I-cihaz-kimligi', group: 'I', feature: 'Cihaz kimliği identifierForVendor (küçük harf UUID): kayıt token\'ı ona bağlanıyor; uygulama verisi ve Keychain silinince değişmiyor', scenarios: ['I07'] },
   { id: 'I-resolve', group: 'I', feature: 'Mock host adları (mock-tls.sample, mock-mtls.sample) resolve(host:to:) ile host IP\'sine gidiyor; pin, ad doğrulaması ve istemci sertifikası seçimi mantıksal adla yapılıyor (/etc/hosts değişmeden)', scenarios: ['I08'] },
   { id: 'U-yukseltme', group: 'U', feature: 'Sürüm yükseltme: önceki sürüm (örnek uygulamanın main dalı, Maven Central\'daki PinVault 2.0.9) güncel sunucuya karşı hazır oluyor, token\'la kayıt oluyor, vault dosyası indiriyor; güncel APK üstüne kurulunca (ilk kurulum zamanı aynı) saklı config okunuyor ("Loaded stored config"), eski sürümün sertifikasıyla mTLS geçiyor, eski sürümün indirdiği dosya güncel sayılıyor, eski sürümün planladığı arka plan işi (CertificateUpdateWorker) yeni kodla çalışıyor', scenarios: ['U01'] },
+  // ── X (çapraz etkileşimler; bileşik senaryolar) ───────────────────────
+  { id: 'X-sertlestirilmis-stack', group: 'X', feature: 'Tam sertleştirilmiş stack: alice/bob + PIN_CHANGE_APPROVALS=2 + CONFIG_SIGNATURE_CACHE=true + PIN_LIVE_CHECK=enforce + mTLS + Vault (public ve token_mtls) + atestasyon politikası aynı anda; canlı kontrol blokları, 202 bekleme (önbellek ve telefon eski sürümde), bob onayı → yeni sürüm + token + mTLS + vault + tutarlı dashboard kartları', scenarios: ['X01'] },
+  { id: 'X-kirli-state-yasam-dongusu', group: 'X', feature: 'Kirli state yaşam döngüsü (sıfırlama olmadan 6 faz): pin rotasyonu → yanlış pin uyuşmazlığı ve otomatik kurtarma → snapshot geri alma (sürüm artar) → force update aç/kapa → vault politika değişimi (public ↔ token) → host kapalıyken önbellekli açılış ve bağlantı', scenarios: ['X02'] },
+  { id: 'X-canli-iptal-yeniden-dogus', group: 'X', feature: 'Canlı iptal zinciri ve yeniden doğuş: sıcak mTLS bağlantısı ve Vault oturumu varken kimlik iptali → anında mTLS + Vault (403 reenroll_required / 401) reddi; "Kimliği unut" sonrası eski sertifika reddedilmeye devam eder, cihaz yeni token ile sıfırdan kayıt olup mTLS ve Vault\'u yeniden açar', scenarios: ['X03'] },
+  { id: 'X-onay-kayit-politikasi', group: 'X', feature: 'İki kişi onayı + kayıt politikası etkileşimi: politika oluşturma onay kapısından geçer (202 → bob onayı → alice claim ile tek seferlik kod); kodu oluşturan alice ve paylaşılan anahtar cihazı onaylayamaz (409); bob onaylayınca telefon kaydı tamamlayıp mTLS ile bağlanır', scenarios: ['X04'] },
+  { id: 'X-cift-platform-ortak-sunucu', group: 'X', feature: 'Çift platform ortak canlı sunucu: gerçek cihaz (Android/iOS) + karşı OAEP MGF1 algoritmalı kriptografik eş cihaz aynı Config API ve end_to_end vault dosyasını eşzamanlı kullanır, her ikisi dashboard\'da çakışmasız görünür, eş cihazın iptali gerçek cihazın oturumunu bozmaz', scenarios: ['X05'] },
 ];
 
 module.exports = { GROUPS, FEATURES };
