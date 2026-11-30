@@ -159,7 +159,7 @@ class CertChangePlanner(
             Kind.REGENERATE -> certService.planGenerated(hostname!!)
             Kind.ROTATE -> certService.planRotation(keystoreId(hostname!!), hostname)
             Kind.UPLOAD -> imported(form(contentType, body), hostname!!, keepBackupOf = keystoreId(hostname))
-            Kind.FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), hostname!!, jsonField(body, "backupPin"))
+            Kind.FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), hostname!!, jsonField(body, "backupPin"), pinnedHost = hostname)
             Kind.BOOTSTRAP_REGENERATE -> certService.planGenerated(BOOTSTRAP_HOST)
             Kind.BOOTSTRAP_ROTATE -> certService.planRotation(serverCertId, BOOTSTRAP_HOST)
             // The pins stay exactly as apps hold them; check() made sure the served key is one of them.
@@ -263,11 +263,17 @@ class CertChangePlanner(
     fun scopesPinning(hostname: String): List<String> =
         hostStore.listConfigApisFor(hostname).filter { scope -> pinConfigStore.load(scope).pins.any { it.hostname == hostname } }.sorted()
 
-    /** [backupPin]: the operator's second pin in place of the issuer's (see [CertificateService.fetchFromUrl]). */
-    private fun fetched(url: String, hostname: String?, backupPin: String?): CertPlan = try {
-        certService.planFetched(url, hostname, backupPin)
+    /**
+     * [backupPin]: the operator's second pin in place of the issuer's. [pinnedHost]:
+     * the name the certificate is asked for when it is not the URL's host (see
+     * [CertificateService.fetchFromUrl]).
+     */
+    private fun fetched(url: String, hostname: String?, backupPin: String?, pinnedHost: String? = null): CertPlan = try {
+        certService.planFetched(url, hostname, backupPin, pinnedHost)
     } catch (e: NoSecondCertificateException) {
         throw PlanRefused(HttpStatusCode.UnprocessableEntity, reason("no_second_certificate", e.message ?: ""))
+    } catch (e: IssuerNotPinnableException) {
+        throw PlanRefused(HttpStatusCode.UnprocessableEntity, reason("issuer_not_pinnable", e.message ?: ""))
     } catch (e: EgressRefusedException) {
         throw PlanRefused(HttpStatusCode.BadRequest, reason("target_not_allowed", e.message ?: "This address may not be fetched."))
     } catch (e: Exception) {

@@ -4,6 +4,17 @@
 
 ### Server
 
+- **"Add host from URL" checks the chain it pins.** Without a second pin of the
+  site the backup pin is the certificate above the leaf; it is now taken only when
+  devices would honour it (a CA certificate the served server certificate validates
+  up to, the library's `ChainPinMatcher` rules), else the fetch is refused with `422`
+  `issuer_not_pinnable` — such a pin never matched, so the host had one working pin.
+  Fetched plans and the direct answers also report `publiclyTrusted` and
+  `hostnameMatches` (the certificate names the host being pinned); the panel warns
+  when either is false, but neither refuses a fetch (private CAs and self-signed hosts
+  stay fine). The live check now uses the same rule (`PinChain.issuerProblem`): an
+  issuer match counts only for a CA certificate above a server certificate, as on
+  devices.
 - **Offline backups for the Config API certificate.** The stored backup key lives in
   `certs/` next to the primary, so a server whose disk was read lost both, and the
   Config API's pins (the apps' bootstrap pins) can only change with an app release.

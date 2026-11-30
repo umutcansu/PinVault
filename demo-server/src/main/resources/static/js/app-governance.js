@@ -277,6 +277,12 @@ function factsTable(title, rows) {
   return body ? `<div class="diff-section-title">${esc(title)}</div><table class="data-table plan-facts"><tbody>${body}</tbody></table>` : '';
 }
 
+/** Warnings for pins read from a URL whose certificate is not publicly trusted or not issued for the address (false only; unknown says nothing). */
+function fetchWarningTexts(r) {
+  if (!r) return [];
+  return [r.publiclyTrusted === false ? t('fetchNotPublic') : null, r.hostnameMatches === false ? t('fetchNameMismatch') : null].filter(Boolean);
+}
+
 function planSourceLabel(source) {
   const key = 'planSource_' + source;
   return (i18n[lang]?.[key] || i18n.tr[key]) ? t(key) : String(source || '');
@@ -302,6 +308,9 @@ function planFacts(d) {
       // Pins read from a site: say whose key the second pin trusts.
       ...(c.source === 'fetched' && typeof c.backupFromIssuer === 'boolean'
         ? [[t('planBackup'), t(c.backupFromIssuer ? 'planBackup_issuer' : 'planBackup_provided')]] : []),
+      // Information only (a private CA is fine); absent in plans stored before they were recorded.
+      ...(typeof c.publiclyTrusted === 'boolean' ? [[t('planPublicTrust'), t(c.publiclyTrusted ? 'planYes' : 'planNo')]] : []),
+      ...(typeof c.hostnameMatches === 'boolean' ? [[t('planHostnameMatch'), t(c.hostnameMatches ? 'planYes' : 'planNo')]] : []),
       [t('planValidity'), `${c.notBefore || '?'} → ${c.notAfter || '?'}`],
       [t('planFingerprint'), c.fingerprint, true]
     ];
@@ -340,6 +349,8 @@ function renderChangeDetail(cr, d) {
   const facts = planFacts(d);
   facts.forEach(([title, rows]) => out.push(factsTable(title, rows)));
   if (d.certificate) out.push(`<div class="notice notice-info">${esc(t('planExact'))}</div>`);
+  const fetchWarnings = fetchWarningTexts(d.certificate);
+  if (fetchWarnings.length) out.push(`<div class="notice notice-warn">${fetchWarnings.map(esc).join('<br>')}</div>`);
   if (d.describeError) out.push(`<div class="notice notice-warn">${esc(t('diffDescribeError', d.describeError))}</div>`);
   // Values a settings save or an attestation change moves: name, before → after.
   const hasChanges = Array.isArray(d.changes);

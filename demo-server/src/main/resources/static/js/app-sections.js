@@ -334,6 +334,7 @@ const REASON_TEXTS = {
   not_an_offline_pin: 'offlineNotOffline',
   invalid_keystore: 'offlineInvalidKeystore',
   no_second_certificate: 'noSecondCertificate',
+  issuer_not_pinnable: 'issuerNotPinnable',
 };
 function reasonError(data) {
   const key = data && REASON_TEXTS[data.reason];
@@ -479,6 +480,7 @@ async function fetchBootstrapFromUrl(e) {
     const data = await res.json();
     if (data.error) { toast(reasonError(data), 'error'); return; }
     toast(t('bootstrapFetched'), 'success');
+    fetchWarningTexts(data).forEach(w => toast(w, 'warning', 8000));
     renderBootstrapSection();
   } catch (err) { toast(t('error'), 'error'); }
 }

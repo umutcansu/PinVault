@@ -176,7 +176,10 @@ data class HostActionResponse(
     val hostname: String,
     val sha256Pins: List<String> = emptyList(),
     val certValidUntil: String? = null,
-    val version: Int = 0
+    val version: Int = 0,
+    /** Pins read from a URL: the chain is publicly trusted / names the URL's host (information only; null otherwise). */
+    val publiclyTrusted: Boolean? = null,
+    val hostnameMatches: Boolean? = null
 )
 
 @Serializable

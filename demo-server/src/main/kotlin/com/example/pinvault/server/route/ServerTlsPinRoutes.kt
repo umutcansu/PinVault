@@ -160,6 +160,10 @@ fun Route.serverTlsPinRoutes(
 
     // Fetch sadece pin'leri alır, keystore oluşturmaz — pin'leri kaydeder.
     change("fetch-from-url", CertChangePlanner.Kind.BOOTSTRAP_FETCH, "fetched") { plan ->
-        buildJsonObject { put("hostname", plan.fetchedFrom?.substringBefore(' ') ?: "") }
+        buildJsonObject {
+            put("hostname", plan.fetchedFrom?.substringBefore(' ') ?: "")
+            plan.publiclyTrusted?.let { put("publiclyTrusted", it) }
+            plan.hostnameMatches?.let { put("hostnameMatches", it) }
+        }
     }
 }

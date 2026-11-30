@@ -131,7 +131,7 @@ fun Route.hostRoutes(
             }
         }
 
-        respond(HostActionResponse(hostname, plan.pins, plan.notAfter, primaryNewVersion))
+        respond(HostActionResponse(hostname, plan.pins, plan.notAfter, primaryNewVersion, plan.publiclyTrusted, plan.hostnameMatches))
     }
 
     route("/api/v1/hosts") {
@@ -736,7 +736,7 @@ internal suspend fun ApplicationCall.addPlannedHost(
     pinConfigStore.ensureConfigExists(scope)
     historyStore.add(scope, PinConfigHistoryEntry(host, savedPin.version, Instant.now().toString(), event, plan.pins.firstOrNull()?.take(12) ?: ""))
 
-    respond(HostActionResponse(host, plan.pins, plan.notAfter, savedPin.version))
+    respond(HostActionResponse(host, plan.pins, plan.notAfter, savedPin.version, plan.publiclyTrusted, plan.hostnameMatches))
 }
 
 /**

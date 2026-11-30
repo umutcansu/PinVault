@@ -1949,6 +1949,13 @@ paths:
                     private key stand in for the site's: a certificate forged with a stolen
                     CA key passes the pins. With it, a site that serves its certificate
                     alone is accepted too. The plan records the choice as `backupFromIssuer`.
+                    Without it the issuer must be a pin devices would honour — a CA
+                    certificate the served server certificate validates up to — or the
+                    request is refused with `422` `issuer_not_pinnable` (`no_second_certificate`
+                    when the site serves its certificate alone).
+                    Fetched plans also carry `publiclyTrusted` (the chain validates against the
+                    server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
+                    covers the host being pinned) — information for the operator, never a refusal.
       responses:
         '200':
           description: Pins fetched and stored.
@@ -1961,6 +1968,8 @@ paths:
                   backupPin: { type: string }
                   hostname: { type: string }
                   fetched: { type: boolean, example: true }
+                  publiclyTrusted: { type: boolean, description: 'The served chain validates against the server JVM''s trust store (information only).' }
+                  hostnameMatches: { type: boolean, description: 'The certificate''s subjectAltName covers the address read (information only).' }
         '400':
           description: '`url` missing/unparseable, or the connection failed.'
           content:
@@ -2371,6 +2380,13 @@ paths:
                     private key stand in for the site's: a certificate forged with a stolen
                     CA key passes the pins. With it, a site that serves its certificate
                     alone is accepted too. The plan records the choice as `backupFromIssuer`.
+                    Without it the issuer must be a pin devices would honour — a CA
+                    certificate the served server certificate validates up to — or the
+                    request is refused with `422` `issuer_not_pinnable` (`no_second_certificate`
+                    when the site serves its certificate alone).
+                    Fetched plans also carry `publiclyTrusted` (the chain validates against the
+                    server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
+                    covers the host being pinned) — information for the operator, never a refusal.
       responses:
         '422': { $ref: '#/components/responses/LiveCheckRejected' }
         '200':
@@ -2742,6 +2758,13 @@ paths:
                     private key stand in for the site's: a certificate forged with a stolen
                     CA key passes the pins. With it, a site that serves its certificate
                     alone is accepted too. The plan records the choice as `backupFromIssuer`.
+                    Without it the issuer must be a pin devices would honour — a CA
+                    certificate the served server certificate validates up to — or the
+                    request is refused with `422` `issuer_not_pinnable` (`no_second_certificate`
+                    when the site serves its certificate alone).
+                    Fetched plans also carry `publiclyTrusted` (the chain validates against the
+                    server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
+                    covers the host being pinned) — information for the operator, never a refusal.
       responses:
         '422': { $ref: '#/components/responses/LiveCheckRejected' }
         '200':
@@ -7650,6 +7673,14 @@ components:
         version:
           type: integer
           description: The host's new version in the requested scope.
+        publiclyTrusted:
+          type: boolean
+          nullable: true
+          description: Pins read from a URL only — the served chain validates against the server JVM's trust store. Information, never a refusal.
+        hostnameMatches:
+          type: boolean
+          nullable: true
+          description: Pins read from a URL only — the certificate's subjectAltName covers the host being pinned. Information, never a refusal.
 
     HostStatusResponse:
       type: object

@@ -68,7 +68,11 @@ data class FetchResult(
      * including one signed with a stolen CA key. False when the operator
      * supplied the second pin.
      */
-    val backupFromIssuer: Boolean = true
+    val backupFromIssuer: Boolean = true,
+    /** The served chain validates against the JVM's trust store (information only: private CAs are fine). */
+    val publiclyTrusted: Boolean = false,
+    /** The leaf's subjectAltName covers the host being pinned (information only). */
+    val hostnameMatches: Boolean = false
 )
 
 /**
@@ -79,6 +83,17 @@ data class FetchResult(
 class NoSecondCertificateException(val host: String) : IllegalStateException(
     "$host serves a single certificate, so there is no issuer to pin as the backup. Enter the pins by hand: " +
         "the site's pin and the pin of a backup key its owner keeps."
+)
+
+/**
+ * The certificate above the leaf cannot be the backup pin: devices honour an
+ * issuer pin only when it is a CA that the served (server) certificate really
+ * chains to (the library's `ChainPinMatcher`), so this pin would never match
+ * and the host would have one working pin.
+ */
+class IssuerNotPinnableException(val host: String, why: String) : IllegalStateException(
+    "The certificate $host serves above its own cannot be the backup pin ($why), so devices would never accept it. " +
+        "Enter the second pin yourself: a backup key the site's owner keeps."
 )
 
 class CertificateService(
@@ -93,7 +108,9 @@ class CertificateService(
      */
     private val extraSans: List<String> = parseExtraSans(com.example.pinvault.server.service.ServerEnv.get("EXTRA_CERT_SANS")),
     /** Where [fetchFromUrl] may connect (`FETCH_ALLOW_PRIVATE_TARGETS`). */
-    private val egress: EgressFilter = EgressFilter.fromEnv()
+    private val egress: EgressFilter = EgressFilter.fromEnv(),
+    /** Trust anchors for [FetchResult.publiclyTrusted]; null = the JVM's default trust store (tests pass their own). */
+    private val publicTrustAnchors: KeyStore? = null
 ) {
 
     init {
@@ -440,9 +457,23 @@ class CertificateService(
      * site's, so a certificate forged with a stolen CA key passes the pins.
      * With [backupPin] the site may serve its certificate alone.
      *
+     * An issuer pin is taken only where devices would honour it (the
+     * library's `ChainPinMatcher`): a CA certificate the served server
+     * certificate validates up to; anything else throws
+     * [IssuerNotPinnableException]. Only that one certificate is ever pinned:
+     * every CA pin widens what devices accept, and the certificates further
+     * up a served chain are the broadest keys.
+     *
+     * Whether the chain is publicly trusted and names the host is only
+     * reported ([FetchResult.publiclyTrusted], [FetchResult.hostnameMatches]):
+     * private and self-signed hosts are legitimate. The name checked is
+     * [pinnedHost] — the host the pins are for, which devices will ask the
+     * certificate to name — or the URL's host when none is given.
+     *
      * @throws EgressRefusedException when the target may not be reached.
      */
-    fun fetchFromUrl(url: String, backupPin: String? = null): FetchResult {
+    fun fetchFromUrl(url: String, backupPin: String? = null, pinnedHost: String? = null): FetchResult {
+        val providedBackup = backupPin?.trim()?.takeIf { it.isNotEmpty() }
         val parsedUrl = java.net.URL(url)
         require(parsedUrl.protocol.equals("https", ignoreCase = true)) {
             "fetch-from-url requires an https:// URL (got '${parsedUrl.protocol}')"
@@ -480,11 +511,14 @@ class CertificateService(
             // devices accept a leaf that chains to it, so the host survives a
             // renewal by the same CA (and so does a leaf the CA's stolen key
             // signed — the operator was told so before choosing).
-            val leaf = chain[0] as X509Certificate
+            val served = chain.map { c -> c as X509Certificate }
+            val leaf = served[0]
             val primaryHash = extractHash(leaf)
-            val providedBackup = backupPin?.trim()?.takeIf { it.isNotEmpty() }
-            if (providedBackup == null && chain.size < 2) throw NoSecondCertificateException(hostname)
-            val backupHash = providedBackup ?: extractHash(chain[1])
+            if (providedBackup == null && served.size < 2) throw NoSecondCertificateException(hostname)
+            if (providedBackup == null) PinChain.issuerProblem(served, 1)?.let { throw IssuerNotPinnableException(hostname, it) }
+            val backupHash = providedBackup ?: extractHash(served[1])
+            // A pattern (`*.example.com`) cannot be asked of a certificate: the URL's host stands in.
+            val nameToMatch = pinnedHost?.substringBefore(':')?.takeUnless { n -> n.isBlank() || '*' in n } ?: hostname
 
             val pubKey = leaf.publicKey
             val keyBits = if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
@@ -522,18 +556,34 @@ class CertificateService(
                     backupPin = backupHash
                 ),
                 fetchedFrom = "${address.hostAddress}:$port",
-                backupFromIssuer = providedBackup == null
+                backupFromIssuer = providedBackup == null,
+                publiclyTrusted = publiclyTrusted(served.toTypedArray()),
+                hostnameMatches = runCatching { okhttp3.internal.tls.OkHostnameVerifier.verify(nameToMatch, leaf) }.getOrDefault(false)
             )
         }
+    }
+
+    /** Whether [chain] validates against [publicTrustAnchors] (default: the JVM's trust store). Never throws. */
+    private fun publiclyTrusted(chain: Array<X509Certificate>): Boolean = try {
+        val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+        factory.init(publicTrustAnchors)
+        val manager = factory.trustManagers.filterIsInstance<X509TrustManager>().first()
+        // "UNKNOWN": the key exchange is not known here (TLS 1.3 uses the same value).
+        manager.checkServerTrusted(chain, "UNKNOWN")
+        true
+    } catch (e: Exception) {
+        false
     }
 
     /**
      * [fetchFromUrl] as a plan for [hostname] (default: the URL's host): the
      * pins the site serves NOW, with [backupPin] in place of the issuer's when
-     * given. There is no keystore — the server only looked.
+     * given. There is no keystore — the server only looked. [pinnedHost]: see
+     * [fetchFromUrl] (the Config API's own plan is named `localhost`, so the
+     * name to ask the certificate for is passed apart from [hostname]).
      */
-    fun planFetched(url: String, hostname: String? = null, backupPin: String? = null): CertPlan {
-        val fetched = fetchFromUrl(url, backupPin)
+    fun planFetched(url: String, hostname: String? = null, backupPin: String? = null, pinnedHost: String? = null): CertPlan {
+        val fetched = fetchFromUrl(url, backupPin, pinnedHost)
         return CertPlan(
             source = "fetched",
             hostname = hostname ?: fetched.hostname,
@@ -544,7 +594,9 @@ class CertificateService(
             notAfter = fetched.certInfo.validUntil,
             fingerprint = fetched.certInfo.sha256Fingerprint,
             fetchedFrom = "${fetched.hostname} (${fetched.fetchedFrom})",
-            backupFromIssuer = fetched.backupFromIssuer
+            backupFromIssuer = fetched.backupFromIssuer,
+            publiclyTrusted = fetched.publiclyTrusted,
+            hostnameMatches = fetched.hostnameMatches
         )
     }
 

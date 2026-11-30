@@ -53,7 +53,15 @@ data class CertPlan(
      * (a request stored before offline backups existed) — the server keeps the
      * list it has.
      */
-    val offlinePins: List<String>? = null
+    val offlinePins: List<String>? = null,
+    /**
+     * `fetched` only, information for the approver (never a refusal): the
+     * served chain validates against the server JVM's trust store, and the
+     * certificate names the host being pinned. Null in a plan stored before they
+     * were recorded — shown as nothing rather than as a false "no".
+     */
+    val publiclyTrusted: Boolean? = null,
+    val hostnameMatches: Boolean? = null
 ) {
     /** What an approver is shown and the audit log keeps: everything but the keystores. */
     fun publicJson(): JsonObject = buildJsonObject {
@@ -66,7 +74,11 @@ data class CertPlan(
         put("notAfter", notAfter)
         put("fingerprint", fingerprint)
         fetchedFrom?.let { put("fetchedFrom", it) }
-        if (source == "fetched") put("backupFromIssuer", backupFromIssuer)
+        if (source == "fetched") {
+            put("backupFromIssuer", backupFromIssuer)
+            publiclyTrusted?.let { put("publiclyTrusted", it) }
+            hostnameMatches?.let { put("hostnameMatches", it) }
+        }
         offlinePins?.let { list -> putJsonArray("offlinePins") { list.forEach { add(it) } } }
     }
 

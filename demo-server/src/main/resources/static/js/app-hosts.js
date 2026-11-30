@@ -1525,6 +1525,7 @@ async function createHostFetch() {
 
     const data = await res.json();
     toast(t('certFetched') + ' — ' + data.hostname, 'success');
+    fetchWarningTexts(data).forEach(w => toast(w, 'warning', 8000));
     selectedHost = data.hostname;
     await loadConfig();
     renderHostList();
