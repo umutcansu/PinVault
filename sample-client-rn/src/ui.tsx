@@ -47,7 +47,10 @@ export function Button({
 export function Status({ text, testID, busy }: { text: string; testID: string; busy?: boolean }) {
   return (
     <View style={styles.statusRow}>
-      {busy ? <ActivityIndicator style={styles.spinner} /> : null}
+      {/* Her zaman yerinde, boşken sıfır boyutlu: metnin yanına görünüm eklenip
+          çıkarılmaz (Android Fabric'te o ekleme/çıkarmadan sonra metnin yerel
+          kaydı kayboluyor ve ekran eski sonucu göstermeye devam ediyordu). */}
+      <ActivityIndicator animating={!!busy} style={busy ? styles.spinner : styles.spinnerHidden} />
       <Text testID={testID} accessibilityLabel={text} style={styles.status} selectable={false}>
         {text}
       </Text>
@@ -94,6 +97,7 @@ export const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '600', textAlign: 'center' },
   statusRow: { flexDirection: 'row', alignItems: 'flex-start', marginVertical: 4 },
   spinner: { marginRight: 8 },
+  spinnerHidden: { width: 0, height: 0, opacity: 0 },
   status: { flex: 1, fontSize: 14, color: colors.text, lineHeight: 20 },
   muted: { fontSize: 13, color: colors.muted, lineHeight: 18 },
   input: {
