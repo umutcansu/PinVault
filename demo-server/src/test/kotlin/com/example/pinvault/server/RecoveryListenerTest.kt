@@ -125,6 +125,31 @@ class RecoveryListenerTest {
     }
 
     @Test
+    fun `a name added to the server's certificates later reaches the door certificate at the next start`() {
+        // GitHub issue #3: PUBLIC_HOST / EXTRA_CERT_SANS set on a running install
+        // reached the Config API ports through "Renew (same key)", never the door.
+        val ca = certService.ensureServerCa()
+        val before = certService.ensureRecoveryCertificate()
+        assertFalse(dnsNames(before.leaf).contains("pinvault.example.com"))
+
+        // The next start, with the new name in the environment (same certs dir).
+        val withName = CertificateService(certsDir, extraSans = listOf("pinvault.example.com"))
+        val after = withName.ensureRecoveryCertificate()
+        assertTrue(after.regenerated, "a missing name reissues the door certificate")
+        assertTrue(dnsNames(after.leaf).contains("pinvault.example.com"), dnsNames(after.leaf).toString())
+        after.leaf.verify(ca.certificate.publicKey)
+        assertEquals(ca.pins, withName.ensureServerCa().pins, "the pin devices carry for the door stays")
+
+        // Once it is there, the certificate is kept (no new key at every start).
+        val again = withName.ensureRecoveryCertificate()
+        assertFalse(again.regenerated)
+        assertEquals(after.leaf, again.leaf)
+    }
+
+    private fun dnsNames(cert: X509Certificate): List<String> =
+        cert.subjectAlternativeNames.orEmpty().filter { it[0] == 2 }.map { it[1].toString() }
+
+    @Test
     fun `the door serves leaf plus CA and renews by CSR signature without a client certificate`() {
         val (port, trust) = start()
         val key = deviceKey()

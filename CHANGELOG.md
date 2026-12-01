@@ -13,6 +13,13 @@
   client cancelled is logged as such (`400 request_incomplete` if anyone is still
   listening), not as an unhandled error. Device listeners are unchanged (OkHttp
   ends its bodies with a DATA frame).
+- **The recovery door's certificate follows new names.** It was reissued only
+  when missing, from another CA or near expiry, so a name added later
+  (`EXTRA_CERT_SANS`, sample-host `PUBLIC_HOST`) reached the Config API ports
+  through "Renew (same key)" but never the door, and a device renewing at that name
+  failed hostname verification. At start (and at every refresh) the door
+  certificate is now reissued when it lacks a name the server's certificates get
+  today; devices pin the server CA at the door, which does not change.
 - **"Add host from URL" checks the chain it pins.** Without a second pin of the
   site the backup pin is the certificate above the leaf; it is now taken only when
   devices would honour it (a CA certificate the served server certificate validates
@@ -121,6 +128,8 @@
   install.** The scan for offline private keys skips `data/` (its folders belong to
   the service user, and the container checks it at every start), warns about any
   other folder it cannot read, and any unexpected stop now names the line.
+- `smoke-test.sh` also checks that the recovery door's certificate carries
+  `PUBLIC_HOST`.
 - **The production compose file builds from one variable.** It read the source as
   `${PINVAULT_SERVER_SRC:-…#${PINVAULT_REF:?…}:demo-server}`; some Compose versions
   evaluate the inner `:?` even when `PINVAULT_SERVER_SRC` is set, so

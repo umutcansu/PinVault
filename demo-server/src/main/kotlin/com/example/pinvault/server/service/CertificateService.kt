@@ -284,12 +284,14 @@ class CertificateService(
     }
 
     /** [current]'s subject alternative names followed by the ones [buildSanNames] gives [hostname] now, without repeats. */
-    private fun renewedSanNames(current: X509Certificate, hostname: String): GeneralNames {
-        val old = current.getExtensionValue(Extension.subjectAlternativeName.id)
+    private fun renewedSanNames(current: X509Certificate, hostname: String): GeneralNames =
+        GeneralNames((sanNamesOf(current) + buildSanNames(hostname).names).distinct().toTypedArray())
+
+    /** [cert]'s subject alternative names as encoded (none → empty). */
+    private fun sanNamesOf(cert: X509Certificate): List<GeneralName> =
+        cert.getExtensionValue(Extension.subjectAlternativeName.id)
             ?.let { GeneralNames.getInstance(org.bouncycastle.asn1.ASN1OctetString.getInstance(it).octets).names.toList() }
             .orEmpty()
-        return GeneralNames((old + buildSanNames(hostname).names).distinct().toTypedArray())
-    }
 
     /**
      * Writes the keystores of [plan] as `<id>.jks` and `<id>.backup.jks`:
@@ -1240,7 +1242,12 @@ class CertificateService(
      * pin the CA and need it in the served chain to check the leaf against.
      *
      * Reissued (new key) when missing, unreadable, not from the current CA,
-     * or within [renewBeforeDays] of expiry; otherwise left as it is. Leaf
+     * within [renewBeforeDays] of expiry, or missing a name every server
+     * certificate here gets today ([buildSanNames]: `EXTRA_CERT_SANS`, the
+     * machine's addresses) — a name added later reached the Config API ports
+     * through "Renew (same key)" but never the door, and a device renewing at
+     * that name failed hostname verification. Devices pin the CA here, not the
+     * leaf, so a new key costs them nothing. Otherwise left as it is. Leaf
      * lifetime [leafDays]; SANs as for every server certificate here.
      */
     fun ensureRecoveryCertificate(hostname: String = "localhost", leafDays: Long = 397, renewBeforeDays: Long = 30): RecoveryCertificate {
@@ -1252,7 +1259,8 @@ class CertificateService(
             val leaf = chain?.firstOrNull()
             val fresh = leaf != null &&
                 leaf.notAfter.time - System.currentTimeMillis() > renewBeforeDays * DAY_MS &&
-                runCatching { leaf.verify(caCert.publicKey) }.isSuccess
+                runCatching { leaf.verify(caCert.publicKey) }.isSuccess &&
+                sanNamesOf(leaf).containsAll(buildSanNames(hostname).names.toList())
             if (fresh) return RecoveryCertificate(recoveryKeystoreFile, leaf!!, caCert, regenerated = false)
         }
 
