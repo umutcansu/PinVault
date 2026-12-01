@@ -26,6 +26,7 @@ import com.example.pinvault.server.route.applyPinConfigUpdate
 import com.example.pinvault.server.route.respondNoSecondCertificate
 import com.example.pinvault.server.plugin.adminName
 import com.example.pinvault.server.plugin.genericErrors
+import com.example.pinvault.server.plugin.http1Only
 import com.example.pinvault.server.plugin.receiveLimitedText
 import com.example.pinvault.server.route.string
 import com.example.pinvault.server.route.hostRoutes
@@ -1231,6 +1232,9 @@ private fun startServer() {
         browserRefusals.report(remote, method, path, reason = reason)
     }
     embeddedServer(Netty, applicationEnvironment {}, configure = {
+        // Browsers talk to this listener: HTTP/1.1 only, or a dashboard request
+        // without a body never ends over HTTP/2 (ListenerProtocols.kt).
+        http1Only()
         connector { host = managementBind; port = httpPort }
         // A specific address leaves loopback out: the approval replay and the
         // container health check still reach the server on 127.0.0.1.

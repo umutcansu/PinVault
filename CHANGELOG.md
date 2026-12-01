@@ -4,6 +4,15 @@
 
 ### Server
 
+- **Dashboard buttons that send no body work over HTTPS again.** Ktor 3.1.3's
+  HTTP/2 handler never ends the body of a request sent as a single HEADERS frame,
+  which is how browsers send a POST or DELETE without one ("Renew (same key)",
+  "Rotate to backup", every delete): the handler or the approval gate waited until
+  the browser cancelled, and the cancel was logged as a 500. The management
+  listener (`MANAGEMENT_HTTPS_PORT`) now speaks HTTP/1.1 only, and a request the
+  client cancelled is logged as such (`400 request_incomplete` if anyone is still
+  listening), not as an unhandled error. Device listeners are unchanged (OkHttp
+  ends its bodies with a DATA frame).
 - **"Add host from URL" checks the chain it pins.** Without a second pin of the
   site the backup pin is the certificate above the leaf; it is now taken only when
   devices would honour it (a CA certificate the served server certificate validates

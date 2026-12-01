@@ -190,6 +190,22 @@ class DeploymentHardeningTest {
         assertFalse(malformed.bodyAsText().contains("JsonDecodingException"), malformed.bodyAsText())
     }
 
+    @Test
+    fun `a request the client cancelled is not reported as a server error`() = testApplication {
+        // Ktor's cancelled HTTP/2 stream (code 8) surfaces as a ClosedChannelException
+        // subclass while the body is read; it was logged and counted as a 500.
+        var errorIds = 0
+        install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        install(StatusPages) { genericErrors { errorIds++; "e1d2c3b4" } }
+        routing {
+            post("/cancelled") { throw IllegalStateException("reading the body", java.nio.channels.ClosedChannelException()) }
+        }
+        val response = client.post("/cancelled")
+        assertEquals(0, errorIds, "no error id: nothing was logged as an unhandled error")
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(response.bodyAsText().contains("request_incomplete"), response.bodyAsText())
+    }
+
     // ── Vault file names ────────────────────────────────────────────────
 
     @Test

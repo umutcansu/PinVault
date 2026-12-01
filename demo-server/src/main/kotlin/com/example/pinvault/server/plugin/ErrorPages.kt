@@ -34,6 +34,18 @@ fun StatusPagesConfig.genericErrors(newId: () -> String = { java.util.UUID.rando
         // not an error to log or answer: the coroutine has to see it.
         if (cause is kotlinx.coroutines.CancellationException) throw cause
         if (cause.isBodyTooLarge()) return@exception call.respondBodyTooLarge()
+        // The client closed the connection or cancelled the HTTP/2 stream while
+        // the request was being read or answered: no one is left to answer, and
+        // it is not a server error (it used to be logged as a 500).
+        // An answer is still attempted (a call left unanswered is logged by the
+        // engine as unhandled); on a closed stream it simply goes nowhere.
+        if (cause.isClientGone()) {
+            errorLog.warn("Request cancelled by the client: {} {}", call.request.httpMethod.value, call.request.path())
+            runCatching {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "request_incomplete", "message" to "The request ended before its body was read."))
+            }
+            return@exception
+        }
         val errorId = newId()
         errorLog.error("Unhandled error {} on {} {}", errorId, call.request.httpMethod.value, call.request.path(), cause)
         call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "Internal server error", "errorId" to errorId))
@@ -42,6 +54,10 @@ fun StatusPagesConfig.genericErrors(newId: () -> String = { java.util.UUID.rando
 
 private fun Throwable.isBodyTooLarge(): Boolean =
     generateSequence(this) { it.cause?.takeIf { c -> c !== it } }.take(8).any { it is PayloadTooLargeException }
+
+/** Ktor's cancelled HTTP/2 stream (`Http2ClosedChannelException`) is one of these. */
+private fun Throwable.isClientGone(): Boolean =
+    generateSequence(this) { it.cause?.takeIf { c -> c !== it } }.take(8).any { it is java.nio.channels.ClosedChannelException }
 
 private suspend fun ApplicationCall.respondBodyTooLarge() =
     respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "body_too_large", "message" to "The request body is larger than this endpoint accepts."))
