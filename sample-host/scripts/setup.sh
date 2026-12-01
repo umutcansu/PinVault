@@ -58,8 +58,13 @@
 #       --recovery-public-key <B64> --backup-public-key <B64> \
 #       --admins ayse:<sha256>,mehmet:<sha256> --attestation-signer <SHA-256>
 
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
+
+# `set -e` bir komut hata verince betiği sessizce bitirir. Bu tuzak, beklenmeyen
+# her durmada hangi satırda olduğunu söyler (yalnızca ana kabukta: komut
+# yerine koyma içindeki alt kabuklar kendi hatalarını burada bildirmez).
+trap 'rc=$?; [ "${BASH_SUBSHELL}" = 0 ] && echo "!! setup.sh satır ${LINENO}: beklenmeyen hata (çıkış kodu ${rc}); .env değişmemiş olabilir." >&2' ERR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -194,15 +199,22 @@ data_has_content() {
 }
 
 # Bu dizindeki çevrimdışı özel anahtar dosyaları (olmamaları gerekir).
+#
+# data/ taranmaz: sunucu bir kez çalıştıktan sonra alt klasörleri servis
+# kullanıcısınındır ve find onları okuyamayıp hata verir (betik sessizce
+# biterdi). data/ altını konteyner her açılışta kendisi tarar (entrypoint.sh).
+# Okunamayan başka bir klasörün hatası ilk argümandaki dosyaya
+# yazılır; tarama yine de biter.
 offline_private_keys() {
+    local errors="$1"
     {
         # offline-keys/ altında public yarı ve not dışındaki her şey
         if [ -d offline-keys ]; then
-            find offline-keys -type f ! -name '*.pub' ! -name '*.txt' 2>/dev/null
+            find offline-keys -type f ! -name '*.pub' ! -name '*.txt' 2>>"${errors}" || true
         fi
         # adıyla belli olanlar, nerede olurlarsa olsunlar
-        find . \( -name .git -o -name node_modules \) -prune -o -type f \
-            \( -name 'recovery*.pem' -o -name 'backup*.pem' -o -name 'recovery*.key' -o -name 'backup*.key' \) -print 2>/dev/null
+        find . \( -path ./data -o -name .git -o -name node_modules \) -prune -o -type f \
+            \( -name 'recovery*.pem' -o -name 'backup*.pem' -o -name 'recovery*.key' -o -name 'backup*.key' \) -print 2>>"${errors}" || true
     } | sed 's|^\./||' | sort -u
 }
 
@@ -267,8 +279,15 @@ EOF
     fi
 
     # Çevrimdışı özel anahtarlar bu makinede olmamalı.
-    local found
-    found="$(offline_private_keys)"
+    local found scan_errors
+    scan_errors="$(mktemp)"
+    found="$(offline_private_keys "${scan_errors}")"
+    if [ -s "${scan_errors}" ]; then
+        echo "!! Uyarı: bazı klasörler okunamadı, içlerinde çevrimdışı anahtar aranamadı:" >&2
+        head -n 5 "${scan_errors}" | sed 's/^/!!   /' >&2
+        echo "!! Kurulum devam ediyor; bu klasörleri kendin kontrol et (gerekirse sudo ile)." >&2
+    fi
+    rm -f "${scan_errors}"
     if [ -n "${found}" ]; then
         cat >&2 <<EOF
 !! Bu dizinde çevrimdışı özel anahtar dosyası var:
