@@ -4,7 +4,8 @@
 #   2. İmzalı config: ECDSA imzası sunucunun GET /api/v1/signing-key ile bildirdiği anahtar(lar)la
 #      doğrulanıyor, issuedAt/expiresAt dolu ve süresi geçmemiş
 #   3. TLS: sunucu sertifikasının pin'i data/certs/demo-server.pins ile aynı,
-#      SAN listesi HOST_LAN_IP'yi (ve doluysa PUBLIC_HOST'u) içeriyor (telefonun hostname doğrulaması)
+#      SAN listesi HOST_LAN_IP'yi (ve doluysa PUBLIC_HOST'u) içeriyor (telefonun hostname doğrulaması);
+#      PUBLIC_HOST kurtarma kapısının sertifikasında da var
 #   4. Yetki: yönetim uçları anahtarsız 401, anahtarla 200; vault yönetimi yalnızca
 #      yönetim portunda (Config API portunda anahtarla bile yok)
 #   5. ping-remote komut enjeksiyonu reddediliyor (400)
@@ -147,6 +148,21 @@ if [ -s "${tmp}/server.pem" ]; then
     fi
 else
     bad "TLS el sıkışması yapılamadı"
+fi
+# Kurtarma kapısı (süresi dolan cihaz sertifikası burada yenilenir) aynı adla
+# çağrılır; sertifikasını sunucu açılışta bugünkü adlarla kendisi yeniler.
+RECOVERY_PORT="${HOST_RECOVERY_PORT:-6656}"
+if [ -n "${PUBLIC_HOST:-}" ]; then
+    echo | openssl s_client -connect "localhost:${RECOVERY_PORT}" -servername localhost 2>/dev/null \
+        | openssl x509 > "${tmp}/recovery.pem" 2>/dev/null
+    if [ ! -s "${tmp}/recovery.pem" ]; then
+        bad "kurtarma kapısı (${RECOVERY_PORT}) TLS el sıkışması yapılamadı"
+    elif openssl x509 -in "${tmp}/recovery.pem" -noout -text | grep -qiE "DNS:${PUBLIC_HOST//./\\.}(,|$)"; then
+        ok "kurtarma kapısı SAN ${PUBLIC_HOST} içeriyor"
+    else
+        bad "kurtarma kapısının sertifikası ${PUBLIC_HOST} (PUBLIC_HOST) içermiyor; bu adla yenilemeye gelen cihaz reddeder. " \
+            "docker compose restart (sunucu açılışta yeniler)."
+    fi
 fi
 
 echo "[4] Yetki"

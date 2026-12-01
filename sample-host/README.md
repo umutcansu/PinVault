@@ -239,8 +239,8 @@ docker compose up -d --build
 **Çalışan bir kurulumda** ad, sertifikanın süresi aynı anahtarla uzatılarak eklenir; pin'ler değişmez:
 
 1. `./scripts/setup.sh --public-host pinvault.example.com` (üretimde `--production` ile), sonra `docker compose up -d`. Ad henüz sertifikada değildir; yeniden başlatma yalnızca ayarı yükler.
-2. Panel → Config API → Bootstrap sekmesi → **Süresini Uzat (aynı anahtar)** (iki kişi onayında ikinci yönetici Onaylar'dan onaylar), sonra `docker compose restart`. Yeni sertifika eski adlarla birlikte yeni adı da taşır; anahtar aynı kaldığı için dağıtılmış uygulamalar bağlanmaya devam eder.
-3. `./scripts/smoke-test.sh`: "SAN pinvault.example.com içeriyor" satırını gör.
+2. Panel → Config API → Bootstrap sekmesi → **Süresini Uzat (aynı anahtar)** (iki kişi onayında ikinci yönetici Onaylar'dan onaylar), sonra `docker compose restart`. Yeni sertifika eski adlarla birlikte yeni adı da taşır; anahtar aynı kaldığı için dağıtılmış uygulamalar bağlanmaya devam eder. Kurtarma kapısının (`6656`, süresi dolan cihaz sertifikası burada yenilenir) sertifikası için ayrıca bir şey yapılmaz: sunucu açılışta adın eksik olduğunu görür ve onu yeni adla yeniden üretir. Uygulamalar kapıda sunucunun CA'sını pin'ler, o değişmez.
+3. `./scripts/smoke-test.sh`: "SAN pinvault.example.com içeriyor" ve "kurtarma kapısı SAN pinvault.example.com içeriyor" satırlarını gör.
 4. Uygulamanın adla bağlanması için `./scripts/client-config.sh --properties > …` ile `host.ip` olarak adı alan yeni bir APK derle. Pin'ler aynı; IP'yle bağlanan eski APK'lar da çalışmaya devam eder.
 
 Sunucu sertifikayı kendisi üretmediyse (bir CA'dan yüklendiyse) panel süresini uzatmaz; adı taşıyan sertifikayı aynı anahtarla aldırıp **JKS Yükle** ile yükle. Başka adlar ya da IP'ler için `.env`'de `EXTRA_CERT_SANS=a.example.com,b.example.com` aynı yolla eklenir.
