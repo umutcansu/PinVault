@@ -23,7 +23,7 @@ async function showAddHostScoped(apiId) {
   await loadConfig();
   showAddHost();
 }
-function setConfigApiTab(tabId, apiId) { configApiTab = tabId; renderConfigApiDetail(apiId); }
+function setConfigApiTab(tabId, apiId) { configApiTab = tabId; return renderConfigApiDetail(apiId); }
 function renderEmptyAndHostList() { renderEmpty(); renderHostList(); }
 function clickFileInput(id) { document.getElementById(id).click(); }
 function updateEditHash(idx, ev) { editHashes[parseInt(idx, 10)] = ev.target.value; }
@@ -133,12 +133,16 @@ document.body.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   if (el.dataset.stop === '1') e.stopPropagation();
+  // Still working on the previous click: a second one would send it again.
+  if (isBusy(el)) return;
   const fn = _resolveHandler(el.dataset.action);
   if (!fn) return;
   beginUserAction();
   const args = _collectArgs(el);
   if (el.dataset.event === '1') args.push(e);
-  fn.apply(null, args);
+  const result = fn.apply(null, args);
+  // An action that waits (a request, a re-render) keeps its button busy until it ends.
+  if (result && typeof result.then === 'function') markBusyUntil(el, result);
 });
 
 // change: event as LAST arg when data-event="1" (input handlers commonly need this.value/checked)
@@ -160,8 +164,14 @@ document.body.addEventListener('submit', (e) => {
   if (!el) return;
   const fn = _resolveHandler(el.dataset.actionSubmit);
   if (!fn) return;
+  // The form is still being sent: a second Enter or click would send it twice.
+  if (isBusy(el)) { e.preventDefault(); return; }
   beginUserAction();
-  fn.apply(null, [e].concat(_collectArgs(el)));
+  const result = fn.apply(null, [e].concat(_collectArgs(el)));
+  if (result && typeof result.then === 'function') {
+    markBusyUntil(el, result);
+    if (e.submitter) markBusyUntil(e.submitter, result);
+  }
 });
 
 // ── Start ────────────────────────────────────────────

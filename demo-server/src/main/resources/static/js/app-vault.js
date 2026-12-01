@@ -17,7 +17,7 @@ function setVaultStatusFilter(apiId, f) {
 
 /** Render the "Vault" tab inside a Config API detail page. */
 async function renderApiVaultTab(apiId) {
-  const content = document.getElementById('content');
+  const content = sectionTarget();
   content.innerHTML = `<div class="loading">${t('loading')}</div>`;
   const locale = lang === 'tr' ? 'tr-TR' : 'en-US';
 

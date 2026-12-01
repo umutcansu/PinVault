@@ -243,7 +243,14 @@ async function pvShowSecret(title, message, value) {
  * 409/422 never prompt for a key: they are answers, not auth failures.
  */
 async function apiFetch(url, options = {}) {
-    const { quiet = false, liveCheckRetry = false, ...init } = options;
+    const { quiet = false, liveCheckRetry = false, background = false, ...init } = options;
+    // A request the user waits for shows the bar at the top of the page
+    // (background refreshes, such as the host list's status probes, do not).
+    if (!background) return withLoadingBar(() => apiFetchNow(url, init, quiet, liveCheckRetry));
+    return apiFetchNow(url, init, quiet, liveCheckRetry);
+}
+
+async function apiFetchNow(url, init, quiet, liveCheckRetry) {
     const key = getApiKey();
     // X-PinVault-Admin: a header no cross-site form can add. The server refuses
     // admin writes that are neither JSON nor marked like this (CSRF).
@@ -277,6 +284,89 @@ async function apiFetch(url, options = {}) {
         }
     }
     return handleGovernanceResponse(url, init, resp, { quiet, liveCheckRetry });
+}
+
+// ── Waiting, made visible ────────────────────────────
+//
+// A thin bar runs along the top of the page while a request the user waits
+// for is open longer than LOADING_BAR_DELAY_MS (quick answers do not flash it).
+const LOADING_BAR_DELAY_MS = 250;
+let _loadingCount = 0;
+let _loadingTimer = null;
+
+async function withLoadingBar(run) {
+    if (_loadingCount++ === 0) {
+        _loadingTimer = setTimeout(() => document.body.classList.add('pv-loading'), LOADING_BAR_DELAY_MS);
+    }
+    try {
+        return await run();
+    } finally {
+        if (--_loadingCount === 0) {
+            clearTimeout(_loadingTimer);
+            document.body.classList.remove('pv-loading');
+        }
+    }
+}
+
+/**
+ * Runs [tasks] (functions returning promises) with at most [limit] at a time.
+ * Background probes go through this: the browser opens only six connections
+ * to one server over HTTP/1.1, and two probes per host (status + a live TLS
+ * check that may wait seconds on an unreachable host) used to take all six,
+ * so the request of the tab the user had just opened waited behind them.
+ */
+async function runLimited(tasks, limit) {
+    let next = 0;
+    const worker = async () => {
+        while (next < tasks.length) {
+            const task = tasks[next++];
+            try { await task(); } catch (_) { /* each task reports its own failure */ }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+}
+
+/**
+ * Where a section draws itself: inside a Config API's tab area when one is
+ * open (its header and tab bar stay put), else the whole content pane.
+ * Read once at the start of a render and written to after every await: when
+ * the user opens another tab meanwhile, the old area is gone from the page and
+ * a late answer lands nowhere instead of over the new tab.
+ */
+function sectionTarget() {
+    // A section opened from the side menu (currentSection set) owns the whole
+    // pane, even while the Config API page it replaces is still on screen.
+    const tab = currentSection ? null : document.getElementById('config-api-tab-content');
+    return tab || document.getElementById('content');
+}
+
+/**
+ * The element a click started, kept busy until its handler's promise settles:
+ * repeat clicks are ignored at once, and after a moment the element shows it
+ * is working (spinner, disabled) unless a dialog is waiting for the user.
+ */
+const BUSY_SHOW_DELAY_MS = 200;
+const BUSY_MAX_MS = 120000;
+function isBusy(el) { return el.dataset.pvBusy === '1'; }
+function markBusyUntil(el, promise) {
+    el.dataset.pvBusy = '1';
+    const dialogOpen = () => !!document.querySelector('#pv-input-dialog, #pv-result-dialog, [role="dialog"][aria-modal="true"]');
+    const show = () => {
+        if (el.dataset.pvBusy !== '1') return;
+        const visible = !dialogOpen();
+        el.classList.toggle('is-busy', visible);
+        el.setAttribute('aria-busy', visible ? 'true' : 'false');
+    };
+    const poll = setInterval(show, BUSY_SHOW_DELAY_MS);
+    const done = () => {
+        clearInterval(poll);
+        clearTimeout(cap);
+        delete el.dataset.pvBusy;
+        el.classList.remove('is-busy');
+        el.removeAttribute('aria-busy');
+    };
+    const cap = setTimeout(done, BUSY_MAX_MS);
+    Promise.resolve(promise).then(done, done);
 }
 
 async function handleGovernanceResponse(url, init, resp, ctx) {

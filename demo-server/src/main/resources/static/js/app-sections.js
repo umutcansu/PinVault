@@ -4,7 +4,8 @@
 // ── Health Section ───────────────────────────────────
 
 async function renderHealthSection() {
-  document.getElementById('content').innerHTML = `<div class="loading">${t('loading')}</div>`;
+  const target = sectionTarget();
+  target.innerHTML = `<div class="loading">${t('loading')}</div>`;
   try {
     // Zengin /api/v1/health ve /api/v1/cert-expiry uçları sunucuda vardı ama
     // arayüzde hiç kullanılmıyordu — sertifikaların ne zaman dolacağı yalnızca
@@ -125,7 +126,7 @@ async function renderHealthSection() {
         : `<div class="empty-msg">${t('certExpiryEmpty')}</div>`}
       </div>`;
 
-    document.getElementById('content').innerHTML = `
+    target.innerHTML = `
       <div class="section-header">
         <div><div class="section-title-main">${t('healthTitle')}</div><div class="section-sub">${t('healthSub')}</div></div>
         <button class="btn btn-primary" data-action="runHealthCheck">${t('runHealthCheck')}</button>
@@ -151,7 +152,7 @@ async function renderHealthSection() {
           <tbody>${rows}</tbody></table>${healthPagNav}` : `<div class="empty-msg">${t('noConnections')}</div>`}
       </div>`;
   } catch (e) {
-    document.getElementById('content').innerHTML = `<div class="card"><div class="empty-msg">${t('error')}</div></div>`;
+    target.innerHTML = `<div class="card"><div class="empty-msg">${t('error')}</div></div>`;
   }
 }
 
@@ -173,7 +174,8 @@ async function runHealthCheck() {
 // ── Bootstrap Pins Section ───────────────────────────
 
 async function renderBootstrapSection() {
-  document.getElementById('content').innerHTML = `<div class="loading">${t('loading')}</div>`;
+  const target = sectionTarget();
+  target.innerHTML = `<div class="loading">${t('loading')}</div>`;
   try {
     const res = await apiFetch('/api/v1/server-tls-pins');
     const data = await res.json();
@@ -186,7 +188,7 @@ async function renderBootstrapSection() {
       || allApiConfigs.find(a => a.mode !== 'mtls');
     const tlsPort = tlsApi ? tlsApi.port : data.httpsPort;
 
-    document.getElementById('content').innerHTML = `
+    target.innerHTML = `
       <div class="section-header">
         <div><div class="section-title-main">${t('bootstrapTitle')}</div><div class="section-sub">${t('bootstrapSub')}</div></div>
       </div>
@@ -270,7 +272,7 @@ val config = PinVaultConfig.Builder()
         <div id="bootstrap-fetch-form" style="display:none"></div>
       </div>` : ''}`;
   } catch (e) {
-    document.getElementById('content').innerHTML = `<div class="card"><div class="empty-msg">${t('bootstrapError')}</div></div>`;
+    target.innerHTML = `<div class="card"><div class="empty-msg">${t('bootstrapError')}</div></div>`;
   }
 }
 
@@ -506,7 +508,8 @@ async function regenerateSigningKey() {
 // ── mTLS Section ────────────────────────────────────
 
 async function renderMtlsSection() {
-  document.getElementById('content').innerHTML = `<div class="loading">${t('loading')}</div>`;
+  const target = sectionTarget();
+  target.innerHTML = `<div class="loading">${t('loading')}</div>`;
   try {
     const [statusRes, certsRes, modeRes] = await Promise.all([
       apiFetch('/api/v1/mtls-status'),
@@ -566,7 +569,7 @@ async function renderMtlsSection() {
           </tr>`).join('')}</tbody>
         </table>${certsPagNav}`;
 
-    document.getElementById('content').innerHTML = `
+    target.innerHTML = `
       <div class="stats">
         <div class="card">
           <div class="card-title">${t('clientCerts')}</div>
@@ -663,7 +666,7 @@ HostPin("${location.hostname}:${recovery.port}", listOf(
     // fetch'ten SONRA çözmesiyle garanti altında.
     loadEnrollmentTokens();
   } catch (e) {
-    document.getElementById('content').innerHTML = `<div class="card"><div class="empty-msg">${t('error')}</div></div>`;
+    target.innerHTML = `<div class="card"><div class="empty-msg">${t('error')}</div></div>`;
   }
 }
 
@@ -879,7 +882,7 @@ function scheduleEnrollmentRequestPoll() {
     }
     if (document.hidden) return;
     try {
-      const res = await apiFetch('/api/v1/enrollment-requests', { quiet: true });
+      const res = await apiFetch('/api/v1/enrollment-requests', { quiet: true, background: true });
       if (!res.ok) return;
       const ids = openRequestIds(await res.json());
       if (ids === _openRequestIds) return;
@@ -1232,7 +1235,8 @@ function refreshSigningView() {
 }
 
 async function renderSigningSection() {
-  document.getElementById('content').innerHTML = `<div class="loading">${t('loading')}</div>`;
+  const target = sectionTarget();
+  target.innerHTML = `<div class="loading">${t('loading')}</div>`;
   try {
     // /signing/status is admin-only and newer than /signing-key: without it
     // the section still shows the key, as before.
@@ -1248,7 +1252,7 @@ async function renderSigningSection() {
       : keySetActive ? t('regenDisabledKeySet') : '';
     // The public key box stays the first .key-box of the section: tooling
     // (and the E2E suite) reads the key from it.
-    document.getElementById('content').innerHTML = `
+    target.innerHTML = `
       <div class="section-header">
         <div><div class="section-title-main">${t('signingTitle')}</div><div class="section-sub">${t('signingSub')}</div></div>
         <div class="action-bar">
@@ -1276,7 +1280,7 @@ async function renderSigningSection() {
     // the read is requester-run gated, so it fills its card on its own.
     loadTokenSecrets();
   } catch (e) {
-    document.getElementById('content').innerHTML = `<div class="card"><div class="empty-msg">${t('signingError')}</div></div>`;
+    target.innerHTML = `<div class="card"><div class="empty-msg">${t('signingError')}</div></div>`;
   }
 }
 
