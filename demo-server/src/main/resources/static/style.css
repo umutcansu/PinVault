@@ -323,6 +323,45 @@ body {
   outline-offset: 2px;
 }
 
+/* Working on a click (markBusyUntil in app-core.js): a spinner, no hover, no
+   second click. Any [data-action] element can carry it, not only buttons. */
+.is-busy {
+  position: relative;
+  pointer-events: none;
+  cursor: progress;
+  opacity: 0.75;
+}
+.btn.is-busy, .tab-btn.is-busy { color: transparent !important; }
+.btn.is-busy::after, .tab-btn.is-busy::after {
+  content: "";
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 14px; height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: pv-spin 0.7s linear infinite;
+}
+@keyframes pv-spin { to { transform: rotate(360deg); } }
+
+/* A request the user waits for (withLoadingBar): a thin bar along the top. */
+body.pv-loading::before {
+  content: "";
+  position: fixed;
+  top: 0; left: 0;
+  height: 3px; width: 40%;
+  z-index: 3000;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  animation: pv-loading-bar 1.1s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes pv-loading-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+body.pv-loading { cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .btn.is-busy::after, .tab-btn.is-busy::after, body.pv-loading::before { animation-duration: 3s; }
+}
+
 .btn-primary { background: linear-gradient(135deg, var(--accent), var(--violet)); color: #fff; box-shadow: 0 6px 18px -8px rgba(99, 102, 241, 0.65); }
 .btn-primary:hover { filter: brightness(1.08); box-shadow: 0 8px 22px -8px rgba(99, 102, 241, 0.8); transform: translateY(-1px); }
 

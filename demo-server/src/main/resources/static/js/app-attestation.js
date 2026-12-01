@@ -170,7 +170,7 @@ function attestFlagHelp(flag) { return t('attHelp_' + flag); }
 
 /** The "Attestation" tab of a Config API. Writes the whole #content, like the other tabs. */
 async function renderAttestationTab(apiId) {
-  const content = document.getElementById('content');
+  const content = sectionTarget();
   content.innerHTML = `<div class="loading">${t('loading')}</div>`;
   const base = attestBase(apiId);
   // The three reads are independent: a failing one shows its own message, the others still render.

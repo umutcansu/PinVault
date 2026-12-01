@@ -99,7 +99,7 @@ function setApprovalsBadge(count) {
 /** Quiet: runs in the background (poll, after writes) and never prompts. */
 async function refreshApprovalsBadge() {
   try {
-    const res = await apiFetch('/api/v1/change-requests?status=pending', { quiet: true });
+    const res = await apiFetch('/api/v1/change-requests?status=pending', { quiet: true, background: true });
     if (!res.ok) return;
     const list = await res.json();
     if (!Array.isArray(list)) return;

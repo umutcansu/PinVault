@@ -23,8 +23,16 @@ function scopeId() { return selectedApiId || 'default-tls'; }
 
 async function loadConfig() {
   try {
-    // Tüm API'lerin özetini al
-    const apisRes = await apiFetch('/api/v1/all-configs');
+    // Tüm API'lerin özeti ve seçili kapsamın config'i birbirini beklemez:
+    // ikisi birlikte istenir.
+    // Only the first may ask for a missing key (one dialog); the second is
+    // asked again once the key is there.
+    const configUrl = `/api/v1/config/${encodeURIComponent(scopeId())}`;
+    let [apisRes, res] = await Promise.all([
+      apiFetch('/api/v1/all-configs'),
+      apiFetch(configUrl, { quiet: true })
+    ]);
+    if (apisRes.ok && (res.status === 401 || res.status === 403)) res = await apiFetch(configUrl);
     // A refused request (no/invalid key) answers `{error}`, not a list —
     // treat it as a failed load instead of iterating an object later.
     if (!apisRes.ok) throw new Error('all-configs: HTTP ' + apisRes.status);
@@ -37,7 +45,6 @@ async function loadConfig() {
     // yüzden başka bir kapsam seçiliyken bile varsayılan kapsamı okuyup
     // yazıyordu. `/api/v1/config/{id}` kapsamlıdır (ve yalnızca yönetim
     // API anahtarıyla erişilir) — host detayı zaten bunu kullanıyordu.
-    const res = await apiFetch(`/api/v1/config/${encodeURIComponent(scopeId())}`);
     if (!res.ok) throw new Error('config: HTTP ' + res.status);
     currentConfig = await res.json();
     currentConfigState = res.headers.get('X-PinVault-State');
@@ -119,6 +126,7 @@ let hostStatuses = {}; // hostname -> { mockServerRunning, mockServerPort, hasCe
 let _hostStatusesLastFetch = 0;     // epoch ms — in-flight throttle
 let _hostStatusesInFlight = null;   // promise varsa tekrar atma
 const HOST_STATUS_TTL_MS = 15000;   // 15sn içinde tekrar fetch etme
+const HOST_STATUS_CONCURRENCY = 2;  // of the browser's six connections to this server
 
 function getHosts() {
   if (!currentConfig) return [];
@@ -135,27 +143,25 @@ async function loadAllHostStatuses(opts = {}) {
   if (_hostStatusesInFlight) return _hostStatusesInFlight;
 
   _hostStatusesInFlight = (async () => {
-    const tasks = [];
-    for (const api of allApiConfigs) {
-      if (!api.pins) continue;
-      for (const p of api.pins) {
-        tasks.push((async () => {
-          try {
-            const res = await apiFetch(`/api/v1/hosts/${encodeURIComponent(p.hostname)}/status`);
-            if (res.ok) hostStatuses[p.hostname] = await res.json();
-          } catch (_) {}
-          // Remote reachability — mock çalışsa bile kontrol et
-          try {
-            const res = await apiFetch(`/api/v1/hosts/${encodeURIComponent(p.hostname)}/ping-remote`);
-            if (res.ok) {
-              const ping = await res.json();
-              hostStatuses[p.hostname] = { ...(hostStatuses[p.hostname] || {}), remote: ping };
-            }
-          } catch (_) {}
-        })());
-      }
-    }
-    await Promise.all(tasks);
+    // Each host once, even when several Config APIs pin it (hostStatuses is
+    // keyed by name), two at a time and off the loading bar: these probes
+    // must leave the browser's connections to the tab the user is opening.
+    const hostnames = [...new Set(allApiConfigs.flatMap(api => (api.pins || []).map(p => p.hostname)))];
+    const tasks = hostnames.map(hostname => async () => {
+      try {
+        const res = await apiFetch(`/api/v1/hosts/${encodeURIComponent(hostname)}/status`, { background: true });
+        if (res.ok) hostStatuses[hostname] = await res.json();
+      } catch (_) {}
+      // Remote reachability — mock çalışsa bile kontrol et
+      try {
+        const res = await apiFetch(`/api/v1/hosts/${encodeURIComponent(hostname)}/ping-remote`, { background: true });
+        if (res.ok) {
+          const ping = await res.json();
+          hostStatuses[hostname] = { ...(hostStatuses[hostname] || {}), remote: ping };
+        }
+      } catch (_) {}
+    });
+    await runLimited(tasks, HOST_STATUS_CONCURRENCY);
     _hostStatusesLastFetch = Date.now();
   })();
 
@@ -348,6 +354,11 @@ async function renderConfigApiDetail(apiId) {
       ` : ''}
     </div>`;
 
+  // The header and tab bar are drawn once and stay while the tab loads; each
+  // tab draws only into #config-api-tab-content (sectionTarget). They used to
+  // write over the whole pane and the header was put back afterwards, so the
+  // tab bar vanished for as long as the tab's requests took, and a slow tab
+  // finishing late drew itself over the one opened after it.
   document.getElementById('content').innerHTML = `
     <div class="section-header">
       <div>
@@ -368,40 +379,14 @@ async function renderConfigApiDetail(apiId) {
     <div class="tab-bar" style="margin-bottom:16px">${tabBar}</div>
     <div id="config-api-tab-content"><div class="loading">${t('loading')}</div></div>`;
 
-  // Tab içeriğini yükle — her tab fonksiyonu content'e yazar
-  // general tab'ı config-api-tab-content'e yazar, diğerleri content'in üzerine yazar
-  if (configApiTab === 'general') {
-    renderApiGeneralTab(apiId);
-  } else {
-    // Diğer tab'lar content'e yazacak — header+tabbar'ı kaybederiz
-    // O yüzden content'e yazdıktan sonra başa header+tabbar ekleyelim
-    const headerHtml = document.getElementById('content').innerHTML;
-    switch (configApiTab) {
-      case 'bootstrap': await renderBootstrapSection(); break;
-      case 'signing': await renderSigningSection(); break;
-      case 'mtls': await renderMtlsSection(); break;
-      case 'vault': await renderApiVaultTab(apiId); break;
-      case 'attestation': await renderAttestationTab(apiId); break;
-      case 'history': await renderHealthSection(); break;
-    }
-    // Tab fonksiyonu content'i değiştirdi — başına header+tabbar ekle
-    const tabContent = document.getElementById('content').innerHTML;
-    document.getElementById('content').innerHTML = `
-      <div class="section-header">
-        <div>
-          <div class="section-title-main" style="display:flex;align-items:center;gap:8px">
-            <span style="color:${modeColor};font-weight:700">${esc(api.mode.toUpperCase())}</span>
-            :${api.port}
-            <span style="color:#64748b;font-size:14px;font-weight:400">${esc(api.id)}</span>
-          </div>
-          <div style="margin-top:4px">${toggleHtml}</div>
-        </div>
-        <div class="action-bar">
-          <button class="btn btn-danger" data-action="deleteConfigApi" data-arg0="${esc(apiId)}">${t('deleteApi')}</button>
-        </div>
-      </div>
-      <div class="tab-bar" style="margin-bottom:16px">${tabBar}</div>
-      ${tabContent}`;
+  switch (configApiTab) {
+    case 'general': return renderApiGeneralTab(apiId);
+    case 'bootstrap': return renderBootstrapSection();
+    case 'signing': return renderSigningSection();
+    case 'mtls': return renderMtlsSection();
+    case 'vault': return renderApiVaultTab(apiId);
+    case 'attestation': return renderAttestationTab(apiId);
+    case 'history': return renderHealthSection();
   }
 }
 
