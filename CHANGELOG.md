@@ -108,6 +108,10 @@
 
 ### Sample host
 
+- **`setup.sh --production` no longer stops without a word on a running Linux
+  install.** The scan for offline private keys skips `data/` (its folders belong to
+  the service user, and the container checks it at every start), warns about any
+  other folder it cannot read, and any unexpected stop now names the line.
 - **The production compose file builds from one variable.** It read the source as
   `${PINVAULT_SERVER_SRC:-…#${PINVAULT_REF:?…}:demo-server}`; some Compose versions
   evaluate the inner `:?` even when `PINVAULT_SERVER_SRC` is set, so
