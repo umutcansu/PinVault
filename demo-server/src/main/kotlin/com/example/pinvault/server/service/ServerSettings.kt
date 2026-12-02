@@ -151,9 +151,9 @@ object ServerSettingsCatalog {
      * and range — the range the dashboard accepts is the range in force.
      * Unset or blank is the default. [strict]: anything else that is not a
      * number in range stops the start. Otherwise a non-number is the default
-     * (as these settings always read) and out of range the nearest
-     * bound applies and [warn] says so, so an environment written for an
-     * older, wider range still starts.
+     * (as these settings always read), out of range the nearest bound
+     * applies, and [warn] says so both times, so an environment written for
+     * an older, wider range still starts.
      */
     fun number(key: String, strict: Boolean = false, warn: (String) -> Unit = { System.err.println(it) }): Long {
         val setting = setting(key, ServerSetting.Kind.NUMBER)
@@ -161,6 +161,7 @@ object ServerSettingsCatalog {
         val value = raw.toLongOrNull()
         if (value == null) {
             if (strict && raw.isNotEmpty()) error("$key must be ${setting.min}–${setting.max} (got '$raw')")
+            if (raw.isNotEmpty()) warn("WARNING: $key='$raw' is not a number; using the default ${setting.default}")
             return setting.default.toLong()
         }
         if (value in setting.min..setting.max) return value

@@ -273,8 +273,10 @@ class CertChangePlanner(
     private fun fetched(body: ByteArray, hostname: String?, pinnedHost: String? = null): CertPlan {
         val url = jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli")
         val trustIssuer = jsonBoolean(body, "trustIssuer")
+        val backupPin = jsonOptionalString(body, "backupPin")
+        val expectedLeafPin = jsonOptionalString(body, "expectedLeafPin")
         return try {
-            certService.planFetched(url, hostname, jsonField(body, "backupPin"), pinnedHost, trustIssuer, jsonField(body, "expectedLeafPin"))
+            certService.planFetched(url, hostname, backupPin, pinnedHost, trustIssuer, expectedLeafPin)
         } catch (e: Exception) {
             throw fetchRefusal(e)
         }
@@ -287,6 +289,20 @@ class CertChangePlanner(
         val primitive = value as? JsonPrimitive
         return primitive?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull()
             ?: throw PlanRefused(HttpStatusCode.BadRequest, reason("invalid_field", "$name must be true or false."))
+    }
+
+    /**
+     * A JSON string field that changes what is trusted when it is read as
+     * "not given": absent or null = null; a blank string, a number, a list or
+     * an object is refused (400 `invalid_field`) — a `backupPin` that could
+     * not be read would otherwise silently become the CA's pin, and an
+     * unreadable `expectedLeafPin` would switch its check off.
+     */
+    private fun jsonOptionalString(body: ByteArray, name: String): String? {
+        val value = runCatching { (Json.parseToJsonElement(body.decodeToString()) as JsonObject)[name] }.getOrNull() ?: return null
+        if (value is kotlinx.serialization.json.JsonNull) return null
+        return (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw PlanRefused(HttpStatusCode.BadRequest, reason("invalid_field", "$name must be a non-empty string; leave it out when there is none."))
     }
 
     private fun form(contentType: String?, body: ByteArray): MultipartForm =

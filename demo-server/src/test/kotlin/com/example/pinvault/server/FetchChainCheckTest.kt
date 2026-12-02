@@ -4,6 +4,7 @@ import com.example.pinvault.server.GovernanceHarness.Companion.ALICE
 import com.example.pinvault.server.service.CertPlan
 import com.example.pinvault.server.service.CertificateService
 import com.example.pinvault.server.service.EgressFilter
+import com.example.pinvault.server.service.FetchChoiceRefused
 import com.example.pinvault.server.service.IssuerNotPinnableException
 import com.example.pinvault.server.service.PinChain
 import kotlinx.serialization.json.boolean
@@ -112,6 +113,24 @@ class FetchChainCheckTest {
                 assertFalse(added.json["publiclyTrusted"]!!.jsonPrimitive.boolean)
                 assertTrue(added.json["hostnameMatches"]!!.jsonPrimitive.boolean)
             }
+        }
+    }
+
+    @Test
+    fun `a backup pin that is a trusted root the site does not serve is refused as a CA's`() {
+        val chain = Chain()
+        val own = TestPki.pin(TestPki.ca("CN=The Site's Second Key").cert)
+        // The usual chain on the wire: leaf and intermediate, the root left out.
+        serve(chain.leafKeys, chain.leaf, chain.inter) { url ->
+            val refused = assertFailsWith<FetchChoiceRefused> {
+                service(anchors = listOf(chain.root.cert)).fetchFromUrl(url, backupPin = TestPki.pin(chain.root.cert))
+            }
+            assertEquals(422, refused.status)
+            assertEquals("backup_is_ca", refused.reason)
+            assertEquals(chain.root.cert.subjectX500Principal.name, refused.extra["caSubject"])
+            // A key that is nobody's CA here is the operator's word, as before.
+            assertEquals(listOf(TestPki.pin(chain.leaf), own),
+                service(anchors = listOf(chain.root.cert)).fetchFromUrl(url, backupPin = own).sha256Pins)
         }
     }
 

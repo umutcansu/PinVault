@@ -33,4 +33,26 @@ object DeclaredBackups {
             }
         }
     }
+
+    /**
+     * Every pin of [pins] against the certificate authorities this server
+     * trusts ([caPins]: SPKI pin → subject): a site usually leaves its root
+     * out of the chain it serves, so [checkNotInChain] alone would take a
+     * root's pin as "the site's second key" and devices would then accept
+     * anything that root signs. `backup_is_ca`, as there.
+     *
+     * A limit that stays: a pin is a hash, so a CA that is neither served nor
+     * in the trust store (a private root, another intermediate of the same
+     * root) cannot be told from a site key. The approval card shows the pin as
+     * the requester's word for that reason.
+     */
+    fun checkNotAKnownCa(pins: List<String>, caPins: Map<String, String>, hostname: String) {
+        for (pin in pins) {
+            val ca = caPins[pin] ?: continue
+            throw FetchChoiceRefused(422, "backup_is_ca",
+                "The backup pin is not the site's: it is the pin of $ca, a certificate authority this server trusts. " +
+                    "A CA's pin as the backup of $hostname would accept everything that CA signs. Give a second key of the site.",
+                mapOf("caSubject" to ca, "pin" to pin))
+        }
+    }
 }

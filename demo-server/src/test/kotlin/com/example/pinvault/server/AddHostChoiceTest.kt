@@ -105,6 +105,31 @@ class AddHostChoiceTest {
     }
 
     @Test
+    fun `a backupPin or expectedLeafPin that is not a non-empty string is refused, never read as not given`() {
+        val chain = Chain()
+        site(chain) { site ->
+            GovernanceHarness(dir, required = 1).use { h ->
+                // Read as "no pin given", each of these would have stored the CA's pin unasked
+                // or switched the served_changed check off.
+                for (field in listOf(
+                    "\"backupPin\":\"\"", "\"backupPin\":\"   \"", "\"backupPin\":123", "\"backupPin\":[\"x\"]", "\"backupPin\":{}",
+                    "\"expectedLeafPin\":[\"x\"]", "\"expectedLeafPin\":7", "\"expectedLeafPin\":\"\""
+                )) {
+                    val refused = h.call("POST", "/api/v1/hosts/fetch-from-url", ALICE, "{\"url\":\"${site.url}\",$field}")
+                    assertEquals(400, refused.status, "$field: ${refused.body}")
+                    assertEquals("invalid_field", refused.json.str("reason"), field)
+                }
+                assertEquals(0, site.handshakes.get(), "nothing was read from the site")
+                assertNull(h.pinsOf("127.0.0.1"))
+                // null is "not given", as for trustIssuer.
+                val added = h.call("POST", "/api/v1/hosts/fetch-from-url", ALICE,
+                    "{\"url\":\"${site.url}\",\"backupPin\":null,\"expectedLeafPin\":null,\"trustIssuer\":true}")
+                assertEquals(200, added.status, added.body)
+            }
+        }
+    }
+
+    @Test
     fun `a site that serves another certificate than the one expected is refused with served_changed, add and re-pin alike`() {
         val chain = Chain()
         val next = Chain(leafName = "CN=site-renewed")

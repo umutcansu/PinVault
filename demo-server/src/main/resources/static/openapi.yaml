@@ -2388,8 +2388,10 @@ paths:
                     server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
                     covers the host being pinned) — information for the operator, never a refusal.
                     It must be a second key of the SITE: the pin of the leaf served now is
-                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain
-                    `422 backup_is_ca` (`caSubject` names that CA).
+                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain,
+                    or of any certificate authority in the server JVM's trust store,
+                    `422 backup_is_ca` (`caSubject` names that CA). Present but not a non-empty
+                    string (blank, a number, a list) → `400 invalid_field`; `expectedLeafPin` likewise.
                 trustIssuer:
                   type: boolean
                   description: >
@@ -2785,8 +2787,10 @@ paths:
                     server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
                     covers the host being pinned) — information for the operator, never a refusal.
                     It must be a second key of the SITE: the pin of the leaf served now is
-                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain
-                    `422 backup_is_ca` (`caSubject` names that CA).
+                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain,
+                    or of any certificate authority in the server JVM's trust store,
+                    `422 backup_is_ca` (`caSubject` names that CA). Present but not a non-empty
+                    string (blank, a number, a list) → `400 invalid_field`; `expectedLeafPin` likewise.
                 trustIssuer:
                   type: boolean
                   description: >

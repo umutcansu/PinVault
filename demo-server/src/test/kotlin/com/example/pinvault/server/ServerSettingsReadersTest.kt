@@ -43,7 +43,17 @@ class ServerSettingsReadersTest {
             assertTrue(warnings.single().contains("CLIENT_CERT_TTL_DAYS=3650"), warnings.toString())
         }
         with("CLIENT_CERT_TTL_DAYS", "30") { assertEquals(30, ServerSettingsCatalog.number("CLIENT_CERT_TTL_DAYS")) }
-        with("CLIENT_CERT_TTL_DAYS", "soon") { assertEquals(90, ServerSettingsCatalog.number("CLIENT_CERT_TTL_DAYS")) }
+        with("CLIENT_CERT_TTL_DAYS", "30d") {
+            // Not a number: the default applies (longer than the 30 the operator meant), so it is said.
+            val warnings = mutableListOf<String>()
+            assertEquals(90, ServerSettingsCatalog.number("CLIENT_CERT_TTL_DAYS", warn = { warnings += it }))
+            assertTrue(warnings.single().contains("CLIENT_CERT_TTL_DAYS='30d' is not a number"), warnings.toString())
+        }
+        with("CLIENT_CERT_TTL_DAYS", "") {
+            val warnings = mutableListOf<String>()
+            assertEquals(90, ServerSettingsCatalog.number("CLIENT_CERT_TTL_DAYS", warn = { warnings += it }))
+            assertTrue(warnings.isEmpty(), "unset or blank is the default, silently")
+        }
     }
 
     @Test

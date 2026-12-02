@@ -581,6 +581,7 @@ class CertificateService(
             // A second key of the SITE: never the key it serves now, never a CA's
             // (a CA pin given as "the site's backup" would trust everything that CA signs, unannounced).
             DeclaredBackups.checkNotInChain(listOf(provided), read.chain, hostname)
+            DeclaredBackups.checkNotAKnownCa(listOf(provided), publicCaPins, hostname)
         } else {
             // Without a pin from the operator the backup is the issuer's:
             // devices accept a leaf that chains to it, so the host survives a
@@ -684,6 +685,19 @@ class CertificateService(
                 hostnameMatches = runCatching { okhttp3.internal.tls.OkHostnameVerifier.verify(nameToMatch, served[0]) }.getOrDefault(false)
             )
         }
+    }
+
+    /**
+     * SPKI pin → subject of every certificate authority in [publicTrustAnchors]
+     * (default: the JVM's trust store). Read once; empty when the store cannot be read.
+     */
+    private val publicCaPins: Map<String, String> by lazy {
+        runCatching {
+            val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            factory.init(publicTrustAnchors)
+            factory.trustManagers.filterIsInstance<X509TrustManager>().first().acceptedIssuers
+                .associate { PinChain.spkiPin(it) to it.subjectX500Principal.name }
+        }.getOrDefault(emptyMap())
     }
 
     /** Whether [chain] validates against [publicTrustAnchors] (default: the JVM's trust store). Never throws. */
