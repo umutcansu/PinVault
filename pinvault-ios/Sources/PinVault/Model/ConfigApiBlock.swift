@@ -410,7 +410,10 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
                 let authority = afterScheme.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
                 let parsed = URLComponents(string: url)
                 let isHttps = parsed?.scheme?.lowercased() == "https" && !(parsed?.host ?? "").isEmpty
-                guard isHttps, authority.range(of: ":[0-9]+", options: .regularExpression) != nil else {
+                // A real port after the host, and no user info: in
+                // `https://user:1@host/` the ":1" is part of the user info, and
+                // the identity would go to whatever port the host listens on.
+                guard isHttps, !authority.contains("@"), Self.hasPort(authority) else {
                     refuse("clientCertHosts: '\(host)' must be https://host:port/ or host:port")
                     return self
                 }
@@ -418,6 +421,18 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
             }
             clientCertHosts = accepted.distinctPreservingOrder()
             return self
+        }
+
+        /// Whether `authority` (host[:port], no user info) ends in `:port`
+        /// with a decimal port 1–65535 after a non-empty host.
+        static func hasPort(_ authority: String) -> Bool {
+            let bytes = Array(authority.utf8)
+            guard let colon = bytes.lastIndex(of: UInt8(ascii: ":")), colon > 0 else { return false }
+            let digits = bytes[(colon + 1)...]
+            guard (1...5).contains(digits.count),
+                  digits.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }),
+                  let port = Int(String(decoding: digits, as: UTF8.self)) else { return false }
+            return (1...65_535).contains(port)
         }
 
         @discardableResult public func enrollmentEndpoint(_ endpoint: String) -> Builder { enrollmentEndpoint = endpoint; return self }

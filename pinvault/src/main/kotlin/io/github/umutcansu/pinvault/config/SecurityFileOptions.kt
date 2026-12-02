@@ -13,9 +13,9 @@ import io.github.umutcansu.pinvault.model.StorageStrategy
  * Only settings that are not trust anchors, or that a JSON file cannot hold
  * (objects of the app's own): which optional Config APIs to start, the
  * device's alias, callbacks and providers, retry and update timing, how a
- * vault file is stored and where its access token comes from, and whether a
- * release build may keep the test relaxations the file declares
- * ([Builder.acceptFileRelaxationsInRelease]). Pins, signing and recovery
+ * vault file is stored and where its access token comes from, and which
+ * blocks a release build may start with the relaxations the file declares
+ * for them ([Builder.acceptFileRelaxationsInRelease]). Pins, signing and recovery
  * keys, URLs, hosts, server scopes, the test relaxations themselves and the
  * `require` protections come from the file alone; there is no method here
  * that could add or change them. An app that needs to set those in code starts with
@@ -42,7 +42,7 @@ class SecurityFileOptions private constructor(
     internal val updateIntervalMinutes: Long?,
     internal val vaultFileStorage: Map<String, StorageStrategy>,
     internal val vaultFileAccessTokens: Map<String, () -> String>,
-    internal val acceptFileRelaxationsInRelease: Boolean
+    internal val acceptFileRelaxationsInRelease: Set<String>
 ) {
 
     class Builder {
@@ -57,7 +57,7 @@ class SecurityFileOptions private constructor(
         private var updateIntervalMinutes: Long? = null
         private val vaultFileStorage = LinkedHashMap<String, StorageStrategy>()
         private val vaultFileAccessTokens = LinkedHashMap<String, () -> String>()
-        private var acceptFileRelaxationsInRelease = false
+        private val acceptFileRelaxationsInRelease = LinkedHashSet<String>()
 
         /**
          * Also start these Config APIs, which the file marks `"optional": true`
@@ -130,24 +130,35 @@ class SecurityFileOptions private constructor(
         fun vaultFileAccessToken(key: String, provider: () -> String) = apply { vaultFileAccessTokens[key] = provider }
 
         /**
-         * Keep the file's test relaxations in a release build: the code-side
-         * acknowledgement, the same as `allowRelaxationsInRelease()` on a block
-         * in code mode.
+         * Keep the relaxations the file declares for the Config APIs
+         * [configApiIds] in a release build: the code-side acknowledgement,
+         * per block, the same as `allowRelaxationsInRelease()` on a block in
+         * code mode.
          *
-         * A file may say `"allowUnsigned": true` (configs are not verified) or
+         * A file may say `"allowUnsigned": true` (configs are not verified),
          * `"allowUnpinnedConfigApi": true` (the Config API is reached without
-         * bootstrap pins) for a block. Those are for tests and demos: a
-         * development file shipped by mistake in a release build would start
-         * unverified or unpinned without anyone deciding so. A release build
-         * (the app is not debuggable) therefore refuses such a file at start
+         * bootstrap pins) or `"allowServerGeneratedKey": true` (the server may
+         * make the device's client key) for a block. Those are for tests and
+         * demos: a development file shipped by mistake in a release build
+         * would start unverified, unpinned or with a key someone else saw,
+         * without anyone deciding so. A release build (the app is not
+         * debuggable) therefore refuses such a file at start
          * ([io.github.umutcansu.pinvault.model.InitResult.Failed]) unless the
-         * app's code calls this. Debug builds take the relaxations without it.
+         * app's code names every block that has one. Debug builds take the
+         * relaxations without it.
          *
-         * It relaxes nothing by itself: a block whose file entry has no
-         * relaxation is not affected, and a relaxation the file does not
-         * declare cannot be added from code.
+         * Named per block, not one switch for the whole file: an
+         * acknowledgement given for a demo block must not cover a relaxation
+         * that later appears on the production block. It relaxes nothing by
+         * itself: a named block whose file entry has no relaxation is not
+         * affected, and a relaxation the file does not declare cannot be added
+         * from code. Each id must be a Config API the file declares
+         * ([SecurityFileException] otherwise).
          */
-        fun acceptFileRelaxationsInRelease() = apply { this.acceptFileRelaxationsInRelease = true }
+        fun acceptFileRelaxationsInRelease(vararg configApiIds: String) = apply {
+            require(configApiIds.isNotEmpty()) { "acceptFileRelaxationsInRelease: name at least one Config API id" }
+            this.acceptFileRelaxationsInRelease += configApiIds
+        }
 
         fun build() = SecurityFileOptions(
             includeOptional = includeOptional.toSet(),
@@ -161,7 +172,7 @@ class SecurityFileOptions private constructor(
             updateIntervalMinutes = updateIntervalMinutes,
             vaultFileStorage = vaultFileStorage.toMap(),
             vaultFileAccessTokens = vaultFileAccessTokens.toMap(),
-            acceptFileRelaxationsInRelease = acceptFileRelaxationsInRelease
+            acceptFileRelaxationsInRelease = acceptFileRelaxationsInRelease.toSet()
         )
     }
 

@@ -143,6 +143,17 @@ data class PinVaultConfig(
      */
     internal var securityFileSource: String? = null
 
+    /** SHA-256 (hex) of the security file's bytes when this config came from it; logged at start so a build can pin it. */
+    internal var securityFileSha256: String? = null
+
+    /**
+     * When this config came from the security file: SHA-256 over the file's
+     * bytes and the block-selecting options (`SecurityFile.fingerprint`). A
+     * second file-mode start compares it with the running config's before it
+     * reports Ready (`SecurityFile.secondStartRefusal`). Not part of the data either.
+     */
+    internal var securityFileFingerprint: String? = null
+
     class Builder {
         private val configApiBlocks = mutableMapOf<String, ConfigApiBlock>()
         private var maxRetryCount: Int = DEFAULT_MAX_RETRY

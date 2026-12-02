@@ -130,6 +130,16 @@ final class ConfigApiBlockTests: XCTestCase {
         }
     }
 
+    /// The ":1" in `https://user:1@host/` is user info, not a port: it used to pass as "has a port".
+    func testClientCertHostsRefuseUserInfoAndNeedARealPort() throws {
+        for bad in ["https://user:1@api.example.com/", "https://user:1@api.example.com:443/", "https://api.example.com:0/",
+                    "https://api.example.com:65536/", "https://api.example.com:/", "api.example.com:x1", "https://:443/"] {
+            assertInvalidConfiguration("clientCertHosts: '\(bad)'") { _ = try self.builder().clientCertHosts(bad).build() }
+        }
+        let block = try builder().clientCertHosts("https://api.example.com:65535/path", "api.example.com:1").build()
+        XCTAssertEqual(block.clientCertHosts, ["https://api.example.com:65535/path", "https://api.example.com:1/"])
+    }
+
     func testClientCaPinsAreNormalisedBase64SHA256() throws {
         let raw = Data(repeating: 0xAB, count: 32)
         let standard = Base64.encode(raw)

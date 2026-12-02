@@ -40,8 +40,13 @@ class SecurityFileParityTest {
     private fun options(case: JsonObject): SecurityFileOptions {
         val builder = SecurityFileOptions.Builder()
         case.getAsJsonObject("options")?.let { o ->
-            o.keySet().forEach { require(it == "includeOptional") { "unknown option '$it' in the fixture" } }
+            o.keySet().forEach {
+                require(it == "includeOptional" || it == "acceptFileRelaxationsInRelease") { "unknown option '$it' in the fixture" }
+            }
             o.getAsJsonArray("includeOptional")?.let { ids -> builder.includeOptional(*ids.map { it.asString }.toTypedArray()) }
+            o.getAsJsonArray("acceptFileRelaxationsInRelease")?.let { ids ->
+                builder.acceptFileRelaxationsInRelease(*ids.map { it.asString }.toTypedArray())
+            }
         }
         return builder.build()
     }
@@ -104,7 +109,7 @@ class SecurityFileParityTest {
     private fun differences(expect: JsonObject, actual: JsonObject): List<String> {
         val out = mutableListOf<String>()
         expect.entrySet().forEach { (key, value) ->
-            if (key == "accepted" || key == "errorContains") return@forEach
+            if (key == "accepted" || key == "errorContains" || key == "releaseRefused" || key == "releaseErrorContains") return@forEach
             val got = actual[key]
             when {
                 got == null -> out += "$key: no such summary key (add it to the test's summary)"
@@ -132,6 +137,25 @@ class SecurityFileParityTest {
         return out
     }
 
+    /**
+     * `release: true` → the release rule with "this is a release build"
+     * forced ([SecurityFile.releaseRefusal], the pure part of
+     * `PinVault.releaseRefusal`); without it the case is a debug build, where
+     * nothing is refused.
+     */
+    private fun releaseDifferences(case: JsonObject, config: PinVaultConfig): List<String> {
+        val expect = case.getAsJsonObject("expect")
+        val refusal = if (case["release"]?.asBoolean == true) SecurityFile.releaseRefusal(config) else null
+        val out = mutableListOf<String>()
+        expect["releaseRefused"]?.asBoolean?.let { want ->
+            if (want != (refusal != null)) out += "releaseRefused: expected $want, got ${refusal != null} (${refusal?.message})"
+        }
+        expect["releaseErrorContains"]?.asString?.let { part ->
+            if (refusal == null || !refusal.message!!.contains(part)) out += "release refusal '${refusal?.message}' does not contain '$part'"
+        }
+        return out
+    }
+
     @Test
     fun `every case is accepted or refused as the shared fixture says`() {
         val cases = fixture.getAsJsonArray("cases")
@@ -150,8 +174,8 @@ class SecurityFileParityTest {
                 !accepted && error == null -> "$name: accepted, expected refused"
                 !accepted -> expect["errorContains"]?.asString?.takeUnless { error!!.message!!.contains(it) }
                     ?.let { "$name: message '${error!!.message}' does not contain '$it'" }
-                else -> differences(expect, summary(result.getOrThrow())).takeIf { it.isNotEmpty() }
-                    ?.let { "$name: " + it.joinToString("; ") }
+                else -> (differences(expect, summary(result.getOrThrow())) + releaseDifferences(case, result.getOrThrow()))
+                    .takeIf { it.isNotEmpty() }?.let { "$name: " + it.joinToString("; ") }
             }
         }
         assertTrue("differs from security-file.json:\n" + mismatches.joinToString("\n"), mismatches.isEmpty())
@@ -244,13 +268,17 @@ class SecurityFileParityTest {
 
         val read = mutableMapOf<String, MutableSet<String>>()
         Fields.readHook = { path, key -> objectOf(path)?.let { read.getOrPut(it) { mutableSetOf() } += key } }
-        val config = try {
-            PinVaultConfig.fromSecurityFileText(gson.toJson(root))
+        // staticPins and configApis are refused together (static pins start offline,
+        // the blocks would never be used): two files, every listed key in one of them.
+        val (config, offline) = try {
+            PinVaultConfig.fromSecurityFileText(gson.toJson(root - "staticPins")) to
+                PinVaultConfig.fromSecurityFileText(gson.toJson(root - "configApis" - "vaultFiles"))
         } finally {
             Fields.readHook = null
         }
         assertEquals(1, config.configApis.size)
         assertEquals(setOf("statement"), config.vaultFiles.keys)
+        assertEquals(1, offline.staticPins!!.pins.size)
         listed.forEach { (o, names) -> assertEquals("keys read in $o", names, read[o].orEmpty()) }
     }
 

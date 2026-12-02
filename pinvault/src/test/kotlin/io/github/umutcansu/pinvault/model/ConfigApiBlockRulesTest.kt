@@ -209,4 +209,24 @@ class ConfigApiBlockRulesTest {
             }
         }
     }
+
+    @Test
+    fun `clientCertHosts refuses user info, whose colon is not a port`() {
+        // `:1` inside the user info used to count as "has a port".
+        for (bad in listOf(
+            "https://user:1@api.example.com/",
+            "https://user:1@api.example.com:443/",
+            "https://api.example.com\\@evil.example.com:443/",
+            "https://api.example.com:/",
+            "https://api.example.com:99999/",
+        )) {
+            try {
+                builder().clientCertHosts(bad)
+                fail("accepted $bad")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
+        // A port that happens to be the default is still written, so it counts.
+        assertEquals(listOf("https://api.example.com:443/"), builder().clientCertHosts("https://api.example.com:443/").build().clientCertHosts)
+    }
 }

@@ -69,6 +69,10 @@ public struct PinVaultConfig: Sendable {
     public let expectedBundleIds: [String]
     /// iOS: Apple team ids the app is expected to be signed by (`app_integrity` signal); empty = not judged.
     public let expectedTeamIds: [String]
+    /// Set only on a config read from the security file: which file and
+    /// options it came from. A second start compares it, and in such a config
+    /// `allowServerGeneratedKey` is a relaxation of the release rule too.
+    var securityFileOrigin: SecurityFileOrigin?
 
     public init(
         configApis: [ConfigApiBlock],

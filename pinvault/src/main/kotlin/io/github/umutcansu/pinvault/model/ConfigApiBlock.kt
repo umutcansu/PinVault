@@ -511,12 +511,28 @@ data class ConfigApiBlock @JvmOverloads constructor(
         fun clientCertHosts(vararg hosts: String) = apply {
             this.clientCertHosts = hosts.map { h ->
                 val url = if (h.contains("://")) h.trim() else "https://${h.trim()}/"
-                val parsed = url.toHttpUrlOrNull()
-                require(parsed != null && parsed.isHttps && Regex(":\\d+").containsMatchIn(url.substringAfter("://").substringBefore("/"))) {
-                    "clientCertHosts: '$h' must be https://host:port/ or host:port"
+                require(hasExplicitPort(url)) {
+                    "clientCertHosts: '$h' must be https://host:port/ or host:port (no user info)"
                 }
                 url
             }.distinct()
+        }
+
+        /**
+         * [url] is https with a port written after the host and no user info.
+         * The authority is read as written (up to the first `/`, `?`, `#` or
+         * backslash, where OkHttp ends it too) and must agree with OkHttp's
+         * reading: `https://user:1@host/` used to pass because `:1` inside
+         * the user info looked like a port.
+         */
+        private fun hasExplicitPort(url: String): Boolean {
+            val parsed = url.toHttpUrlOrNull() ?: return false
+            if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            val authority = url.substringAfter("://").takeWhile { it != '/' && it != '?' && it != '#' && it != '\\' }
+            if ('@' in authority) return false
+            val port = authority.substringAfterLast(':', "")
+            if (port.isEmpty() || port.length > 5 || !port.all { it in '0'..'9' }) return false
+            return port.toInt() == parsed.port
         }
 
         /** [clientCertHosts] for a list (Java-friendly). */

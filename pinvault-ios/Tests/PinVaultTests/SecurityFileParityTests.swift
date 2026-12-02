@@ -14,29 +14,55 @@ final class SecurityFileParityTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
-    private func text(of testCase: [String: Any]) throws -> String {
-        if let raw = testCase["fileText"] as? String { return raw }
+    /// `fileText` exactly as the fixture writes it. JSONSerialization hands
+    /// strings over as NSString, whose bridging drops a leading U+FEFF (the
+    /// "two byte-order marks" case would arrive with one); JSONDecoder keeps it.
+    private struct RawTexts: Decodable {
+        struct Case: Decodable { let name: String; let fileText: String? }
+        let cases: [Case]
+    }
+
+    private func rawTexts() throws -> [String: String] {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "security-file", withExtension: "json", subdirectory: "Fixtures/parity"))
+        let decoded = try JSONDecoder().decode(RawTexts.self, from: Data(contentsOf: url))
+        return Dictionary(decoded.cases.compactMap { c in c.fileText.map { (c.name, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func text(of testCase: [String: Any], raw: [String: String]) throws -> String {
+        if let name = testCase["name"] as? String, let text = raw[name] { return text }
         let file = try XCTUnwrap(testCase["file"])
         return String(decoding: try JSONSerialization.data(withJSONObject: file), as: UTF8.self)
     }
 
     private func options(of testCase: [String: Any]) -> SecurityFileOptions {
         let given = testCase["options"] as? [String: Any]
-        return SecurityFileOptions(includeOptional: given?["includeOptional"] as? [String] ?? [])
+        return SecurityFileOptions(
+            includeOptional: given?["includeOptional"] as? [String] ?? [],
+            acceptFileRelaxationsInRelease: given?["acceptFileRelaxationsInRelease"] as? [String] ?? []
+        )
     }
 
     func testEveryCaseIsAcceptedOrRefusedAndReadAsTheFixtureSays() throws {
         let cases = try XCTUnwrap(fixture()["cases"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(cases.count, 27)
+        XCTAssertGreaterThanOrEqual(cases.count, 95)
+        let raw = try rawTexts()
         var mismatches: [String] = []
         for c in cases {
             let name = c["name"] as? String ?? "?"
             let expect = try XCTUnwrap(c["expect"] as? [String: Any], name)
             let accepted = try XCTUnwrap(expect["accepted"] as? Bool, name)
-            let result = Result { try PinVaultConfig.fromSecurityFileText(try text(of: c), source: "fixture", options: options(of: c)) }
+            let result = Result { try PinVaultConfig.fromSecurityFileText(try text(of: c, raw: raw), source: "fixture", options: options(of: c)) }
             switch (result, accepted) {
             case (.success(let config), true):
                 mismatches += compare(name, expect, Self.summary(config))
+                // The release rule, with the build kind the case names (debug without `release`).
+                let refusal = PinVault.releaseRefusal(config, releaseBuild: c["release"] as? Bool == true)
+                if let refused = expect["releaseRefused"] as? Bool, refused != (refusal != nil) {
+                    mismatches.append("\(name): release refused = \(refusal != nil) (\(refusal?.message ?? "-")), expected \(refused)")
+                }
+                if let part = expect["releaseErrorContains"] as? String, refusal?.message.contains(part) != true {
+                    mismatches.append("\(name): release refusal \"\(refusal?.message ?? "none")\" does not contain \"\(part)\"")
+                }
             case (.failure(let error), false):
                 if let part = expect["errorContains"] as? String, !"\(error)".contains(part) {
                     mismatches.append("\(name): error \"\(error)\" does not contain \"\(part)\"")
@@ -84,12 +110,15 @@ final class SecurityFileParityTests: XCTestCase {
         ]
         let file: [String: Any] = [
             "configApis": [block],
-            "staticPins": ["version": 1, "pins": [["hostname": "api.example.com", "sha256": pins]]],
             "require": require,
             "vaultFiles": [vaultFile],
             "ios": ["resolve": ["config.example.com": "10.0.0.12"]],
         ]
-        for (section, object) in [("root", file), ("configApis[]", block), ("require", require), ("vaultFiles[]", vaultFile),
+        // staticPins may not stand next to configApis: a second file carries them.
+        let offline: [String: Any] = ["staticPins": ["version": 1, "pins": [["hostname": "api.example.com", "sha256": pins]]]]
+        let rootKeys = Set(file.keys).union(offline.keys)
+        XCTAssertEqual(rootKeys, Set(try XCTUnwrap(keys["root"] as? [String])), "the test's root misses a key")
+        for (section, object) in [("configApis[]", block), ("require", require), ("vaultFiles[]", vaultFile),
                                   ("ios", file["ios"] as? [String: Any] ?? [:])] {
             XCTAssertEqual(Set(object.keys), Set(try XCTUnwrap(keys[section] as? [String], section)), "the test's \(section) misses a key")
         }
@@ -116,7 +145,9 @@ final class SecurityFileParityTests: XCTestCase {
         XCTAssertEqual(vault.maxOfflineAgeMs, 86_400_000)
         XCTAssertTrue(vault.wipeWhenStale)
         XCTAssertEqual(vault.accessPolicy, .token)
-        XCTAssertEqual(config.staticPins?.pins.map(\.hostname), ["api.example.com"])
+        let offlineText = String(decoding: try JSONSerialization.data(withJSONObject: offline), as: UTF8.self)
+        let offlineConfig = try PinVaultConfig.fromSecurityFileText(offlineText, source: "static pins")
+        XCTAssertEqual(offlineConfig.staticPins?.pins.map(\.hostname), ["api.example.com"])
     }
 
     // MARK: Summary
@@ -176,7 +207,7 @@ final class SecurityFileParityTests: XCTestCase {
 
     private func compare(_ name: String, _ expect: [String: Any], _ actual: [String: Any]) -> [String] {
         var out: [String] = []
-        for (key, expected) in expect where key != "accepted" {
+        for (key, expected) in expect where !["accepted", "releaseRefused", "releaseErrorContains"].contains(key) {
             switch key {
             case "blocks":
                 let want = expected as? [[String: Any]] ?? []

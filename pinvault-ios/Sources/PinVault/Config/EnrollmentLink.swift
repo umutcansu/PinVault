@@ -31,25 +31,44 @@ public struct EnrollmentLink: Sendable, Equatable, CustomStringConvertible {
     private static let linkPrefix = "pinvault://enroll?token="
 
     /// The token or code in `text`, or nil when `text` is anything else.
+    ///
+    /// Works on the UTF-8 bytes: only space, tab, CR and LF around the text
+    /// are dropped (Foundation's whitespace set also takes U+0085 and more,
+    /// which the Android library keeps), and the prefixes are compared with
+    /// ASCII-only case folding (Unicode case mapping lower-cases `İ` to `i̇`
+    /// and Swift compares U+212A KELVIN SIGN equal to `K`): one QR code must
+    /// read the same on both platforms.
     public static func parse(_ text: String) -> EnrollmentLink? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value: Substring
-        if let rest = dropPrefix(schemePrefix, of: trimmed) {
+        let bytes = Array(text.utf8)
+        var start = 0
+        var end = bytes.count
+        while start < end, isTrimmed(bytes[start]) { start += 1 }
+        while end > start, isTrimmed(bytes[end - 1]) { end -= 1 }
+        var value = bytes[start..<end]
+        if let rest = dropPrefix(schemePrefix, of: value) {
             value = rest
-        } else if let rest = dropPrefix(linkPrefix, of: trimmed) {
+        } else if let rest = dropPrefix(linkPrefix, of: value) {
             value = rest
-        } else {
-            value = Substring(trimmed)
         }
-        guard (8...128).contains(value.utf8.count),
-              value.utf8.allSatisfy({ isValueByte($0) }) else { return nil }
-        return EnrollmentLink(value: String(value))
+        guard (8...128).contains(value.count), value.allSatisfy({ isValueByte($0) }) else { return nil }
+        return EnrollmentLink(value: String(decoding: value, as: UTF8.self))
     }
 
-    private static func dropPrefix(_ prefix: String, of text: String) -> Substring? {
-        guard text.utf8.count >= prefix.utf8.count,
-              text.prefix(prefix.count).lowercased() == prefix else { return nil }
-        return text.dropFirst(prefix.count)
+    private static func isTrimmed(_ b: UInt8) -> Bool {
+        b == UInt8(ascii: " ") || b == 0x09 || b == 0x0D || b == 0x0A
+    }
+
+    /// `text` after `prefix` (lower-case ASCII), compared byte by byte with
+    /// only `A`–`Z` folded to `a`–`z`; nil when it does not start so.
+    private static func dropPrefix(_ prefix: String, of text: ArraySlice<UInt8>) -> ArraySlice<UInt8>? {
+        let wanted = Array(prefix.utf8)
+        guard text.count >= wanted.count else { return nil }
+        for (offset, w) in wanted.enumerated() {
+            var b = text[text.startIndex + offset]
+            if b >= UInt8(ascii: "A"), b <= UInt8(ascii: "Z") { b += 0x20 }
+            if b != w { return nil }
+        }
+        return text.dropFirst(wanted.count)
     }
 
     private static func isValueByte(_ b: UInt8) -> Bool {

@@ -1,5 +1,5 @@
 {
-  "_about": "What a scanned QR code or an opened link may hand an app for enrollment: the enrollment token or the enrollment policy code, nothing else. Android: config/EnrollmentLink.kt, iOS: Config/EnrollmentLink.swift. Accepted forms: the bare value, `pinvault-enroll:<value>`, `pinvault://enroll?token=<value>` (prefixes compared without case). Leading/trailing whitespace is dropped (scanners add a newline). The value is 8-128 characters of A-Z a-z 0-9 '-' and '_' (enrollment tokens are base64url, policy codes Crockford base32 with dashes). Anything else — another parameter (an address, a pin), a fragment, a second token, another scheme, percent-escapes, inner whitespace — is refused: where the device connects comes from the app's security file, never from a QR code. `value` null = refused.",
+  "_about": "What a scanned QR code or an opened link may hand an app for enrollment: the enrollment token or the enrollment policy code, nothing else. Android: config/EnrollmentLink.kt, iOS: Config/EnrollmentLink.swift. Accepted forms: the bare value, `pinvault-enroll:<value>`, `pinvault://enroll?token=<value>` (prefixes compared without case, ASCII letters only). Leading/trailing space, tab, CR and LF are dropped (scanners add a newline); nothing else counts as whitespace. The value is 8-128 characters of A-Z a-z 0-9 '-' and '_' (enrollment tokens are base64url, policy codes Crockford base32 with dashes). Anything else — another parameter (an address, a pin), a fragment, a second token, another scheme, percent-escapes, inner whitespace — is refused: where the device connects comes from the app's security file, never from a QR code. `value` null = refused.",
   "cases": [
     {
       "name": "a bare enrollment policy code as the panel's QR shows it",
@@ -110,6 +110,41 @@
       "name": "non-ASCII letters",
       "text": "a1b2c3d4ğ5f6a7b8",
       "value": null
+    },
+    {
+      "name": "U+0085 (NEXT LINE) in front is not whitespace here: one platform trimmed it, the other did not",
+      "text": "q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": null
+    },
+    {
+      "name": "U+001C (FILE SEPARATOR) in front is not whitespace here either",
+      "text": "\u001cq3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": null
+    },
+    {
+      "name": "space, tab, CR and LF around the value are dropped",
+      "text": " \tq3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw\r\n",
+      "value": "q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw"
+    },
+    {
+      "name": "a prefix with a dotted capital I (it lower-cases to i only under one platform's rules)",
+      "text": "pİnvault-enroll:q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": null
+    },
+    {
+      "name": "a prefix with a dotless i",
+      "text": "pınvault-enroll:q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": null
+    },
+    {
+      "name": "the parameter name spelled with U+212A KELVIN SIGN",
+      "text": "pinvault://enroll?toKen=q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": null
+    },
+    {
+      "name": "an upper-case ASCII prefix is the prefix",
+      "text": "PINVAULT-ENROLL:q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": "q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw"
     }
   ]
 }

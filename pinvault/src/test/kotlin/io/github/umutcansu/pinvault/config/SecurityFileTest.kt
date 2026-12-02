@@ -48,9 +48,11 @@ class SecurityFileTest {
     private val openAsset = SecurityFile.openAsset
     private val debuggable = PinVault.isDebuggableApp
     private val warnings = mutableListOf<String>()
+    private val infos = mutableListOf<String>()
     private val tree = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
             if (priority == Log.WARN) warnings += message
+            if (priority == Log.INFO) infos += message
         }
     }
 
@@ -150,7 +152,7 @@ class SecurityFileTest {
     }
 
     private val unsignedFile = FILE.replace("\"serverScope\"", "\"allowUnsigned\": true, \"serverScope\"")
-    private val acknowledged = SecurityFileOptions.Builder().acceptFileRelaxationsInRelease().build()
+    private val acknowledged = SecurityFileOptions.Builder().acceptFileRelaxationsInRelease("default-tls").build()
 
     @Test
     fun `a relaxation the file allows is refused in a release build, naming the file and the option`() {
@@ -162,8 +164,8 @@ class SecurityFileTest {
         val refusal = PinVault.releaseRefusal(context, config)!!
         assertEquals(
             "Release build refused: assets/pinvault_security.json allows test relaxations for Config API " +
-                "'default-tls': \"allowUnsigned\": true. Remove them from the file for release, or call " +
-                "SecurityFileOptions.Builder.acceptFileRelaxationsInRelease() in the app's code to keep them deliberately.",
+                "'default-tls': \"allowUnsigned\": true. Remove them from the file for release, or name the block in " +
+                "SecurityFileOptions.Builder.acceptFileRelaxationsInRelease(\"default-tls\") in the app's code to keep them deliberately.",
             refusal.message
         )
         val both = PinVaultConfig.fromSecurityFileText(
@@ -185,7 +187,7 @@ class SecurityFileTest {
         val failed = result as InitResult.Failed
         assertTrue(failed.exception is IllegalStateException)
         assertTrue(failed.reason, failed.reason.startsWith("Release build refused: assets/pinvault_security.json allows test relaxations"))
-        assertTrue(failed.reason, failed.reason.contains("acceptFileRelaxationsInRelease()"))
+        assertTrue(failed.reason, failed.reason.contains("acceptFileRelaxationsInRelease(\"default-tls\")"))
     }
 
     @Test
@@ -281,8 +283,9 @@ class SecurityFileTest {
             "\\uDC00", "\\uD800", "\\uD800x", "\\uD800\\u0041", "\\uD800\\uD800", "\\uDBFF\\n").forEach(::refused)
         assertEquals("default-tls",
             PinVaultConfig.fromSecurityFileText(scoped("\\u0074\\u006C\\u0073")).configApis.getValue("default-tls").serverScope)
-        assertEquals("default-😀",
-            PinVaultConfig.fromSecurityFileText(scoped("\\uD83D\\ude00")).configApis.getValue("default-tls").serverScope)
+        // A well-formed pair is valid JSON, but not ASCII: the file holds printable ASCII only (R1).
+        val e = runCatching { PinVaultConfig.fromSecurityFileText(scoped("\\uD83D\\ude00")) }.exceptionOrNull()
+        assertTrue(e.toString(), e is SecurityFileException && e.message!!.contains("ASCII"))
     }
 
     @Test
@@ -431,6 +434,122 @@ class SecurityFileTest {
         val config = PinVaultConfig.fromSecurityFileText(FILE)
         assertNotNull(config.defaultConfigApi)
         assertEquals("default-tls", config.defaultConfigApi!!.id)
+    }
+
+    // ── R7: a second start reports Ready only for the same file start ──
+
+    private fun fileConfig(text: String = FILE, options: SecurityFileOptions = SecurityFileOptions.DEFAULT) =
+        PinVaultConfig.fromSecurityFileText(text, options = options)
+
+    @Test
+    fun `a second file start is Ready only when the same file with the same options runs`() {
+        val running = fileConfig()
+        assertNull(SecurityFile.secondStartRefusal(running, fileConfig()))
+        // Options that are not trust decisions do not change the fingerprint.
+        assertNull(SecurityFile.secondStartRefusal(running, fileConfig(options = SecurityFileOptions.Builder().deviceAlias("x").build())))
+
+        // Another file (one byte differs).
+        val other = SecurityFile.secondStartRefusal(running, fileConfig(FILE.replace("\"expiredConfigGraceSeconds\": 60", "\"expiredConfigGraceSeconds\": 61")))
+        assertNotNull(other)
+        assertTrue(other!!, other.contains("already runs with another configuration") && other.contains("is not in force"))
+
+        // A running config built in code.
+        val coded = PinVaultConfig.Builder()
+            .configApi("default-tls", "https://config.example.com:8091/") {
+                bootstrapPins(listOf(HostPin("config.example.com", listOf(PIN_A, PIN_B))))
+                signaturePublicKey(KEY)
+            }.build()
+        assertTrue(SecurityFile.secondStartRefusal(coded, fileConfig())!!.contains("configured in code"))
+        assertNotNull(SecurityFile.secondStartRefusal(null, fileConfig()))
+
+        // A requested start from code is not judged here (code mode keeps its behaviour).
+        assertNull(SecurityFile.secondStartRefusal(running, coded))
+    }
+
+    @Test
+    fun `the block-selecting options are part of the fingerprint, in any order`() {
+        val twoBlocks = FILE.replace(
+            "\"serverScope\": \"default-tls\"\n  }]",
+            "\"serverScope\": \"default-tls\", \"allowServerGeneratedKey\": true\n  }, { \"id\": \"extra\", " +
+                "\"url\": \"https://extra.example.com/\", \"optional\": true, \"allowUnsigned\": true, " +
+                "\"bootstrapPins\": [{ \"hostname\": \"extra.example.com\", \"sha256\": [\"$PIN_A\", \"$PIN_B\"] }] }]"
+        )
+        val plain = fileConfig(twoBlocks)
+        val withOptional = fileConfig(twoBlocks, SecurityFileOptions.Builder().includeOptional("extra").build())
+        assertEquals(setOf("default-tls", "extra"), withOptional.configApis.keys)
+        assertNotNull(SecurityFile.secondStartRefusal(plain, withOptional))
+        assertNotNull(SecurityFile.secondStartRefusal(withOptional, plain))
+
+        val ab = fileConfig(twoBlocks, SecurityFileOptions.Builder().acceptFileRelaxationsInRelease("default-tls", "extra").build())
+        val ba = fileConfig(twoBlocks, SecurityFileOptions.Builder().acceptFileRelaxationsInRelease("extra").acceptFileRelaxationsInRelease("default-tls").build())
+        assertNull(SecurityFile.secondStartRefusal(ab, ba))
+        assertNotNull(SecurityFile.secondStartRefusal(plain, ab))
+        // includeOptional("x") and acceptFileRelaxationsInRelease("x") are not the same input.
+        val asOptional = SecurityFile.fingerprint(ByteArray(0), SecurityFileOptions.Builder().includeOptional("x").build())
+        val asAck = SecurityFile.fingerprint(ByteArray(0), SecurityFileOptions.Builder().acceptFileRelaxationsInRelease("x").build())
+        assertFalse(asOptional == asAck)
+    }
+
+    // ── R9: the file's digest is logged at a file-mode start ──
+
+    @Test
+    fun `a file start logs the file's SHA-256 and source once, at info level`() = runTest {
+        ship(FILE)
+        val expected = java.security.MessageDigest.getInstance("SHA-256").digest(FILE.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        // The guard refuses init, so nothing is set up after the file is read.
+        val options = SecurityFileOptions.Builder().environmentGuard { it != GuardedOperation.INIT }.build()
+        val result = PinVault.init(context, options)
+        assertTrue((result as InitResult.Failed).exception is UntrustedEnvironmentException)
+        val lines = infos.filter { "SHA-256" in it }
+        assertEquals(infos.toString(), listOf("PinVault: starting from assets/pinvault_security.json, SHA-256 $expected"), lines)
+        assertEquals(expected, PinVaultConfig.fromSecurityFile(context).securityFileSha256)
+        // Code mode logs no digest.
+        assertNull(SecurityFile.digestLine(PinVaultConfig.static(HostPin("api.example.com", listOf(PIN_A, PIN_B)))))
+    }
+
+    // ── R5: the acknowledgement names blocks ──
+
+    @Test
+    fun `acceptFileRelaxationsInRelease needs at least one block id`() {
+        val e = runCatching { SecurityFileOptions.Builder().acceptFileRelaxationsInRelease() }.exceptionOrNull()
+        assertTrue(e.toString(), e is IllegalArgumentException)
+    }
+
+    @Test
+    fun `allowServerGeneratedKey is a release relaxation only in a config from the file`() {
+        PinVault.isDebuggableApp = { false }
+        val fromFile = fileConfig(FILE.replace("\"serverScope\"", "\"allowServerGeneratedKey\": true, \"serverScope\""))
+        val refusal = PinVault.releaseRefusal(context, fromFile)!!.message!!
+        assertTrue(refusal, refusal.contains("'default-tls': \"allowServerGeneratedKey\": true"))
+        // Code mode is unchanged: the builder's allowServerGeneratedKey() is the code's own decision.
+        val coded = PinVaultConfig.Builder()
+            .configApi("api", "https://api.example.com/") {
+                bootstrapPins(listOf(HostPin("api.example.com", listOf(PIN_A, PIN_B))))
+                signaturePublicKey(KEY)
+                allowServerGeneratedKey()
+            }.build()
+        assertNull(PinVault.releaseRefusal(context, coded))
+    }
+
+    // ── R2: one URL shape ──
+
+    @Test
+    fun `the URL scanner takes https host port path and nothing else`() {
+        listOf(
+            "https://config.example.com", "https://config.example.com/", "https://10.0.0.12:8091/a/b_c~d-e.f/",
+            "https://config.example.com:65535/x"
+        ).forEach { assertNull(it, SecurityFile.urlShapeProblem(it)) }
+        listOf(
+            "http://config.example.com/", "https://*.example.com/", "https://config.example.com:65536/",
+            "https://config.example.com:08091/", "https://config.example.com:/", "https://config.example.com/./x",
+            "https://config.example.com/a/..", "https://config.example.com/a%2Fb", "https://config.example.com/a\\b",
+            "https://u@config.example.com/", "https://config.example.com/\t", "https://[::1]/", "https:///x",
+            "https://config.example.com/a?b", "https://config.example.com/a#b"
+        ).forEach { assertNotNull(it, SecurityFile.urlShapeProblem(it)) }
+        // clientCertHosts without a scheme: host:port, the port required.
+        val noPort = runCatching { fileConfig(FILE.replace("\"serverScope\"", "\"clientCertHosts\": [\"api.example.com\"], \"serverScope\"")) }
+        assertTrue(noPort.toString(), noPort.exceptionOrNull()?.message?.startsWith("configApis[0].clientCertHosts[0]: ") == true)
     }
 
     private companion object {

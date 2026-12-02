@@ -82,7 +82,9 @@ public final class PinVault: @unchecked Sendable {
     let state = Locked(State())
 
     /// Whether this is a release build: the library compiled without `DEBUG`,
-    /// as it is in the app's Release configuration. Tests swap it.
+    /// as it is in the app's Release configuration. A distribution
+    /// configuration that defines `DEBUG` counts as a debug build: the release
+    /// rule (``releaseRefusal(_:)``) does not run there. Tests swap it.
     let releaseBuild = Locked<Bool>({
         #if DEBUG
         return false
@@ -243,13 +245,38 @@ public final class PinVault: @unchecked Sendable {
     func start(options: SecurityFileOptions = SecurityFileOptions(), bundle: Bundle) async -> InitResult {
         let config: PinVaultConfig
         do {
-            config = try PinVaultConfig.fromSecurityFile(bundle: bundle, options: options)
+            let file = try SecurityFile.read(bundle: bundle)
+            // Which file was read, once per file-mode start and before it is
+            // judged, so a build pipeline can pin the digest it shipped.
+            announceSecurityFile(SecurityFileOrigin.readLine(
+                sha256Hex: Hashing.sha256Hex(Data(file.bytes)), source: file.source, path: file.path
+            ))
+            config = try PinVaultConfig.fromSecurityFileBytes(file.bytes, source: file.source, options: options)
         } catch {
             log.e("Security file refused", error)
             return .failed(reason: ErrorMessage.of(error) ?? "\(error)", exception: error)
         }
         return await start(config: config, customApi: nil)
     }
+
+    /// Where ``start(options:bundle:)`` reports the file it read; tests watch it.
+    let securityFileAnnouncements = Locked<(@Sendable (String) -> Void)?>(nil)
+
+    private func announceSecurityFile(_ line: String) {
+        log.i(line)
+        securityFileAnnouncements.get()?(line)
+    }
+
+    /// Whether a second start from the security file may answer Ready: only
+    /// when the running config came from the security file too, with the
+    /// same bytes and the same block-selecting options. Anything else runs
+    /// another configuration than the one the file asks for.
+    static func sameSecurityFileStart(running: SecurityFileOrigin?, requested: SecurityFileOrigin) -> Bool {
+        running?.fingerprint == requested.fingerprint
+    }
+
+    static let anotherConfigurationRunning =
+        "PinVault already runs with another configuration; the security file is not in force (it is read only by the first start)"
 
     private static let securityFileWarned = Locked(false)
 
@@ -289,11 +316,23 @@ public final class PinVault: @unchecked Sendable {
                 return .failed(reason: "Static pins are not valid: \(message)", exception: error)
             }
         }
-        state.withLock { $0.config = config }
+        // A second start from the security file keeps the running config and
+        // says whether it is the one the file asks for; code mode as before.
+        let running = state.withLock { s -> PinVaultConfig? in
+            let running = s.initialized ? s.config : nil
+            if running == nil || config.securityFileOrigin == nil { s.config = config }
+            return running
+        }
         switch setupSafely(config, customApi) {
         case .failed(let result):
             return result
         case .alreadyInitialized:
+            if let requested = config.securityFileOrigin,
+               !Self.sameSecurityFileStart(running: running?.securityFileOrigin, requested: requested) {
+                log.e(Self.anotherConfigurationRunning)
+                let error = PinVaultError.illegalState(Self.anotherConfigurationRunning)
+                return .failed(reason: Self.anotherConfigurationRunning, exception: error)
+            }
             return .ready(version: primary?.clientProvider.getVersion() ?? 0)
         case .done:
             return await executeInitSafely()
@@ -1350,19 +1389,40 @@ public final class PinVault: @unchecked Sendable {
     /// `allowUnsigned()` and `allowUnpinnedConfigApi()` are test relaxations: in
     /// a release build a block that has one is refused unless it also called
     /// `allowRelaxationsInRelease()`. Checked before anything is set up or sent.
+    /// "Release build" is ``releaseBuild``: compiled without `DEBUG`.
     func releaseRefusal(_ config: PinVaultConfig) -> PinVaultError? {
-        guard releaseBuild.get() else { return nil }
-        let relaxed = config.configApiIds.compactMap { config.configApis[$0] }
-            .filter { ($0.allowUnsigned || $0.allowUnpinnedConfigApi) && !$0.relaxationsInRelease }
+        Self.releaseRefusal(config, releaseBuild: releaseBuild.get())
+    }
+
+    /// ``releaseRefusal(_:)`` with the build kind given. In a config read from
+    /// the security file `allowServerGeneratedKey` counts too (a file's
+    /// relaxations are named by their file keys, and acknowledged per block
+    /// with `SecurityFileOptions.acceptFileRelaxationsInRelease`); code mode
+    /// keeps its two.
+    static func releaseRefusal(_ config: PinVaultConfig, releaseBuild: Bool) -> PinVaultError? {
+        guard releaseBuild else { return nil }
+        let fromFile = config.securityFileOrigin != nil
+        let relaxed: [(id: String, names: [String])] = config.orderedConfigApis.compactMap { block in
+            guard !block.relaxationsInRelease else { return nil }
+            let names = fromFile
+                ? [block.allowUnsigned ? "allowUnsigned" : nil, block.allowUnpinnedConfigApi ? "allowUnpinnedConfigApi" : nil,
+                   block.allowServerGeneratedKey ? "allowServerGeneratedKey" : nil].compactMap { $0 }
+                : [block.allowUnsigned ? "allowUnsigned()" : nil, block.allowUnpinnedConfigApi ? "allowUnpinnedConfigApi()" : nil]
+                    .compactMap { $0 }
+            return names.isEmpty ? nil : (block.id, names)
+        }
         guard !relaxed.isEmpty else { return nil }
-        let what = relaxed.map { block in
-            "'\(block.id)': " + [block.allowUnsigned ? "allowUnsigned()" : nil, block.allowUnpinnedConfigApi ? "allowUnpinnedConfigApi()" : nil]
-                .compactMap { $0 }.joined(separator: " and ")
-        }.joined(separator: "; ")
+        let what = relaxed.map { "'\($0.id)': " + $0.names.joined(separator: " and ") }.joined(separator: "; ")
+        if fromFile {
+            let ids = relaxed.map { "\"\($0.id)\"" }.joined(separator: ", ")
+            return .illegalState(
+                "Release build refused: the security file gives Config API \(what) — test relaxations. Remove them from the " +
+                    "file for release, or keep them deliberately: SecurityFileOptions(acceptFileRelaxationsInRelease: [\(ids)])."
+            )
+        }
         return .illegalState(
             "Release build refused: Config API \(what) — test relaxations. Remove them for release, " +
-                "or keep them deliberately: allowRelaxationsInRelease() on the block in code, or " +
-                "SecurityFileOptions(acceptFileRelaxationsInRelease: true) when starting from the security file."
+                "or keep them deliberately: allowRelaxationsInRelease() on the block in code."
         )
     }
 

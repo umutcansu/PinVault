@@ -9,6 +9,12 @@ import Foundation
 // comma, content after the value, a `\u` escape that is not four hex digits,
 // an unpaired surrogate, a raw control character in a string, nesting deeper
 // than ``SecurityFileJSON/maxDepth`` and oversized input are refused.
+// Every string, key or value, is printable ASCII after unescaping (values may
+// also hold tab, LF and CR), checked here once so no field can forget it: the
+// two platforms compare, trim and count text differently beyond ASCII (Swift
+// compares by canonical equivalence, U+212A KELVIN SIGN == "K", and counts
+// `"\r\n"` as one Character), so one file could mean two things. Keys are at
+// most ``SecurityFileJSON/maxKeyLength`` bytes.
 // `SecurityFileFields` then reads an object key by key and `finish()` refuses
 // every key nobody read. Nothing is coerced: a "1" is not a number, a 1 is not
 // a boolean. Paths are relative to the file's root (`configApis[0].url`); the
@@ -16,6 +22,8 @@ import Foundation
 
 enum SecurityFileJSON {
     static let maxDepth = 8
+    /// The longest object key, in bytes (= characters: keys are ASCII).
+    static let maxKeyLength = 128
 
     /// One parsed JSON value. Numbers keep whether they were written as integers.
     indirect enum Value {
@@ -29,8 +37,21 @@ enum SecurityFileJSON {
     }
 
     static func parseObject(_ json: String, maxChars: Int) throws -> SecurityFileFields {
-        if json.utf8.count > maxChars { throw SecurityFileError.at("", "larger than \(maxChars) bytes") }
-        var parser = Parser(Array(json.utf8))
+        try parseObject(bytes: Array(json.utf8), maxBytes: maxChars)
+    }
+
+    /// The file's bytes as they are on disk: a leading byte order mark is
+    /// stripped here, once (Foundation's `String(data:encoding:)` strips one
+    /// silently, so a second one would have passed as the first).
+    ///
+    /// `asciiOnly: false` is for the bridges' JS / Dart input
+    /// (``BridgeSecurityFile/jsonProblem(_:asciiOnly:maxBytes:)``): string
+    /// VALUES may then hold any Unicode scalar (free text such as a device
+    /// alias; the bridge's field reader decides per field), keys stay
+    /// printable ASCII. Every other rule is the same.
+    static func parseObject(bytes: [UInt8], maxBytes: Int, asciiOnly: Bool = true) throws -> SecurityFileFields {
+        if bytes.count > maxBytes { throw SecurityFileError.at("", "larger than \(maxBytes) bytes") }
+        var parser = Parser(bytes, asciiOnly: asciiOnly)
         guard case .object(let object) = try parser.document() else { throw SecurityFileError.at("", "must be a JSON object") }
         return SecurityFileFields(path: "", map: object)
     }
@@ -38,12 +59,16 @@ enum SecurityFileJSON {
     /// RFC 8259 JSON over UTF-8 bytes, bounded in depth.
     private struct Parser {
         private let s: [UInt8]
+        private let asciiOnly: Bool
         private var i = 0
 
-        init(_ bytes: [UInt8]) { s = bytes }
+        init(_ bytes: [UInt8], asciiOnly: Bool = true) {
+            s = bytes
+            self.asciiOnly = asciiOnly
+        }
 
         mutating func document() throws -> Value {
-            // A UTF-8 byte order mark some editors write.
+            // A UTF-8 byte order mark some editors write; one only (a second is not JSON).
             if s.count >= 3, s[0] == 0xEF, s[1] == 0xBB, s[2] == 0xBF { i = 3 }
             skipWhitespace()
             let v = try value("", depth: 0)
@@ -67,7 +92,7 @@ enum SecurityFileJSON {
             switch s[i] {
             case UInt8(ascii: "{"): return try object(path, depth: depth + 1)
             case UInt8(ascii: "["): return try array(path, depth: depth + 1)
-            case UInt8(ascii: "\""): return .string(try string())
+            case UInt8(ascii: "\""): return .string(try string(path, key: false))
             case UInt8(ascii: "t"): return try literal("true", .bool(true))
             case UInt8(ascii: "f"): return try literal("false", .bool(false))
             case UInt8(ascii: "n"): return try literal("null", .null)
@@ -92,7 +117,10 @@ enum SecurityFileJSON {
             while true {
                 skipWhitespace()
                 guard at("\"") else { throw notJson() }
-                let key = try string()
+                let key = try string(path, key: true)
+                if key.utf8.count > maxKeyLength {
+                    throw SecurityFileError.at(path, "key '\(key.prefix(40))…' is longer than \(maxKeyLength) characters")
+                }
                 let keyPath = SecurityFileFields.join(path, key)
                 if out[key] != nil { throw SecurityFileError.at(keyPath, "given twice") }
                 skipWhitespace()
@@ -129,7 +157,21 @@ enum SecurityFileJSON {
             }
         }
 
-        private mutating func string() throws -> String {
+        /// A refusal of a character outside printable ASCII in the string at `path`
+        /// (for a key: in a key of the object at `path`).
+        private func notAscii(_ path: String, key: Bool, at byte: Int) -> SecurityFileError {
+            key
+                ? SecurityFileError.at(path, "a key holds a character outside printable ASCII (at byte \(byte + 1)); keys are ASCII")
+                : SecurityFileError.at(path, "only printable ASCII is allowed (a character outside it at byte \(byte + 1)); " +
+                    "write tab, LF and CR as \\t, \\n and \\r where a field takes them")
+        }
+
+        /// Whether `c`, unescaped, may stand in a key (U+0020…U+007E) or a value (also tab, LF, CR).
+        private static func allowed(_ c: UInt32, key: Bool) -> Bool {
+            (0x20...0x7E).contains(c) || (!key && (c == 0x09 || c == 0x0A || c == 0x0D))
+        }
+
+        private mutating func string(_ path: String, key: Bool) throws -> String {
             i += 1 // opening quote
             var bytes: [UInt8] = []
             while true {
@@ -138,28 +180,49 @@ enum SecurityFileJSON {
                 i += 1
                 switch c {
                 case UInt8(ascii: "\""):
-                    return String(decoding: bytes, as: UTF8.self)
+                    if asciiOnly { return String(decoding: bytes, as: UTF8.self) }
+                    // Beyond ASCII the bytes must be UTF-8 as they stand: never
+                    // a replacement character in place of a broken sequence.
+                    guard let text = String(bytes: bytes, encoding: .utf8) else {
+                        throw SecurityFileError.at(path, "not valid UTF-8")
+                    }
+                    return text
                 case UInt8(ascii: "\\"):
                     guard i < s.count else { throw notJson() }
                     let e = s[i]
                     i += 1
+                    let escapeAt = i - 2
+                    let unescaped: UInt32
                     switch e {
-                    case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): bytes.append(e)
-                    case UInt8(ascii: "b"): bytes.append(0x08)
-                    case UInt8(ascii: "f"): bytes.append(0x0C)
-                    case UInt8(ascii: "n"): bytes.append(0x0A)
-                    case UInt8(ascii: "r"): bytes.append(0x0D)
-                    case UInt8(ascii: "t"): bytes.append(0x09)
-                    case UInt8(ascii: "u"):
-                        let scalar = try unicodeEscape()
-                        bytes.append(contentsOf: Array(String(Character(scalar)).utf8))
+                    case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): unescaped = UInt32(e)
+                    case UInt8(ascii: "b"): unescaped = 0x08
+                    case UInt8(ascii: "f"): unescaped = 0x0C
+                    case UInt8(ascii: "n"): unescaped = 0x0A
+                    case UInt8(ascii: "r"): unescaped = 0x0D
+                    case UInt8(ascii: "t"): unescaped = 0x09
+                    case UInt8(ascii: "u"): unescaped = try unicodeEscape().value
                     default:
                         i -= 1
                         throw notJson()
                     }
+                    if !key && !asciiOnly, let scalar = Unicode.Scalar(unescaped) {
+                        // Free text: any scalar (an unpaired surrogate never gets here).
+                        bytes.append(contentsOf: Array(String(Character(scalar)).utf8))
+                        continue
+                    }
+                    guard Self.allowed(unescaped, key: key), let byte = UInt8(exactly: unescaped) else {
+                        throw notAscii(path, key: key, at: escapeAt)
+                    }
+                    bytes.append(byte)
                 default:
-                    // RFC 8259: control characters must be escaped inside a string.
-                    if c < 0x20 { i -= 1; throw notJson() }
+                    // RFC 8259: control characters must be escaped inside a
+                    // string; and nothing beyond ASCII, raw or escaped (in a
+                    // value of the bridges' input, raw UTF-8 is taken).
+                    if !key && !asciiOnly && c >= 0x80 {
+                        bytes.append(c)
+                        continue
+                    }
+                    if !Self.allowed(UInt32(c), key: true) { throw notAscii(path, key: key, at: i - 1) }
                     bytes.append(c)
                 }
             }
@@ -293,7 +356,7 @@ final class SecurityFileFields {
     func string(_ key: String, maxLength: Int = 2048, multiline: Bool = false) throws -> String? {
         guard let v = raw(key) else { return nil }
         guard case .string(let s) = v else { throw fail(key, "must be a string") }
-        if s.count > maxLength { throw fail(key, "longer than \(maxLength) characters") }
+        if s.utf8.count > maxLength { throw fail(key, "longer than \(maxLength) characters") }
         if s.isEmpty { throw fail(key, "must not be empty") }
         if s.unicodeScalars.contains(where: { Self.badChar($0, multiline: multiline) }) {
             throw fail(key, "control characters are not allowed")
@@ -341,7 +404,7 @@ final class SecurityFileFields {
         if list.count > maxItems { throw fail(key, "more than \(maxItems) items") }
         return try list.enumerated().map { i, item in
             guard case .string(let s) = item else { throw fail("\(key)[\(i)]", "must be a string") }
-            if s.isEmpty || s.count > maxLength { throw fail("\(key)[\(i)]", "must be 1 to \(maxLength) characters") }
+            if s.isEmpty || s.utf8.count > maxLength { throw fail("\(key)[\(i)]", "must be 1 to \(maxLength) characters") }
             if s.unicodeScalars.contains(where: { Self.badChar($0, multiline: multiline) }) {
                 throw fail("\(key)[\(i)]", "control characters are not allowed")
             }
@@ -372,9 +435,9 @@ final class SecurityFileFields {
         if o.count > maxItems { throw fail(key, "more than \(maxItems) entries") }
         var out: [String: String] = [:]
         for (name, value) in o {
-            if name.isEmpty || name.count > maxKeyLength { throw fail(key, "key '\(name.prefix(40))' has a bad length") }
+            if name.isEmpty || name.utf8.count > maxKeyLength { throw fail(key, "key '\(name.prefix(40))' has a bad length") }
             guard case .string(let s) = value else { throw fail("\(key).\(name)", "must be a string") }
-            if s.count > maxValueLength { throw fail("\(key).\(name)", "longer than \(maxValueLength) characters") }
+            if s.utf8.count > maxValueLength { throw fail("\(key).\(name)", "longer than \(maxValueLength) characters") }
             out[name] = s
         }
         return out

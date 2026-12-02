@@ -32,14 +32,18 @@ enum ConfigIntakeRules {
 
     /// Why a config with these times is refused, or nil. Checked in this
     /// order; `expiryNow` (the trusted clock's answer, which reads the store)
-    /// is asked only when the first two pass. The sums and the difference
-    /// are saturating: the times are the server's numbers.
+    /// is asked once the first two pass, and always then — also for a config
+    /// without expiresAt — so a store that cannot be read stops the intake
+    /// (its error is rethrown) as it did before these rules were split out
+    /// of the updater. The sums and the difference are saturating: the times
+    /// are the server's numbers.
     static func windowProblem(
         issuedAt: Int64, expiresAt: Int64, signed: Bool, now: Int64, expiryNow: () throws -> Int64
     ) rethrows -> WindowProblem? {
         if signed, issuedAt <= 0 || expiresAt <= 0 { return .missingTimes }
         if issuedAt > saturating(now, plus: maxClockSkewMs) { return .issuedAhead }
-        if expiresAt > 0, try expiresAt <= expiryNow() { return .expired }
+        let judgedNow = try expiryNow()
+        if expiresAt > 0, expiresAt <= judgedNow { return .expired }
         if issuedAt > 0, expiresAt > 0, saturating(expiresAt, minus: issuedAt) > maxValidityMs { return .windowTooLong }
         if expiresAt > saturating(saturating(now, plus: maxValidityMs), plus: maxClockSkewMs) { return .expiresTooFar }
         return nil

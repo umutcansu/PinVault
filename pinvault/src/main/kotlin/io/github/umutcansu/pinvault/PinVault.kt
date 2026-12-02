@@ -305,6 +305,7 @@ object PinVault {
      */
     suspend fun init(context: Context, options: io.github.umutcansu.pinvault.config.SecurityFileOptions): InitResult {
         val config = securityFileConfig(context, options).getOrElse { return securityFileFailure(it) }
+        logSecurityFileDigest(config)
         return start(context, config)
     }
 
@@ -315,7 +316,31 @@ object PinVault {
     /** Callback version of [init] from the security file, with [options]. */
     fun init(context: Context, options: io.github.umutcansu.pinvault.config.SecurityFileOptions, onResult: (InitResult) -> Unit) {
         val config = securityFileConfig(context, options).getOrElse { return onResult(securityFileFailure(it)) }
+        logSecurityFileDigest(config)
         start(context, config, onResult)
+    }
+
+    /**
+     * Which file a file-mode start read, by SHA-256, once per start at info
+     * level: an AAR dependency can contribute the asset when the app ships
+     * none, and the digest is how a build pipeline checks the file it meant.
+     */
+    private fun logSecurityFileDigest(config: PinVaultConfig) {
+        io.github.umutcansu.pinvault.config.SecurityFile.digestLine(config)?.let { Timber.i(it) }
+    }
+
+    /**
+     * What a start reports when PinVault is already initialised: Ready for
+     * code mode (as before) and for the same security-file start, Failed for
+     * a file-mode start the running configuration is not
+     * ([io.github.umutcansu.pinvault.config.SecurityFile.secondStartRefusal]).
+     */
+    private fun alreadyInitializedResult(config: PinVaultConfig): InitResult {
+        io.github.umutcansu.pinvault.config.SecurityFile.secondStartRefusal(pinManagerConfig, config)?.let { reason ->
+            Timber.e("PinVault: %s", reason)
+            return InitResult.Failed(reason, IllegalStateException(reason))
+        }
+        return InitResult.Ready(clientProvider.getVersion())
     }
 
     /** The security file's config, or its [io.github.umutcansu.pinvault.config.SecurityFileException]. */
@@ -360,7 +385,7 @@ object PinVault {
         releaseRefusal(context, config)?.let { return InitResult.Failed(it.message ?: "", it) }
         return when (val setUp = setupSafely(context, config, null)) {
             is SetUp.Failed -> setUp.result
-            SetUp.AlreadyInitialized -> InitResult.Ready(clientProvider.getVersion())
+            SetUp.AlreadyInitialized -> alreadyInitializedResult(config)
             SetUp.Done -> executeInitSafely()
         }
     }
@@ -371,7 +396,7 @@ object PinVault {
         releaseRefusal(context, config)?.let { return onResult(InitResult.Failed(it.message ?: "", it)) }
         when (val setUp = setupSafely(context, config, null)) {
             is SetUp.Failed -> return onResult(setUp.result)
-            SetUp.AlreadyInitialized -> return onResult(InitResult.Ready(clientProvider.getVersion()))
+            SetUp.AlreadyInitialized -> return onResult(alreadyInitializedResult(config))
             SetUp.Done -> Unit
         }
         CoroutineScope(Dispatchers.IO).launch {
@@ -471,39 +496,17 @@ object PinVault {
      * `allowUnsigned()` and `allowUnpinnedConfigApi()` are test relaxations:
      * in a release build (the app is not debuggable) a block that has one is
      * refused unless it also called `allowRelaxationsInRelease()`. Checked
-     * before anything is set up or sent. A config from the security file gets
-     * `allowRelaxationsInRelease()` only through
-     * `SecurityFileOptions.Builder.acceptFileRelaxationsInRelease()`, and its
-     * refusal names the file and that option.
+     * before anything is set up or sent. A config from the security file
+     * also counts `allowServerGeneratedKey`, gets
+     * `allowRelaxationsInRelease()` only for the blocks named in
+     * `SecurityFileOptions.Builder.acceptFileRelaxationsInRelease(...)`, and
+     * its refusal names the file, the blocks and that option. The rule itself
+     * is [io.github.umutcansu.pinvault.config.SecurityFile.releaseRefusal].
      */
     @androidx.annotation.VisibleForTesting
     internal fun releaseRefusal(context: Context, config: PinVaultConfig): IllegalStateException? {
         if (isDebuggableApp(context)) return null
-        val relaxed = config.configApis.values.filter { (it.allowUnsigned || it.allowUnpinnedConfigApi) && !it.relaxationsInRelease }
-        if (relaxed.isEmpty()) return null
-        val what = relaxed.joinToString("; ") { block ->
-            "'${block.id}': " + listOfNotNull(
-                "allowUnsigned()".takeIf { block.allowUnsigned },
-                "allowUnpinnedConfigApi()".takeIf { block.allowUnpinnedConfigApi }
-            ).joinToString(" and ")
-        }
-        config.securityFileSource?.let { source ->
-            val fileWhat = relaxed.joinToString("; ") { block ->
-                "'${block.id}': " + listOfNotNull(
-                    "\"allowUnsigned\": true".takeIf { block.allowUnsigned },
-                    "\"allowUnpinnedConfigApi\": true".takeIf { block.allowUnpinnedConfigApi }
-                ).joinToString(" and ")
-            }
-            return IllegalStateException(
-                "Release build refused: $source allows test relaxations for Config API $fileWhat. Remove them " +
-                    "from the file for release, or call SecurityFileOptions.Builder.acceptFileRelaxationsInRelease() " +
-                    "in the app's code to keep them deliberately."
-            )
-        }
-        return IllegalStateException(
-            "Release build refused: Config API $what — test relaxations. Remove them for release, " +
-                "or call allowRelaxationsInRelease() on the block to keep them deliberately."
-        )
+        return io.github.umutcansu.pinvault.config.SecurityFile.releaseRefusal(config)
     }
 
     /**

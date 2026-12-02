@@ -18,19 +18,38 @@ internal class StrictJsonException(val path: String, val detail: String) :
  *    Boolean, Long / Double, null); a key given twice in one object is
  *    refused (two parsers would disagree on which value counts); nesting
  *    deeper than [MAX_DEPTH] and input longer than the limit are refused;
+ *  - every string, object keys and values, is printable ASCII after
+ *    unescaping (values may also hold TAB, LF, CR); object keys are at most
+ *    [MAX_KEY_LENGTH] characters. Checked here, once, so no field can forget
+ *    it: the Android and iOS libraries compare, trim, case-fold and measure
+ *    text differently beyond ASCII (a key spelled with U+212A KELVIN SIGN
+ *    matched `k` on one of them), so one file could mean two things;
  *  - [Fields] then reads an object key by key and refuses every key it did
  *    not read ([Fields.finish]). Nothing is silently ignored and nothing is
  *    coerced (a "1" is not a number, a 1 is not a boolean).
+ *
+ * Paths are built per key and per element; they stay short because depth is
+ * bounded and a key is at most [MAX_KEY_LENGTH] characters (checked before its
+ * path is built). No other text is copied per element.
  */
 internal object StrictJson {
 
     const val MAX_INPUT_CHARS = 256 * 1024
     const val MAX_DEPTH = 8
+    const val MAX_KEY_LENGTH = 128
 
-    /** [json] must be one JSON object; returns its reader with path "" (the document). */
-    fun parseObject(json: String, maxChars: Int = MAX_INPUT_CHARS): Fields {
+    /**
+     * [json] must be one JSON object; returns its reader with path "" (the document).
+     *
+     * [asciiOnly] false is for the bridges' JSON from JS / Dart
+     * (`BridgeSecurityFile.jsonProblem`), which carries free text such as a
+     * device alias: string VALUES may then hold any character, while object
+     * keys stay printable ASCII of at most [MAX_KEY_LENGTH] characters. Every
+     * other rule is the same.
+     */
+    fun parseObject(json: String, maxChars: Int = MAX_INPUT_CHARS, asciiOnly: Boolean = true): Fields {
         if (json.length > maxChars) throw StrictJsonException("", "larger than $maxChars characters")
-        val value = Parser(json).document()
+        val value = Parser(json, asciiOnly).document()
         if (value !is Map<*, *>) throw StrictJsonException("", "must be a JSON object")
         @Suppress("UNCHECKED_CAST")
         return Fields("", value as Map<String, Any?>)
@@ -40,7 +59,7 @@ internal object StrictJson {
     fun child(path: String, key: String): String = if (path.isEmpty()) key else "$path.$key"
 
     /** A recursive-descent parser of RFC 8259 JSON, bounded in depth. */
-    private class Parser(private val s: String) {
+    private class Parser(private val s: String, private val asciiOnly: Boolean = true) {
         private var i = 0
 
         fun document(): Any? {
@@ -66,7 +85,7 @@ internal object StrictJson {
             return when (val c = s[i]) {
                 '{' -> obj(path, depth + 1)
                 '[' -> array(path, depth + 1)
-                '"' -> string()
+                '"' -> string(path, isKey = false)
                 't' -> literal("true", true)
                 'f' -> literal("false", false)
                 'n' -> literal("null", null)
@@ -89,7 +108,8 @@ internal object StrictJson {
             while (true) {
                 skipWhitespace()
                 if (i >= s.length || s[i] != '"') notJson()
-                val key = string()
+                val key = string(path, isKey = true)
+                if (key.length > MAX_KEY_LENGTH) fail(path, "an object key is longer than $MAX_KEY_LENGTH characters")
                 val keyPath = child(path, key)
                 if (key in out) fail(keyPath, "given twice")
                 skipWhitespace()
@@ -126,14 +146,33 @@ internal object StrictJson {
             }
         }
 
-        private fun string(): String {
+        /**
+         * A string, unescaped; refused unless every character is printable
+         * ASCII (U+0020..U+007E), or TAB / LF / CR in a value, whether it
+         * was written raw or as an escape. Refused at [path]: the value's,
+         * or for a key the object's.
+         */
+        private fun string(path: String, isKey: Boolean): String {
+            val start = i
             i++ // opening quote
             val sb = StringBuilder()
             while (true) {
                 if (i >= s.length) notJson()
                 val c = s[i++]
                 when {
-                    c == '"' -> return sb.toString()
+                    c == '"' -> {
+                        if (!isKey && !asciiOnly) return sb.toString()
+                        for (ch in sb) {
+                            val printable = ch.code in 0x20..0x7e
+                            val lineChar = !isKey && (ch == '\t' || ch == '\n' || ch == '\r')
+                            if (!printable && !lineChar) {
+                                fail(path, "not ASCII: every key and value of the file must be printable ASCII " +
+                                    "(found U+${ch.code.toString(16).uppercase(java.util.Locale.ROOT).padStart(4, '0')} in the " +
+                                    "${if (isKey) "key" else "string"} at character ${start + 1})")
+                            }
+                        }
+                        return sb.toString()
+                    }
                     c == '\\' -> {
                         if (i >= s.length) notJson()
                         when (s[i++]) {

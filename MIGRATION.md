@@ -22,6 +22,11 @@ file:
 3. Replace the builder and `init(context, config)` with `init(context, options)`
    / `start(options:)`, moving only the non-trust settings into
    `SecurityFileOptions`. Enrolled devices pass `includeOptional(<mTLS id>)`.
+   A file is plain ASCII; its URLs are `https://host[:port][/path]` with no user
+   info, query or fragment; `staticPins` and `configApis` do not go in one file.
+   A block the file relaxes (`allowUnsigned`, `allowUnpinnedConfigApi`,
+   `allowServerGeneratedKey`) starts in a release build only when the code names it:
+   `acceptFileRelaxationsInRelease("block-id")`.
 4. When the server's bootstrap pins or signing keys change (new bootstrap key,
    rotation to an offline backup, new signing key), ship an app update with a
    fresh file.

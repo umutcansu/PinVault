@@ -25,20 +25,62 @@
   optional ones too — is held to the builder rules, and `require` values have the
   same format on both platforms (team / bundle ids as written, signer digests as
   64 hex). Both libraries are held to `Fixtures/parity/security-file.json`
-  (48 cases). A file's relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`) are
-  refused in a release build unless the code says `acceptFileRelaxationsInRelease()`
-  (iOS `SecurityFileOptions(acceptFileRelaxationsInRelease: true)`), the same
-  acknowledgement code mode needs. iOS reads the file from `Bundle.main` only. The bridges keep their own parser for now
-  and move to the library's when they move to this release.
+  (99 cases). A file's relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`,
+  `allowServerGeneratedKey`) are refused in a release build unless the code names
+  the block: `acceptFileRelaxationsInRelease("block-id", …)` (iOS
+  `SecurityFileOptions(acceptFileRelaxationsInRelease: ["block-id"])`) — the
+  acknowledgement code mode gives per block, so an acknowledgement for a demo
+  block never covers a relaxation added to another one. iOS reads the file from the
+  top of `Bundle.main` only (a copy in an `.lproj` folder is refused). The bridges
+  keep their own parser for now and move to the library's when they move to this
+  release.
+- **What the file may hold** (from the security review of 2026-12-02; one file must
+  mean the same on both platforms): every key and value is printable ASCII (the two
+  platforms compare, trim and measure text differently beyond it); `url`,
+  `enrollmentUrl`, `renewalUrl` and URL entries of `clientCertHosts` have one shape,
+  `https://host[:port][/path]`, read by the library's own scanner — no user info,
+  query, fragment, backslash, space, percent escape, `.`/`..` or empty segment, no
+  leading zero in the port (`https://good\@evil/` named two different hosts to the
+  two platforms' URL parsers); `require.requireCaTrust` and `wantPinsFor` entries
+  are held to the pin host rules and, like `clientCertHosts`, may not be an empty
+  list; `ios.resolve` is checked on Android too; `maxClientCertLifetimeDays` is at
+  most 825; `staticPins` together with `configApis` is refused (the blocks would
+  never be used); object keys are at most 128 characters.
+- **A second start does not answer Ready for another configuration:** when PinVault
+  already runs, a start from the security file is `Ready` only if the running
+  config came from the same file with the same `includeOptional` and acknowledged
+  blocks; otherwise `Failed` ("already runs with another configuration"). A coded
+  second `init` behaves as before. Every file-mode start logs the file's SHA-256
+  once at info level, so a build pipeline can check which file went in (on Android
+  a dependency's AAR can contribute `assets/pinvault_security.json` when the app
+  ships none).
+- `ConfigApiBlock.Builder.clientCertHosts` (both libraries, code mode too) refuses
+  user info and needs a real port: `https://user:1@host/` used to pass as "has a
+  port".
 - **`EnrollmentLink.parse(text)`** (both libraries): the token or enrollment code
   from a scanned QR code or an opened link — bare, `pinvault-enroll:<value>` or
   `pinvault://enroll?token=<value>` — and nothing else; a link that also carries an
-  address, a pin or a second token is refused. Fixture `Fixtures/parity/enrollment-link.json`.
+  address, a pin or a second token is refused. Only space, tab, CR and LF around it
+  are dropped and the prefixes are matched in any ASCII case, never by Unicode case
+  mapping. Fixture `Fixtures/parity/enrollment-link.json` (29 cases).
 - **Sample clients:** Android `-Psample.securityFile=<path>` puts a file in the
   APK's assets, iOS `SAMPLE_SECURITY_FILE=<path>` puts it in the app bundle (a
   build phase before signing); the *Güvenlik dosyasından* mode (Settings) starts
   from it, and the mTLS screen takes `pinvault…` enrollment links through
   `EnrollmentLink.parse`.
+
+### Bridges (React Native, Flutter): the native security file is judged by the library
+
+From the security review of 2026-12-02 (details in each bridge's changelog).
+The libraries expose `BridgeSecurityFile` (Android `internal/`, iOS public enum;
+for the bridges, not app API): `jsonProblem` (the library's strict parser),
+`fileProblem` (the file reader in a partial mode: every rule about the fields
+present, not what a file must contain), `fileDigest`. The bridges call it before
+their own readers, register Config API blocks in the file's order (the default
+block was the first one JS / Dart sent), hand the library the file's own strings
+for every fixed value, and require ASCII in JS / Dart strings except free text.
+Each bridge runs `Fixtures/parity/security-file.json` (99 cases) through its file
+reader, with seven named exceptions for rules that are the bridge's own.
 
 ### Server: fetch refusals
 
@@ -52,6 +94,16 @@
   the one expected (409 `served_changed`, nothing planned). Without either choice the
   API still pins the issuer (scripts; to change at a major release); the panel always
   sends one of the two. Tests `AddHostChoiceTest`.
+- From the security review of 2026-12-02: a backup pin that is the pin of any
+  certificate authority the server trusts (its JVM trust store) is refused as
+  `backup_is_ca` too — a site usually leaves its root out of the chain it serves, so
+  a root's pin used to pass as "the site's second key". A CA that is neither served
+  nor trusted by the server cannot be told from a site key (a pin is a hash). A
+  `backupPin` or `expectedLeafPin` that is present but not a non-empty string
+  (blank, a number, a list) is refused with 400 `invalid_field` instead of being
+  read as "not given" (which stored the CA's pin, or switched the check off). A
+  number setting whose value is not a number (`CLIENT_CERT_TTL_DAYS=30d`) now logs
+  that the default is used.
 
 ### Server
 

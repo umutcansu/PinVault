@@ -347,11 +347,17 @@ file. Code may add only what is not a trust anchor, through `SecurityFileOptions
 interval, vault storage / token sources, and `includeOptional(…)` for an optional
 block). A missing or broken file fails the start with the JSON path it refused;
 there is no fallback. A file that relaxes a block (`allowUnsigned`,
-`allowUnpinnedConfigApi`) is refused in a release
-build unless the code acknowledges it with `acceptFileRelaxationsInRelease()`, as
-code mode needs `allowRelaxationsInRelease()`. iOS reads the file from the main
-bundle only. The code-built config above keeps working unchanged and never
-reads the file. The format is the bridges' [native security file](pinvault-react-native/README.md#native-security-file),
+`allowUnpinnedConfigApi`, `allowServerGeneratedKey`) is refused in a release
+build unless the code names that block: `acceptFileRelaxationsInRelease("block-id")`
+(iOS `SecurityFileOptions(acceptFileRelaxationsInRelease: ["block-id"])`), as
+code mode needs `allowRelaxationsInRelease()` on the block. The file is plain
+ASCII, and its URLs are `https://host[:port][/path]` and nothing more. Start
+PinVault once per process: a start from the file while another configuration
+already runs fails instead of reporting Ready. Each start logs the file's SHA-256,
+which a build pipeline can compare with the file it meant to ship. iOS reads the
+file from the top of the main bundle only; on iOS "release build" means the
+library was compiled without `DEBUG`. The code-built config above keeps working
+unchanged and never reads the file. The format is the bridges' [native security file](pinvault-react-native/README.md#native-security-file),
 so one file serves native, React Native and Flutter apps.
 
 Per-device values never go in the file: enroll after the start with

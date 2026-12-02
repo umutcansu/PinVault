@@ -56,6 +56,24 @@ final class ConfigIntakeParityTests: XCTestCase {
         XCTAssertFalse(asked, "it reads the store")
     }
 
+    /// The order before the rules were split out of the updater: once the
+    /// first two pass, the expiry clock is asked even for a config without
+    /// expiresAt (an unsigned one), so a store that cannot be read stops the intake.
+    func testTheClockThatJudgesExpiryIsAskedForEveryConfigThatPassesTheFirstTwo() {
+        struct Unreadable: Error {}
+        XCTAssertThrowsError(try ConfigIntakeRules.windowProblem(issuedAt: 0, expiresAt: 0, signed: false, now: 1) { throw Unreadable() }) {
+            XCTAssertTrue($0 is Unreadable, "\($0)")
+        }
+        XCTAssertThrowsError(try ConfigIntakeRules.windowProblem(issuedAt: 1, expiresAt: 0, signed: false, now: 1) { throw Unreadable() })
+        var asked = false
+        let ahead = ConfigIntakeRules.windowProblem(issuedAt: 10 * ConfigIntakeRules.maxClockSkewMs, expiresAt: 0, signed: false, now: 1) {
+            asked = true
+            return 1
+        }
+        XCTAssertEqual(ahead, .issuedAhead)
+        XCTAssertFalse(asked)
+    }
+
     func testServerNumbersAtTheEdgeOfInt64DoNotTrap() {
         XCTAssertEqual(ConfigIntakeRules.windowProblem(issuedAt: 1, expiresAt: .max, signed: true, now: .max - 1) { 0 }, .windowTooLong)
         XCTAssertEqual(ConfigIntakeRules.windowProblem(issuedAt: .min, expiresAt: .max, signed: false, now: 0) { 0 }, .expiresTooFar)

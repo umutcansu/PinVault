@@ -104,10 +104,10 @@ final class SecurityFileTests: XCTestCase {
     }
 
     func testAVaultFileOnAnOptionalBlockThatDoesNotStartIsRefused() {
+        // A second, non-optional block keeps the start alive (staticPins may not stand next to configApis).
         let optional = file.replacingOccurrences(of: "\"serverScope\": \"default-tls\"", with: "\"serverScope\": \"default-tls\", \"optional\": true")
-            .replacingOccurrences(of: "\"configApis\"", with: """
-                "staticPins": { "pins": [{ "hostname": "api.example.com", "sha256": ["6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=", "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="] }] },
-                "configApis"
+            .replacingOccurrences(of: "\"configApis\": [{", with: """
+                "configApis": [{ "id": "other", "url": "https://other.example.com/", "allowUnpinnedConfigApi": true, "allowUnsigned": true }, {
                 """)
         XCTAssertThrowsError(try PinVaultConfig.fromSecurityFileText(optional, source: "test")) { error in
             XCTAssertTrue("\(error)".contains("vaultFiles[0].configApi"), "\(error)")
@@ -132,16 +132,17 @@ final class SecurityFileTests: XCTestCase {
         let vault = try isolatedPinVault(self)
         vault.releaseBuild.set(true)
         let refusal = try XCTUnwrap(vault.releaseRefusal(config))
-        XCTAssertTrue(refusal.message.contains("'default-tls': allowUnsigned() and allowUnpinnedConfigApi()"), refusal.message)
-        XCTAssertTrue(refusal.message.contains("acceptFileRelaxationsInRelease"), refusal.message)
+        // Named by their file keys, with the block.
+        XCTAssertTrue(refusal.message.contains("'default-tls': allowUnsigned and allowUnpinnedConfigApi"), refusal.message)
+        XCTAssertTrue(refusal.message.contains("acceptFileRelaxationsInRelease: [\"default-tls\"]"), refusal.message)
         let result = await vault.start(config: config)
         guard case .failed(let reason, _) = result else { return XCTFail("\(result)") }
-        XCTAssertTrue(reason.hasPrefix("Release build refused: Config API 'default-tls'"), reason)
+        XCTAssertTrue(reason.hasPrefix("Release build refused: the security file gives Config API 'default-tls'"), reason)
         XCTAssertFalse(vault.isInitialized)
     }
 
     func testAcceptFileRelaxationsInReleaseKeepsThemDeliberately() throws {
-        let config = try PinVaultConfig.fromSecurityFileText(relaxed, source: "test", options: .init(acceptFileRelaxationsInRelease: true))
+        let config = try PinVaultConfig.fromSecurityFileText(relaxed, source: "test", options: .init(acceptFileRelaxationsInRelease: ["default-tls"]))
         let vault = try isolatedPinVault(self)
         vault.releaseBuild.set(true)
         XCTAssertNil(vault.releaseRefusal(config))
@@ -242,12 +243,16 @@ final class SecurityFileTests: XCTestCase {
     func testTheParserReadsWhatRFC8259Allows() throws {
         let bom = "\u{FEFF}" + #"{"a": "x"}"#
         XCTAssertEqual(try parse(bom).get().string("a"), "x")
-        // Escapes spelled out (`\u` + hex), the surrogate pair joined into one scalar.
-        let text = #" { "s": "\u"# + "00e9" + #"\u"# + "D83D" + #"\u"# + "DE00" + #"\/\"\\", "c": "\b\f\n\r\t", "#
+        // Escapes spelled out (`\u` + hex). Beyond ASCII the file refuses
+        // them (testTheFileIsPrintableASCII); within it they read as written.
+        let text = #" { "s": "\u"# + "0041" + #"\u"# + "007e" + #"\/\"\\", "c": "\n\r", "t": "\t", "#
             + #""i": -0, "d": 2.0, "e": 1E2, "b": false, "n": null, "big": 1e3 } "#
         let fields = try parse(text).get()
-        XCTAssertEqual(try fields.string("s"), "\u{e9}\u{1F600}/\"\\")
-        XCTAssertThrowsError(try fields.string("c", multiline: true)) { XCTAssertTrue("\($0)".contains("c: control characters")) }
+        XCTAssertEqual(try fields.string("s"), "A~/\"\\")
+        // The parser lets tab, LF and CR through; the field rule decides.
+        XCTAssertEqual(try fields.string("c", multiline: true), "\n\r")
+        XCTAssertThrowsError(try fields.string("c")) { XCTAssertTrue("\($0)".contains("c: control characters")) }
+        XCTAssertThrowsError(try fields.string("t", multiline: true)) { XCTAssertTrue("\($0)".contains("t: control characters")) }
         XCTAssertEqual(try fields.int64("i", min: -1, max: 1), 0)
         XCTAssertEqual(try fields.int64("d", min: 0, max: 10), 2)
         XCTAssertEqual(try fields.int64("e", min: 0, max: 1000), 100)
@@ -285,9 +290,7 @@ final class SecurityFileTests: XCTestCase {
         let broken = file.replacingOccurrences(
             of: "\"serverScope\": \"default-tls\"",
             with: "\"serverScope\": \"default-tls\", \"optional\": true, \"proofOfPossession\": true"
-        ).replacingOccurrences(of: "\"vaultFiles\": [{ \"key\": \"statement\", \"configApi\": \"default-tls\", \"endpoint\": \"api/v1/vault/statement\", \"accessPolicy\": \"TOKEN\" }]", with: """
-            "staticPins": { "pins": [{ "hostname": "api.example.com", "sha256": ["6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=", "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="] }] }
-            """)
+        )
         XCTAssertThrowsError(try PinVaultConfig.fromSecurityFileText(broken, source: "test")) { error in
             XCTAssertEqual((error as? SecurityFileError)?.message.hasPrefix("configApis[0]: "), true, "\(error)")
         }
@@ -322,5 +325,139 @@ final class SecurityFileTests: XCTestCase {
         vault.releaseBuild.set(false)
         XCTAssertTrue(vault.warnIfSecurityFileIgnored(bundle: withFile))
         XCTAssertFalse(vault.warnIfSecurityFileIgnored(bundle: withFile), "once per process")
+    }
+
+    // MARK: Where the file is read, which file was read (R9), a second start (R7)
+
+    private let offlineFile = """
+        { "staticPins": { "version": 1, "pins": [{ "hostname": "api.example.com",
+          "sha256": ["6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=", "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="] }] } }
+        """
+
+    func testACopyInALocalizedFolderIsNotTheSecurityFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pv-security-\(UUID().uuidString)", isDirectory: true)
+        let localized = directory.appendingPathComponent("en.lproj", isDirectory: true)
+        try FileManager.default.createDirectory(at: localized, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try Data(file.utf8).write(to: localized.appendingPathComponent("pinvault_security.json"))
+        let bundle = try XCTUnwrap(Bundle(path: directory.path))
+        // Only meaningful when the lookup finds the localized copy at all.
+        try XCTSkipIf(bundle.url(forResource: "pinvault_security", withExtension: "json") == nil, "the lookup does not search .lproj here")
+        XCTAssertThrowsError(try PinVaultConfig.fromSecurityFile(bundle: bundle)) { error in
+            XCTAssertTrue((error as? SecurityFileError)?.message.contains("not at the top of the bundle's resources") == true, "\(error)")
+        }
+        // With a top-level copy too, the localized one still wins the lookup: refused as well.
+        try Data(file.utf8).write(to: directory.appendingPathComponent("pinvault_security.json"))
+        let both = try XCTUnwrap(Bundle(path: directory.path))
+        if both.url(forResource: "pinvault_security", withExtension: "json")?.path.contains(".lproj") == true {
+            XCTAssertThrowsError(try PinVaultConfig.fromSecurityFile(bundle: both))
+        } else {
+            XCTAssertNoThrow(try PinVaultConfig.fromSecurityFile(bundle: both))
+        }
+    }
+
+    func testTheBytesAreReadAsTheyAreWithOneByteOrderMark() throws {
+        let one = try bundle(with: "\u{FEFF}" + file)
+        XCTAssertNoThrow(try PinVaultConfig.fromSecurityFile(bundle: one))
+        // String(data:encoding:) would strip the first silently and pass the second as the first.
+        let two = try bundle(with: "\u{FEFF}\u{FEFF}" + file)
+        XCTAssertThrowsError(try PinVaultConfig.fromSecurityFile(bundle: two)) { XCTAssertTrue($0 is SecurityFileError, "\($0)") }
+    }
+
+    func testAFileModeStartSaysOnceWhichFileItRead() async throws {
+        let vault = try isolatedPinVault(self)
+        let lines = Locked<[String]>([])
+        vault.securityFileAnnouncements.set { line in lines.withLock { $0.append(line) } }
+        // Refused at parse: the digest is said before the file is judged.
+        let text = "{ not json"
+        let result = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: text))
+        guard case .failed = result else { return XCTFail("\(result)") }
+        let said = lines.get()
+        XCTAssertEqual(said.count, 1, "\(said)")
+        XCTAssertTrue(said.first?.contains(Hashing.sha256Hex(Data(text.utf8))) == true, "\(said)")
+        XCTAssertTrue(said.first?.contains("pinvault_security.json (app bundle)") == true, "\(said)")
+        // Nothing is said when there is no file to read.
+        _ = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: nil))
+        XCTAssertEqual(lines.get().count, 1)
+    }
+
+    func testTheOriginNamesTheFilesDigest() throws {
+        let config = try PinVaultConfig.fromSecurityFileText(file, source: "test")
+        XCTAssertEqual(config.securityFileOrigin?.sha256Hex, Hashing.sha256Hex(Data(file.utf8)))
+        XCTAssertEqual(config.securityFileOrigin?.source, "test")
+        XCTAssertNil(try PinVaultConfig.Builder().staticPins(CertificateConfig(pins: [])).build().securityFileOrigin, "code mode has none")
+    }
+
+    func testASecondStartIsTheSameOnlyForTheSameFileAndBlockSelectingOptions() throws {
+        let twoBlocks = file.replacingOccurrences(of: "\"configApis\": [{", with: """
+            "configApis": [{ "id": "extra", "url": "https://extra.example.com/", "allowUnpinnedConfigApi": true,
+                             "allowUnsigned": true, "optional": true }, {
+            """)
+        func origin(_ text: String, _ options: SecurityFileOptions = .init()) throws -> SecurityFileOrigin {
+            try XCTUnwrap(try PinVaultConfig.fromSecurityFileText(text, source: "test", options: options).securityFileOrigin)
+        }
+        let base = try origin(twoBlocks)
+        XCTAssertTrue(PinVault.sameSecurityFileStart(running: base, requested: try origin(twoBlocks)))
+        XCTAssertTrue(PinVault.sameSecurityFileStart(running: base, requested: try origin(twoBlocks, .init(deviceAlias: "desk", maxRetryCount: 5))),
+                      "options that select no block do not count")
+        XCTAssertFalse(PinVault.sameSecurityFileStart(running: nil, requested: base), "the running config came from code")
+        XCTAssertFalse(PinVault.sameSecurityFileStart(running: base, requested: try origin(twoBlocks + " ")), "other bytes")
+        XCTAssertFalse(PinVault.sameSecurityFileStart(running: base, requested: try origin(twoBlocks, .init(includeOptional: ["extra"]))))
+        XCTAssertFalse(PinVault.sameSecurityFileStart(running: base, requested: try origin(twoBlocks, .init(acceptFileRelaxationsInRelease: ["extra"]))))
+        let both = try origin(twoBlocks, .init(includeOptional: ["extra", "default-tls"], acceptFileRelaxationsInRelease: ["extra", "default-tls"]))
+        XCTAssertTrue(PinVault.sameSecurityFileStart(
+            running: both,
+            requested: try origin(twoBlocks, .init(includeOptional: ["default-tls", "extra"], acceptFileRelaxationsInRelease: ["default-tls", "extra"]))
+        ), "the order of the ids does not count")
+    }
+
+    func testASecondStartFromAnotherFileIsNotReady() async throws {
+        let vault = try isolatedPinVault(self)
+        let first = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: offlineFile))
+        guard case .ready = first else { return XCTFail("\(first)") }
+        let again = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: offlineFile))
+        guard case .ready = again else { return XCTFail("the same file again: \(again)") }
+
+        let other = offlineFile.replacingOccurrences(of: "\"version\": 1", with: "\"version\": 2")
+        let second = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: other))
+        guard case .failed(let reason, _) = second else { return XCTFail("another file: \(second)") }
+        XCTAssertTrue(reason.contains("already runs with another configuration"), reason)
+        XCTAssertEqual(vault.config?.securityFileOrigin?.sha256Hex, Hashing.sha256Hex(Data(offlineFile.utf8)), "the running config is kept")
+    }
+
+    func testAFileStartAfterACodeStartIsNotReady() async throws {
+        let vault = try isolatedPinVault(self)
+        let pins = [HostPin(hostname: "api.example.com", sha256: [
+            "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=", "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=",
+        ])]
+        let code = await vault.start(config: PinVaultConfig.static(pins))
+        guard case .ready = code else { return XCTFail("\(code)") }
+        let file = await vault.start(options: SecurityFileOptions(), bundle: try bundle(with: offlineFile))
+        guard case .failed(let reason, _) = file else { return XCTFail("\(file)") }
+        XCTAssertTrue(reason.contains("the security file is not in force"), reason)
+        // Code mode's second start keeps today's answer.
+        let codeAgain = await vault.start(config: PinVaultConfig.static(pins))
+        guard case .ready = codeAgain else { return XCTFail("\(codeAgain)") }
+    }
+
+    // MARK: Printable ASCII only (R1)
+
+    func testTheFileIsPrintableASCII() throws {
+        assertRefused(#"{"a": "caf\#u{e9}"}"#, "a: only printable ASCII")
+        assertRefused(#"{"a": "\u"# + "00e9" + #""}"#, "ASCII")
+        assertRefused(#"{"a": "\u"# + "D83D" + #"\u"# + "DE00" + #""}"#, "ASCII")
+        assertRefused(#"{"a": "\u"# + "0000" + #""}"#, "ASCII")
+        assertRefused(#"{"a": "\u"# + "007f" + #""}"#, "ASCII")
+        assertRefused(#"{"a": "\b"}"#, "ASCII")
+        assertRefused(#"{"a": "\f"}"#, "ASCII")
+        assertRefused(#"{"a": ["x", "\u"# + "212a" + #""]}"#, "a[1]: only printable ASCII")
+        assertRefused("{\"a\": \"tab\there\"}", "ASCII")
+        assertRefused(#"{"\#u{212A}": 1}"#, "ASCII")
+        assertRefused(#"{"o": {"k\n": 1}}"#, "o: a key holds")
+        assertRefused("{\"\(String(repeating: "k", count: 129))\": 1}", "longer than 128")
+        XCTAssertNoThrow(try parse("{\"\(String(repeating: "k", count: 128))\": 1}").get())
+        // A string's length is its bytes: "\r\n" is two, not one Character.
+        let fields = try parse(#"{"a": "\r\n\r\n"}"#).get()
+        XCTAssertThrowsError(try fields.string("a", maxLength: 3, multiline: true)) { XCTAssertTrue("\($0)".contains("longer than 3")) }
     }
 }
