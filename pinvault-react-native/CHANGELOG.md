@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.13.0 — 2026-12-03
 
-Security review 2026-12-02. Needs the core release that carries
-`BridgeSecurityFile` (the one after 2.12.1).
+Security review 2026-12-02. Needs the 2.13.0 core (`BridgeSecurityFile`).
 
 - **The default Config API is the native file's first block, not the first one
   JS sends.** Blocks are registered in the file's order, so a changed bundle can

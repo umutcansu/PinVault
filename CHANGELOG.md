@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.13.0 — 2026-12-03 — start from a security file; security review of the file reader, the server's backup pins and the bridges
 
 ### Start from a security file (Android and iOS libraries, sample apps)
 

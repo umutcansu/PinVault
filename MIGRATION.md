@@ -4,7 +4,36 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Next release (unreleased): starting from a security file
+## Upgrading from 2.12.1 to 2.13.0
+
+**Native apps (Android, iOS):** nothing changes for apps that build their config
+in code, except that `ConfigApiBlock.Builder.clientCertHosts` now refuses user
+info (`https://user:1@host/`). New: an app can start from a security file.
+
+**React Native / Flutter apps: check three things before upgrading.**
+
+1. The native security file is now judged by the library first, in debug builds
+   too. It must be strict JSON (no repeated key, comment or trailing comma) in
+   plain ASCII; `url` / `enrollmentUrl` / `renewalUrl` are
+   `https://host[:port][/path]` with no user info, query or fragment;
+   `maxClientCertLifetimeDays` is at most 825; `clientCertHosts`,
+   `requireCaTrust` and `wantPinsFor` are not empty lists; `staticPins` and
+   `configApis` are not in one file. A file that breaks a rule stops the start
+   with the JSON path.
+2. Strings from JS / Dart must be ASCII, except the device alias, the unlock
+   prompt's texts and a fetch body. Percent-encode a `PinVault.fetch` URL that
+   holds other characters.
+3. The default Config API (the one `applyTo` and the bridge's networking use) is
+   the FIRST block of the native file, whatever order JS / Dart sends them in.
+   If your app relied on the order of `configApis` in JS / Dart, put the blocks
+   in that order in the file.
+
+The server refuses two more things when a host is added from a URL: a backup pin
+that is the pin of a certificate authority the server trusts (422
+`backup_is_ca`), and a `backupPin` / `expectedLeafPin` that is present but not a
+non-empty string (400 `invalid_field`).
+
+### Starting from a security file
 
 Nothing changes for apps that build their config in code. To move one to the
 file:
