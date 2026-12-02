@@ -29,6 +29,7 @@ const { SampleApp } = require('../lib/sampleApp');
 const fresh = require('../lib/freshHost');
 const env = require('../lib/env');
 const lab = require('../lib/signingLab');
+const { SIGNING_NOTICE } = require('../lib/dashboard');
 
 const recoveryDisplay = () => `RECOVERY_PUBLIC_KEYS="$(cat ${lab.REL_KEYS}/${lab.KEYS.recovery}.pub)"`;
 
@@ -326,7 +327,7 @@ test('Sunucu+Web+Mobil: anahtar seti (telefonun güvendiği imza anahtarları) �
       await dashboard.reload();
       await dashboard.openSigning('default-tls');
       const state = await dashboard.regenerateState();
-      await dashboard.snapRange('.tab-bar', '#content > .notice-warn', '"Anahtarı Yenile" devre dışı: set etkin');
+      await dashboard.snapRange('.tab-bar', SIGNING_NOTICE, '"Anahtarı Yenile" devre dışı: set etkin');
       const api = await fresh.api('/api/v1/signing-key/regenerate', { method: 'POST' });
       await attachText(
         testInfo,

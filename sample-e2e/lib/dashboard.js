@@ -4,6 +4,9 @@
 const { expect } = require('@playwright/test');
 const { testDeviceUid } = require('./device');
 
+/** The signing page's warning box (e.g. "Regenerate" blocked while a key set is active). */
+const SIGNING_NOTICE = ':is(#content, #config-api-tab-content) > .notice-warn';
+
 /**
  * Playwright ek adındaki son noktadan sonrasını dosya uzantısı sayar
  * ("…example.com pinleri" → ".com-pinleri"). Noktaları benzer bir
@@ -799,7 +802,9 @@ class Dashboard {
   async regenerateState() {
     const button = this.page.locator('[data-action="regenerateSigningKey"]').first();
     await expect(button).toBeVisible({ timeout: 20_000 });
-    const notice = this.page.locator('#content > .notice-warn').first();
+    // The signing page draws inside the Config API page's tab body (#config-api-tab-content)
+    // when opened from there, into #content when opened from the side menu.
+    const notice = this.page.locator(SIGNING_NOTICE).first();
     return {
       disabled: await button.isDisabled(),
       title: (await button.getAttribute('title')) || '',
@@ -1764,4 +1769,4 @@ class Dashboard {
   }
 }
 
-module.exports = { Dashboard, attachmentName };
+module.exports = { Dashboard, attachmentName, SIGNING_NOTICE };
