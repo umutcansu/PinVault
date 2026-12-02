@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+Security review 2026-12-02. Needs the core release that carries
+`BridgeSecurityFile` (the one after 2.12.1).
+
+- **The default Config API is the native file's first block, not the first one
+  Dart sends.** Blocks are registered in the file's order, so a changed bundle can
+  no longer make another block's signed config (and, with
+  `require.managedTrustRoots`, its trust roots) judge the app's requests by
+  reordering `configApis`.
+- **A fixed value is the file's own value.** In a release build the signing keys,
+  the block id and the vault file keys handed to the library are the file's
+  strings, never Dart's copy; comparisons are exact on bytes. On iOS a key
+  spelled with a look-alike character (U+212A for `K`) used to compare equal,
+  reach the library, change its trust-anchor fingerprint and reset the replay
+  watermarks.
+- **Breaking: the native security file is judged by the library first**, in debug
+  builds too: strict JSON (a repeated key, a comment, a trailing comma or content
+  was read differently by Android's and iOS's JSON libraries), printable ASCII
+  only, `https://host[:port][/path]` for `url` / `enrollmentUrl` / `renewalUrl`
+  (no user info, query, fragment, backslash or percent escape), host rules for
+  `requireCaTrust` / `wantPinsFor` / `ios.resolve`, no empty `clientCertHosts` /
+  `requireCaTrust` / `wantPinsFor`, pin format and host rules for bootstrap and
+  static pins, `maxClientCertLifetimeDays` at most 825, `staticPins` and
+  `configApis` not in one file. The error names the file and the JSON path.
+- **Breaking: Dart input is strict JSON and ASCII**, whatever the platform's JSON
+  library tolerates. Only the device alias, the unlock prompt's texts and a fetch
+  request's body may hold other characters; a `PinVault.fetch` URL with one must
+  be percent-encoded by the app. Object keys are at most 128 characters.
+- iOS: a release build is one where the bridge OR the library was compiled
+  without `DEBUG`; the file is read from the top of the app bundle only (not a
+  `.lproj` copy). Each start logs the file's SHA-256.
+- Not changed: a relaxation the native file states (`allowUnsigned`,
+  `allowUnpinnedConfigApi`) still needs no further acknowledgement in a release
+  build, unlike a native app started from the same file.
+
 ## 2.12.1 — 2026-11-18
 
 No Flutter changes. Follows the 2.12.1 core, whose only change is on the

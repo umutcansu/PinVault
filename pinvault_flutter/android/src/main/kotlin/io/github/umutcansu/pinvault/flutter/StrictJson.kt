@@ -1,5 +1,6 @@
 package io.github.umutcansu.pinvault.flutter
 
+import io.github.umutcansu.pinvault.internal.BridgeSecurityFile
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -16,6 +17,16 @@ class BridgeInputException(message: String) : IllegalArgumentException(message)
  * String, Boolean, Number, null); then [Fields] reads an object key by key and
  * refuses every key it did not read ([Fields.finish]). Nothing is silently
  * ignored and nothing is coerced (a "1" is not a number, a 1 is not a boolean).
+ *
+ * The text is judged by the library's own strict parser first
+ * ([BridgeSecurityFile.jsonProblem]): on a device `org.json` is Android's,
+ * which takes a key given twice (the last one wins), comments, single quotes
+ * and trailing content, while these tests run on the stricter Maven
+ * `org.json` — without that check the verdict would depend on where it runs
+ * (review 2026-12-02, B3). String values are printable ASCII unless the field
+ * is free text ([Fields.string] `freeText`), so a comparison with the native
+ * security file, a trim or a scan for `..` sees the same characters on every
+ * platform.
  */
 internal object StrictJson {
 
@@ -27,6 +38,11 @@ internal object StrictJson {
         // Before the parser: org.json's tokener recurses once per level, and a
         // StackOverflowError is no Exception the bridge would catch.
         if (nestingDepth(json) > MAX_DEPTH + 1) throw BridgeInputException("$path: nested too deeply")
+        // Values may hold any character here (free text); Fields refuses non-ASCII per field.
+        BridgeSecurityFile.jsonProblem(json, asciiOnly = false, maxChars = maxChars)?.let {
+            // The one verdict this reader words itself (below), kept as the bridge has always said it.
+            throw BridgeInputException("$path: ${if (it == "must be a JSON object") "must be an object" else it}")
+        }
         val value = try {
             JSONTokener(json).nextValue()
         } catch (e: JSONException) {
@@ -130,13 +146,27 @@ internal class Fields(val path: String, private val map: Map<String, Any?>) {
         }
     }
 
-    fun string(key: String, maxLength: Int = 2048, allowEmpty: Boolean = false, multiline: Boolean = false): String? {
+    /**
+     * A string value. Printable ASCII only (and LF / CR where [multiline])
+     * unless [freeText]: text shown to a person or sent as a label (the
+     * device alias, prompt texts), which may hold any character but control
+     * characters. Every other string is compared with the native security
+     * file, matched against hosts or scanned for path segments, and beyond
+     * ASCII the platforms compare, trim and case-fold differently.
+     */
+    fun string(key: String, maxLength: Int = 2048, allowEmpty: Boolean = false, multiline: Boolean = false, freeText: Boolean = false): String? {
         val v = raw(key) ?: return null
         if (v !is String) throw BridgeInputException("$path.$key: must be a string")
         if (v.length > maxLength) throw BridgeInputException("$path.$key: longer than $maxLength characters")
         if (!allowEmpty && v.isEmpty()) throw BridgeInputException("$path.$key: must not be empty")
         if (v.any { badChar(it, multiline) }) throw BridgeInputException("$path.$key: control characters are not allowed")
+        if (!freeText) notAscii(v)?.let { throw BridgeInputException("$path.$key: $it") }
         return v
+    }
+
+    /** Why [v] is not printable ASCII (control characters are refused before), or null. */
+    private fun notAscii(v: String): String? = v.firstOrNull { it.code > 0x7e }?.let {
+        "must be printable ASCII (found U+${it.code.toString(16).uppercase(java.util.Locale.ROOT).padStart(4, '0')})"
     }
 
     /** Free text (a request body): any characters, bounded length. */
@@ -188,6 +218,7 @@ internal class Fields(val path: String, private val map: Map<String, Any?>) {
                 throw BridgeInputException("$path.$key[$i]: must be 1 to $maxLength characters")
             }
             if (item.any { badChar(it, multiline) }) throw BridgeInputException("$path.$key[$i]: control characters are not allowed")
+            notAscii(item)?.let { throw BridgeInputException("$path.$key[$i]: $it") }
             item
         }
     }
@@ -220,6 +251,7 @@ internal class Fields(val path: String, private val map: Map<String, Any?>) {
             if (name.isEmpty() || name.length > maxKeyLength) throw BridgeInputException("$path.$key: key '${name.take(40)}' has a bad length")
             if (value !is String) throw BridgeInputException("$path.$key.$name: must be a string")
             if (value.length > maxValueLength) throw BridgeInputException("$path.$key.$name: longer than $maxValueLength characters")
+            notAscii(value)?.let { throw BridgeInputException("$path.$key.$name: $it") }
             name to value
         }
     }

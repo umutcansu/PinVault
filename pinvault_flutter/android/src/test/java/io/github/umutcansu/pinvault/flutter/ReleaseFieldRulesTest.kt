@@ -232,7 +232,16 @@ class ReleaseFieldRulesTest {
     @Test fun `a release build never raises the client certificate lifetime past the file's`() {
         refused("""{$api,"maxClientCertLifetimeDays":3650}]}""", file(), "maxClientCertLifetimeDays", "825")
         assertEquals(30, parse("""{$api,"maxClientCertLifetimeDays":30}]}""").config.configApis.getValue("default").maxClientCertLifetimeDays)
-        parse("""{$api,"maxClientCertLifetimeDays":1000}]}""", file(""","maxClientCertLifetimeDays":1000"""))
+        // The file's own value is the cap; since 2.12 a file cannot ask for more than the library's
+        // 825 days (its reader refuses the file), so a file lowers the cap, never raises it.
+        refused("""{$api,"maxClientCertLifetimeDays":100}]}""", file(""","maxClientCertLifetimeDays":90"""), "maxClientCertLifetimeDays", "90")
+        parse("""{$api,"maxClientCertLifetimeDays":90}]}""", file(""","maxClientCertLifetimeDays":90"""))
+        try {
+            file(""","maxClientCertLifetimeDays":1000""")
+            fail("a file asking for 1000 days was accepted")
+        } catch (e: BridgeInputException) {
+            assertTrue(e.message!!, e.message!!.contains("maxClientCertLifetimeDays"))
+        }
         // The file's value applies when Dart gives none.
         assertEquals(60, parse("""{$api}]}""", file(""","maxClientCertLifetimeDays":60""")).config.configApis.getValue("default").maxClientCertLifetimeDays)
     }

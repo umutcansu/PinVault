@@ -15,6 +15,7 @@
 //     "ios": { "resolve": { "<host>": "<address>" } },
 //     "require": { "requireUnlockedDevice", "requireHardwareBackedKeys",
 //                  "managedTrustRoots", "requireUnlockedDeviceAllowFallback",
+//                  "requirePinnedReactNativeNetworking", "allowUnpinnedReactNativeNetworking" (React Native's, read for the shape),
 //                  "wipeVaultFilesOnRevocation", "requireCaTrust", "expectedBundleIds",
 //                  "expectedTeamIds", "userAuthStrength", "expiredConfigGraceSeconds",
 //                  "vaultFileMaxOfflineAgeSeconds", "expectedSignerSha256" (Android's, read for the shape) },
@@ -55,6 +56,15 @@
 // that left one out would drop its pins, attestation and token rules. A block
 // marked `"optional": true` may be left out, except where the file turns
 // managed trust roots on.
+//
+// Review 2026-12-02: the library judges the file first
+// (`BridgeSecurityFile.fileProblem`, its own strict parser and file rules on the
+// values the file holds: printable ASCII, URL shape, host lists, pins, ranges),
+// so a file means the same here as to a native app and on the other platform;
+// this reader then keeps the bridge's rules (what a block must contain, how Dart
+// may repeat a value). Every value the file fixes is handed to the library as
+// the FILE's string, never Dart's copy, and Dart values are compared with it byte
+// for byte (`BridgeText`). Config API blocks are registered in the file's order.
 //
 // Without it, a release build refuses a config with Config APIs or static
 // pins — the trust anchors would come from Dart alone — unless the app's
@@ -148,6 +158,10 @@ public struct NativeSecurity {
 
     /// Where the file came from, for messages.
     public let source: String
+    /// SHA-256 of the file's bytes (hex), for the start log.
+    public var sha256Hex = ""
+    /// The file's path on disk, for the start log (empty when parsed from text).
+    public var path = ""
     let blocks: [String: Block]
     /// The ids of ``blocks`` in the order the file declares them (for messages).
     var blockIds: [String] = []
@@ -163,27 +177,59 @@ public struct NativeSecurity {
         (bundle.object(forInfoDictionaryKey: noFileInfoKey) as? Bool) == true
     }
 
-    /// The file from `bundle`; nil when the app ships none. A broken file throws `BridgeInputError`.
-    public static func load(from bundle: Bundle = .main) throws -> NativeSecurity? {
-        guard let url = bundle.url(forResource: resourceName, withExtension: "json") else { return nil }
-        let source = "\(resourceName).json (app bundle)"
-        guard let data = try? Data(contentsOf: url) else {
-            throw BridgeInputError("native security file \(source): cannot be read")
+    /// The file from the app's main bundle; nil when the app ships none. A broken file throws
+    /// `BridgeInputError`. Read by the library (`BridgeSecurityFile.read`): only the copy at the
+    /// top of the bundle's resources (never a `.lproj` one), with a size bound.
+    public static func load() throws -> NativeSecurity? {
+        let file: BridgeSecurityFile.File?
+        do {
+            file = try BridgeSecurityFile.read()
+        } catch let e as SecurityFileError {
+            throw BridgeInputError("native security file \(e.source): \(e.message)")
         }
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw BridgeInputError("native security file \(source): not UTF-8")
-        }
-        return try parse(text, source: source)
+        guard let file else { return nil }
+        var native = try parse(bytes: file.bytes, source: file.source)
+        native.path = file.path
+        return native
+    }
+
+    /// The line logged once when a start uses the file: its source and SHA-256, so a build
+    /// pipeline can pin the file the app shipped.
+    public var startLogLine: String {
+        "native security file \(source)\(path.isEmpty ? "" : " at \(path)"), SHA-256 \(sha256Hex)"
+    }
+
+    /// The plugin target's build kind and the library's: a release build when either says so
+    /// (the stricter of the two; a target compiled without DEBUG over a debug library, or the
+    /// other way round, still runs the release rules).
+    public static func releaseBuild(bridgeRelease: Bool, coreRelease: Bool = BridgeSecurityFile.coreReleaseBuild) -> Bool {
+        bridgeRelease || coreRelease
     }
 
     public static func parse(_ text: String, source: String) throws -> NativeSecurity {
+        try parse(bytes: Array(text.utf8), source: source)
+    }
+
+    /// The file's bytes as read: judged by the library first, then read here.
+    public static func parse(bytes: [UInt8], source: String) throws -> NativeSecurity {
+        if let problem = BridgeSecurityFile.fileProblem(bytes) {
+            throw BridgeInputError("native security file \(source): \(problem)")
+        }
+        // The library took it: printable ASCII after one optional byte order mark.
+        let body = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? Array(bytes.dropFirst(3)) : bytes
+        var native = try parseChecked(String(decoding: body, as: UTF8.self), source: source)
+        native.sha256Hex = BridgeSecurityFile.fileDigest(bytes)
+        return native
+    }
+
+    private static func parseChecked(_ text: String, source: String) throws -> NativeSecurity {
         do {
             let root = try StrictJSON.parseObject(text, path: source, maxChars: maxFileChars)
             var blocks: [String: Block] = [:]
             var blockIds: [String] = []
             for b in try root.objectList("configApis", maxItems: ConfigParser.maxConfigApis) ?? [] {
                 let id = try b.requireString("id", maxLength: 128)
-                if blocks[id] != nil { throw BridgeInputError("\(b.path).id: '\(id)' is declared twice") }
+                if blockIds.contains(where: { BridgeText.same($0, id) }) { throw BridgeInputError("\(b.path).id: '\(id)' is declared twice") }
                 blockIds.append(id)
                 blocks[id] = Block(
                     bootstrapPins: try b.objectList("bootstrapPins", maxItems: ConfigParser.maxPins)?.map(ConfigParser.hostPin),
@@ -204,7 +250,7 @@ public struct NativeSecurity {
                     enrollmentUrl: try ConfigParser.httpsUrl(b, "enrollmentUrl"),
                     renewalUrl: try ConfigParser.httpsUrl(b, "renewalUrl"),
                     healthEndpoint: try ConfigParser.relEndpoint(b, "healthEndpoint", maxLength: 512),
-                    maxClientCertLifetimeDays: try b.int("maxClientCertLifetimeDays", min: 1, max: 3650),
+                    maxClientCertLifetimeDays: try b.int("maxClientCertLifetimeDays", min: 1, max: ConfigApiBlock.defaultMaxClientCertLifetimeDays),
                     wantPinsFor: try b.stringList("wantPinsFor", maxItems: 256, maxLength: 255),
                     optional: try b.bool("optional") == true
                 )
@@ -232,6 +278,10 @@ public struct NativeSecurity {
                 require.requireUnlockedDeviceAllowFallback = try r.bool("requireUnlockedDeviceAllowFallback") == true
                 // Android-only (signer digests): read for the shape, used by the Android side.
                 _ = try r.stringList("expectedSignerSha256", maxItems: 16, maxLength: 128)
+                // React Native's networking switches: read for the shape, as the libraries do (one
+                // file serves every kind of app; this reader refused what the others accept).
+                _ = try r.bool("requirePinnedReactNativeNetworking")
+                _ = try r.bool("allowUnpinnedReactNativeNetworking")
                 try r.finish()
             }
             var vaultFiles: [String: VaultFilePolicy]?
@@ -239,7 +289,7 @@ public struct NativeSecurity {
                 var map: [String: VaultFilePolicy] = [:]
                 for f in list {
                     let key = try f.requireString("key", maxLength: 128)
-                    if map[key] != nil { throw BridgeInputError("\(f.path).key: '\(key)' is declared twice") }
+                    if map.keys.contains(where: { BridgeText.same($0, key) }) { throw BridgeInputError("\(f.path).key: '\(key)' is declared twice") }
                     map[key] = VaultFilePolicy(
                         signaturePublicKey: try f.string("signaturePublicKey", maxLength: ConfigParser.keyLength, multiline: true),
                         encryption: try f.enumValue("encryption", VaultFileEncryption.self),
@@ -271,19 +321,35 @@ public struct NativeSecurity {
         }
     }
 
-    // MARK: comparison (the order of lists does not matter)
+    // MARK: lookup by bytes (a Dart id spelled with U+212A is not the file's "K" id)
 
-    static func sameKeys(_ a: [String], _ b: [String]) -> Bool {
-        Set(a.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }) == Set(b.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+    /// The block the file declares under `id` (byte for byte), with the FILE's id string.
+    func declared(_ id: String) -> (id: String, block: Block)? {
+        guard let fileId = blockIds.first(where: { BridgeText.same($0, id) }), let block = blocks[fileId] else { return nil }
+        return (fileId, block)
     }
 
-    private static func pinKey(_ p: HostPin) -> String {
-        [p.hostname.lowercased(), p.sha256.sorted().joined(separator: ","), "\(p.version)", "\(p.forceUpdate)", "\(p.mtls)",
-         p.clientCertVersion.map { "\($0)" } ?? "nil"].joined(separator: "|")
+    /// The `vaultFiles` entry for `key` (byte for byte), with the FILE's key string.
+    func vaultEntry(_ key: String) -> (key: String, policy: VaultFilePolicy)? {
+        guard let files = vaultFiles, let fileKey = files.keys.first(where: { BridgeText.same($0, key) }),
+              let policy = files[fileKey] else { return nil }
+        return (fileKey, policy)
+    }
+
+    // MARK: comparison (the order of lists does not matter; bytes, never Unicode equality)
+
+    static func sameKeys(_ a: [String], _ b: [String]) -> Bool {
+        Set(a.map { Array(BridgeText.trim($0).utf8) }) == Set(b.map { Array(BridgeText.trim($0).utf8) })
+    }
+
+    private static func pinKey(_ p: HostPin) -> [UInt8] {
+        Array(([BridgeText.lower(p.hostname)] + p.sha256.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) } + [
+            "\(p.version)", "\(p.forceUpdate)", "\(p.mtls)", p.clientCertVersion.map { "\($0)" } ?? "nil",
+        ]).joined(separator: "|").utf8)
     }
 
     static func samePins(_ a: [HostPin], _ b: [HostPin]) -> Bool {
-        a.map(pinKey).sorted() == b.map(pinKey).sorted()
+        a.map(pinKey).sorted { $0.lexicographicallyPrecedes($1) } == b.map(pinKey).sorted { $0.lexicographicallyPrecedes($1) }
     }
 
     static func sameStaticPins(_ a: CertificateConfig, _ b: CertificateConfig) -> Bool {
@@ -319,7 +385,7 @@ enum SecurityPolicy {
             }
             return js
         }
-        guard let block = native.blocks[id] else {
+        guard let block = native.declared(id)?.block else {
             throw BridgeInputError("\(path): Config API '\(id)' is not declared in the app's native security file (\(native.source))")
         }
         func fixed(_ key: String) -> BridgeInputError {
@@ -358,13 +424,20 @@ enum SecurityPolicy {
         if let n = block.signaturePublicKeys {
             if let j = js.oneKey.map({ [$0] }) ?? js.keys {
                 if !NativeSecurity.sameKeys(j, n) { throw fixed(js.oneKey != nil ? "signaturePublicKey" : "signaturePublicKeys") }
-            } else {
-                out.keys = n
             }
+            // The file's strings, never Dart's copy (review 2026-12-02): a key Dart repeats
+            // with another spelling would change the library's trust-anchor fingerprint.
+            out.oneKey = nil
+            out.keys = n
         }
         func one<T: Equatable>(_ key: String, _ n: T?, _ j: T?) throws -> T? {
             guard let n else { return j }
             if let j, j != n { throw fixed(key) }
+            return n
+        }
+        func oneText(_ key: String, _ n: String?, _ j: String?) throws -> String? {
+            guard let n else { return j }
+            if let j, !BridgeText.same(j, n) { throw fixed(key) }
             return n
         }
         func list(_ key: String, _ n: [String]?, _ j: [String]?) throws -> [String]? {
@@ -394,7 +467,7 @@ enum SecurityPolicy {
             try anchorOnly("recoveryPublicKeys", block.recoveryPublicKeys, js.recoveryKeys) { $0.isEmpty })
         out.requiredRecovery = try one("requiredRecoverySignatures", block.requiredRecoverySignatures,
             try anchorOnly("requiredRecoverySignatures", block.requiredRecoverySignatures, js.requiredRecovery) { $0 == 1 })
-        out.serverScope = try one("serverScope", block.serverScope,
+        out.serverScope = try oneText("serverScope", block.serverScope,
             try anchorOnly("serverScope", block.serverScope, js.serverScope) { _ in false })
         out.clientCaPins = try list("clientCaPins", block.clientCaPins,
             try anchorOnly("clientCaPins", block.clientCaPins, js.clientCaPins) { $0.isEmpty })

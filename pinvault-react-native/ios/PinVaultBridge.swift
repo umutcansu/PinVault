@@ -21,6 +21,7 @@ public final class PinVaultBridge: NSObject {
     private static weak var current: PinVaultBridge?
     private static let startQueue = StartQueue()
     private static var rnMaxResponseBytes = ReactNetworking.defaultMaxResponseBytes
+    private static var buildKindLogged = false
 
     private let mapper = ResultMapper(tokens: PinVaultBridge.tokens)
 
@@ -118,11 +119,19 @@ public final class PinVaultBridge: NSObject {
                 let parsed: ParsedConfig
                 var newGuard: JSEnvironmentGuard?
                 do {
-                    #if DEBUG
-                    let release = false
-                    #else
-                    let release = true
-                    #endif
+                    // This target's DEBUG or the library's: the stricter of the two.
+                    let release = PinVaultReactNetworking.releaseBuild
+                    let firstStart = Self.locked { () -> Bool in
+                        defer { Self.buildKindLogged = true }
+                        return !Self.buildKindLogged
+                    }
+                    if firstStart {
+                        NSLog("PinVault: React Native bridge starts as a %@ build", release ? "release" : "debug")
+                    }
+                    // Judged by the library first (Core/NativeSecurity.swift); its source and SHA-256
+                    // are logged so a build pipeline can pin the file the app shipped.
+                    let native = try NativeSecurity.load()
+                    if let native { NSLog("PinVault: %@", native.startLogLine) }
                     parsed = try ConfigParser.parse(
                         json, tokens: Self.tokens,
                         guardFactory: { timeout in
@@ -138,7 +147,7 @@ public final class PinVaultBridge: NSObject {
                             guard let bridge else { return }
                             bridge.emitConnectionEvent?(bridge.mapper.event(event))
                         },
-                        native: try NativeSecurity.load(),
+                        native: native,
                         release: release,
                         noFileAllowed: NativeSecurity.noFileAllowed(),
                         reactNetworkingEnabled: PinVaultReactNetworking.enabled

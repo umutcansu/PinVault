@@ -29,6 +29,12 @@ public enum ConfigFieldPolicy {
         case free = "FREE"
     }
 
+    /// The keys whose string may hold text beyond printable ASCII (review 2026-12-02): text a
+    /// person reads, never compared with the native file. Outside the config the same holds for
+    /// the unlock prompt's `title`, `subtitle`, `description`, `negativeButtonText` and a fetch's
+    /// `body`. Every other string from JS is printable ASCII (`Fields.string(freeText:)`).
+    public static let freeText: Set<String> = ["config.deviceAlias"]
+
     private static let api = "config.configApis[]"
     private static let vault = "config.vaultFiles[]"
     private static let staticPins = "config.staticPins"

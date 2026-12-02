@@ -235,10 +235,12 @@ final class ReleaseFieldRulesTests: XCTestCase {
         assertRefused(#"{\#(api),"maxClientCertLifetimeDays":3650}]}"#, native: try file(), "maxClientCertLifetimeDays", "825")
         XCTAssertEqual(try parse(#"{\#(api),"maxClientCertLifetimeDays":30}]}"#, native: try file())
                         .config.configApis["default"]?.maxClientCertLifetimeDays, 30)
-        let raised = try file(#","maxClientCertLifetimeDays":1000"#)
-        try parse(#"{\#(api),"maxClientCertLifetimeDays":1000}]}"#, native: raised)
-        XCTAssertEqual(try parse(#"{\#(api)}]}"#, native: raised).config.configApis["default"]?.maxClientCertLifetimeDays, 1000)
-        assertRefused(#"{\#(api),"maxClientCertLifetimeDays":1001}]}"#, native: raised, "maxClientCertLifetimeDays", "1000")
+        // The file may set 1…825 (the library's rule, review 2026-12-02); Dart may only lower it.
+        let shorter = try file(#","maxClientCertLifetimeDays":600"#)
+        try parse(#"{\#(api),"maxClientCertLifetimeDays":600}]}"#, native: shorter)
+        XCTAssertEqual(try parse(#"{\#(api)}]}"#, native: shorter).config.configApis["default"]?.maxClientCertLifetimeDays, 600)
+        assertRefused(#"{\#(api),"maxClientCertLifetimeDays":601}]}"#, native: shorter, "maxClientCertLifetimeDays", "600")
+        XCTAssertThrowsError(try file(#","maxClientCertLifetimeDays":1000"#), "a file cannot ask for more than 825 days")
         // A debug build takes Dart's value.
         try parse(#"{\#(api),"maxClientCertLifetimeDays":3650}]}"#, native: try file(), release: false)
     }

@@ -108,6 +108,8 @@ internal object PinnedFetch {
     fun parse(json: String): FetchRequest {
         // Base64 inflates by 4/3; leave room for the other fields.
         val f = StrictJson.parseObject(json, "request", maxChars = (MAX_REQUEST_BYTES * 4 / 3 + 64 * 1024).toInt())
+        // Printable ASCII like every non-free-text field (both platforms): the two URL parsers
+        // read non-ASCII hosts and paths differently. A caller percent-encodes them first.
         val urlText = f.requireString("url", 8192)
         val url = urlText.toHttpUrlOrNull() ?: throw BridgeInputException("request.url: not a valid URL")
         if (!url.isHttps) throw BridgeInputException("request.url: only https:// URLs go through the pinned client")

@@ -255,10 +255,12 @@ final class ReleaseFieldRulesTests: XCTestCase {
     func testAReleaseBuildNeverRaisesTheClientCertificateLifetimePastTheFiles() throws {
         assertRefused(#"{\#(api),"maxClientCertLifetimeDays":3650}]}"#, try file(), "maxClientCertLifetimeDays", "825")
         XCTAssertEqual(try parse(#"{\#(api),"maxClientCertLifetimeDays":30}]}"#, try file()).config.configApis["default"]?.maxClientCertLifetimeDays, 30)
-        let longer = try file(#","maxClientCertLifetimeDays":1000"#)
-        XCTAssertNoThrow(try parse(#"{\#(api),"maxClientCertLifetimeDays":1000}]}"#, longer))
-        XCTAssertEqual(try parse(#"{\#(api)}]}"#, longer).config.configApis["default"]?.maxClientCertLifetimeDays, 1000, "the file's value when JS gives none")
-        assertRefused(#"{\#(api),"maxClientCertLifetimeDays":1001}]}"#, longer, "maxClientCertLifetimeDays", "1000")
+        // The file may set 1…825 (the library's rule, review 2026-12-02); JS may only lower it.
+        let shorter = try file(#","maxClientCertLifetimeDays":600"#)
+        XCTAssertNoThrow(try parse(#"{\#(api),"maxClientCertLifetimeDays":600}]}"#, shorter))
+        XCTAssertEqual(try parse(#"{\#(api)}]}"#, shorter).config.configApis["default"]?.maxClientCertLifetimeDays, 600, "the file's value when JS gives none")
+        assertRefused(#"{\#(api),"maxClientCertLifetimeDays":601}]}"#, shorter, "maxClientCertLifetimeDays", "600")
+        XCTAssertThrowsError(try file(#","maxClientCertLifetimeDays":1000"#), "a file cannot ask for more than 825 days")
         XCTAssertEqual(try parse(#"{\#(api),"maxClientCertLifetimeDays":3650}]}"#, try file(), release: false)
                         .config.configApis["default"]?.maxClientCertLifetimeDays, 3650)
     }

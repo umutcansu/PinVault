@@ -101,7 +101,9 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
                             JsEnvironmentGuard(timeout) { id, op -> current?.emitGuard(id, op) }.also { newGuard = it }
                         },
                         listener = connectionListener,
-                        native = NativeSecurity.load(app),
+                        // Logged once per start with its digest (review 2026-12-02, R9): an AAR can ship the
+                        // asset when the app does not, and the digest is how a build pipeline checks it.
+                        native = NativeSecurity.load(app)?.also { android.util.Log.i("PinVault", it.startLogLine()) },
                         release = NativeSecurity.isReleaseBuild(app),
                         noFileAllowed = NativeSecurity.noFileAllowed(app),
                     )

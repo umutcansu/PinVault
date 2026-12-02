@@ -4,7 +4,19 @@
 // `finish()` refuses every key nobody read. Nothing is coerced: a "1" is not a
 // number, a 1 is not a boolean (JSONSerialization hands both out as NSNumber;
 // the CFBoolean type id tells them apart).
+//
+// Review 2026-12-02: JSONSerialization is not strict (it keeps the first of two
+// equal keys, takes a trailing comma), so the library's own parser judges the
+// text first (`BridgeSecurityFile.jsonProblem`), on the device as in the tests.
+// String fields are printable ASCII unless the caller marks one as free text
+// (`freeText:`, text shown to a person: a device alias, prompt texts): Swift
+// compares, trims and counts text beyond ASCII differently from the other
+// platform (U+212A KELVIN SIGN == "K", a "/" with a combining mark is one
+// Character), so one value could mean two things. Lengths are UTF-16 units, as
+// on the other platform; comparisons, trims and scans run on the bytes
+// (`BridgeText`).
 import Foundation
+import PinVault
 
 /// A refusal of bridge input; the message names the path (`config.configApis[0].url`).
 public struct BridgeInputError: Error, CustomStringConvertible, Equatable {
@@ -19,8 +31,14 @@ public enum StrictJSON {
 
     public static func parseObject(_ json: String, path: String, maxChars: Int = maxInputChars) throws -> Fields {
         if json.utf16.count > maxChars { throw BridgeInputError("\(path): larger than \(maxChars) characters") }
-        // Before the parser, as on Android: refuse deep nesting without letting a parser recurse into it.
+        // Before any parser, as on Android: refuse deep nesting without letting a parser recurse into it.
         if nestingDepth(json) > maxDepth + 1 { throw BridgeInputError("\(path): nested too deeply") }
+        // Then the library's strict parser: duplicate keys, trailing commas, comments, bad
+        // escapes, content after the value; keys ASCII (≤ 128). A UTF-16 unit is at most 3 UTF-8 bytes.
+        let maxBytes = maxChars.multipliedReportingOverflow(by: 3).overflow ? Int.max : maxChars * 3
+        if let problem = BridgeSecurityFile.jsonProblem(json, asciiOnly: false, maxBytes: maxBytes) {
+            throw BridgeInputError("\(path): \(problem)")
+        }
         let value: Any
         do {
             value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: [])
@@ -107,23 +125,39 @@ public final class Fields {
         (c.value < 0x20 || c.value == 0x7f) && !(multiline && (c == "\n" || c == "\r"))
     }
 
-    public func string(_ key: String, maxLength: Int = 2048, allowEmpty: Bool = false, multiline: Bool = false) throws -> String? {
+    /// Why `s` is refused as a field value, nil when it is not: printable ASCII
+    /// (LF / CR too where `multiline`), or with `freeText` anything but control characters.
+    private static func problem(_ s: String, multiline: Bool, freeText: Bool) -> String? {
+        if !freeText && s.unicodeScalars.contains(where: { $0.value > 0x7e }) {
+            return "only printable ASCII is allowed"
+        }
+        if s.unicodeScalars.contains(where: { badChar($0, multiline: multiline) }) {
+            return "control characters are not allowed"
+        }
+        return nil
+    }
+
+    /// `freeText`: text shown to a person (a device alias, prompt texts), the only
+    /// strings that may hold characters beyond printable ASCII.
+    public func string(_ key: String, maxLength: Int = 2048, allowEmpty: Bool = false, multiline: Bool = false,
+                       freeText: Bool = false) throws -> String? {
         guard let v = raw(key) else { return nil }
         guard let s = v as? String else { throw BridgeInputError("\(path).\(key): must be a string") }
-        if s.count > maxLength { throw BridgeInputError("\(path).\(key): longer than \(maxLength) characters") }
+        if s.utf16.count > maxLength { throw BridgeInputError("\(path).\(key): longer than \(maxLength) characters") }
         if !allowEmpty && s.isEmpty { throw BridgeInputError("\(path).\(key): must not be empty") }
-        if s.unicodeScalars.contains(where: { Fields.badChar($0, multiline: multiline) }) {
-            throw BridgeInputError("\(path).\(key): control characters are not allowed")
+        if let problem = Fields.problem(s, multiline: multiline, freeText: freeText) {
+            throw BridgeInputError("\(path).\(key): \(problem)")
         }
         return s
     }
 
-    public func requireString(_ key: String, maxLength: Int = 2048) throws -> String {
-        guard let s = try string(key, maxLength: maxLength) else { throw BridgeInputError("\(path).\(key): required") }
+    public func requireString(_ key: String, maxLength: Int = 2048, freeText: Bool = false) throws -> String {
+        guard let s = try string(key, maxLength: maxLength, freeText: freeText) else { throw BridgeInputError("\(path).\(key): required") }
         return s
     }
 
-    /// Free text (a request body): any characters, bounded length.
+    /// Free text (a request body): any characters, bounded length (the content of
+    /// a request, never compared with anything).
     public func text(_ key: String, maxLength: Int) throws -> String? {
         guard let v = raw(key) else { return nil }
         guard let s = v as? String else { throw BridgeInputError("\(path).\(key): must be a string") }
@@ -142,8 +176,11 @@ public final class Fields {
         guard !StrictJSON.isBool(v), let n = v as? NSNumber else { throw BridgeInputError("\(path).\(key): must be a number") }
         let d = n.doubleValue
         if d != d.rounded() { throw BridgeInputError("\(path).\(key): must be a whole number") }
-        if d < Double(min) || d > Double(max) { throw BridgeInputError("\(path).\(key): must be between \(min) and \(max)") }
-        return Int64(d)
+        // Exact, for any `max`: `Int64(d)` traps at 2^63, which `Double(Int64.max)` rounds up to.
+        guard let exact = Int64(exactly: d), exact >= min, exact <= max else {
+            throw BridgeInputError("\(path).\(key): must be between \(min) and \(max)")
+        }
+        return exact
     }
 
     public func int(_ key: String, min: Int, max: Int) throws -> Int? {
@@ -164,11 +201,11 @@ public final class Fields {
         if list.count > maxItems { throw BridgeInputError("\(path).\(key): more than \(maxItems) items") }
         return try list.enumerated().map { i, item in
             guard let s = item as? String else { throw BridgeInputError("\(path).\(key)[\(i)]: must be a string") }
-            if s.isEmpty || s.count > maxLength {
+            if s.isEmpty || s.utf16.count > maxLength {
                 throw BridgeInputError("\(path).\(key)[\(i)]: must be 1 to \(maxLength) characters")
             }
-            if s.unicodeScalars.contains(where: { Fields.badChar($0, multiline: multiline) }) {
-                throw BridgeInputError("\(path).\(key)[\(i)]: control characters are not allowed")
+            if let problem = Fields.problem(s, multiline: multiline, freeText: false) {
+                throw BridgeInputError("\(path).\(key)[\(i)]: \(problem)")
             }
             return s
         }
@@ -197,11 +234,15 @@ public final class Fields {
         if o.count > maxItems { throw BridgeInputError("\(path).\(key): more than \(maxItems) entries") }
         var out: [String: String] = [:]
         for (name, value) in o {
-            if name.isEmpty || name.count > maxKeyLength {
+            if name.isEmpty || name.utf16.count > maxKeyLength {
                 throw BridgeInputError("\(path).\(key): key '\(name.prefix(40))' has a bad length")
             }
             guard let s = value as? String else { throw BridgeInputError("\(path).\(key).\(name): must be a string") }
-            if s.count > maxValueLength { throw BridgeInputError("\(path).\(key).\(name): longer than \(maxValueLength) characters") }
+            if s.utf16.count > maxValueLength { throw BridgeInputError("\(path).\(key).\(name): longer than \(maxValueLength) characters") }
+            // Keys are ASCII by the strict parser; values are not free text either.
+            if let problem = Fields.problem(s, multiline: false, freeText: false) {
+                throw BridgeInputError("\(path).\(key).\(name): \(problem)")
+            }
             out[name] = s
         }
         return out
@@ -215,4 +256,46 @@ public final class Fields {
         }
         return e
     }
+}
+
+/// Comparisons, trims and case folding on the bytes of ASCII text: never
+/// Swift's Unicode-aware `==`, `trimmingCharacters` or `lowercased()`, which
+/// make U+212A KELVIN SIGN equal to "K" (review 2026-12-02).
+public enum BridgeText {
+    /// The same bytes.
+    public static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+    /// The same bytes, or both nil.
+    public static func same(_ a: String?, _ b: String?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case (let a?, let b?): return same(a, b)
+        default: return false
+        }
+    }
+
+    /// A-Z folded to a-z, every other byte as it is.
+    public static func lower(_ s: String) -> String {
+        String(decoding: s.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 + 0x20 : $0 }, as: UTF8.self)
+    }
+
+    /// `s` without leading and trailing space, tab, LF and CR.
+    public static func trim(_ s: String) -> String {
+        let bytes = Array(s.utf8)
+        let isSpace: (UInt8) -> Bool = { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        guard let first = bytes.firstIndex(where: { !isSpace($0) }), let last = bytes.lastIndex(where: { !isSpace($0) }) else { return "" }
+        return String(decoding: bytes[first...last], as: UTF8.self)
+    }
+
+    /// Whether `s` contains `part`, byte for byte.
+    public static func contains(_ s: String, _ part: String) -> Bool {
+        let h = Array(s.utf8), n = Array(part.utf8)
+        if n.isEmpty { return true }
+        if n.count > h.count { return false }
+        for i in 0...(h.count - n.count) where h[i..<(i + n.count)].elementsEqual(n) { return true }
+        return false
+    }
+
+    /// Whether `s` starts with `prefix`, byte for byte.
+    public static func hasPrefix(_ s: String, _ prefix: String) -> Bool { s.utf8.starts(with: prefix.utf8) }
 }

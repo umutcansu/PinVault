@@ -76,7 +76,15 @@ internal object ConfigParser {
                     "An app that accepts Dart-only anchors says so in its manifest: meta-data ${NativeSecurity.NO_FILE_META_DATA}=true"
             )
         }
-        val sentIds = configApis?.map { addConfigApi(builder, it, native, release) }.orEmpty()
+        // Read every block first, register them after in the native file's order (review 2026-12-02,
+        // B1): the first block registered is the library's default one — `applyTo` and
+        // `PinVault.fetch` use it — so Dart code sending `[B, A]` must not make B the default.
+        // Blocks the file does not declare (none get past SecurityPolicy) follow in Dart order.
+        val sent = configApis?.map { addConfigApi(builder, it, native, release) }.orEmpty()
+        val sentIds = sent.map { it.first }
+        val fileOrder = native?.blocks?.keys?.withIndex()?.associate { (i, id) -> id to i }.orEmpty()
+        sent.withIndex().sortedWith(compareBy({ fileOrder[it.value.first] ?: Int.MAX_VALUE }, { it.index }))
+            .forEach { it.value.second() }
         vaultFiles?.forEach { addVaultFile(builder, it, tokens, native, release) }
         SecurityPolicy.staticPins("config.staticPins", staticPins, native)?.let { builder.staticPins(it) }
         // The rules above judge the blocks the config SENDS. A bundle that leaves a declared
@@ -105,7 +113,8 @@ internal object ConfigParser {
         root.int("maxRetryCount", 0, 10)?.let { builder.maxRetryCount(it) }
         root.long("updateIntervalHours", 1, 24L * 30)?.let { builder.updateIntervalHours(it) }
         root.long("updateIntervalMinutes", 15, 60L * 24 * 30)?.let { builder.updateIntervalMinutes(it) }
-        root.string("deviceAlias", 128)?.let { builder.deviceAlias(it) }
+        // A label the server shows: free text (StrictJson's ASCII rule does not apply).
+        root.string("deviceAlias", 128, freeText = true)?.let { builder.deviceAlias(it) }
         root.obj("expiredConfigGrace")?.let { d ->
             val (amount, unit) = duration(d)
             val ms = unit.toMillis(amount)
@@ -145,7 +154,7 @@ internal object ConfigParser {
         if (dartTrustRoots || nativeRequire.managedTrustRoots) builder.managedTrustRoots()
         val signers = root.stringList("expectedSignerSha256", 16, 128)
         nativeRequire.expectedSignerSha256?.let { fixed ->
-            if (signers != null && !NativeSecurity.sameKeys(signers.map(String::lowercase), fixed.map(String::lowercase))) {
+            if (signers != null && !NativeSecurity.sameHosts(signers, fixed)) {
                 throw BridgeInputException("config.expectedSignerSha256: differs from the app's native security file (${native?.source}); the native value is fixed")
             }
         }
@@ -261,9 +270,14 @@ internal object ConfigParser {
         return config
     }
 
-    /** Adds one `configApis[]` entry to [builder]; returns its id. */
-    private fun addConfigApi(builder: PinVaultConfig.Builder, b: Fields, native: NativeSecurity?, release: Boolean): String {
-        val id = b.requireString("id", 128)
+    /**
+     * Reads and checks one `configApis[]` entry; returns its id and what adds it
+     * to [builder] — run by [parse] in the native file's order.
+     */
+    private fun addConfigApi(builder: PinVaultConfig.Builder, b: Fields, native: NativeSecurity?, release: Boolean): Pair<String, () -> Unit> {
+        val dartId = b.requireString("id", 128)
+        // The file's own id string when it declares the block (the lookup is exact on the characters).
+        val id = native?.blocks?.keys?.firstOrNull { it == dartId } ?: dartId
         val url = httpsUrl(b, "url") ?: throw BridgeInputException("${b.path}.url: required")
         // Read everything before the builder runs, so a refusal names the JSON path.
         val bootstrapPins = b.objList("bootstrapPins", MAX_PINS)?.map(::hostPin)
@@ -351,7 +365,7 @@ internal object ConfigParser {
                 "(${native?.source}); declare tokenHosts for Config API '$id' there")
         }
         val tokenHosts = nativeBlock?.tokenHosts?.also { n ->
-            if (dartTokenHosts != null && !NativeSecurity.sameKeys(dartTokenHosts.map(String::lowercase), n.map(String::lowercase))) fixed("tokenHosts")
+            if (dartTokenHosts != null && !NativeSecurity.sameHosts(dartTokenHosts, n)) fixed("tokenHosts")
         } ?: dartTokenHosts
         // Who gets the device's identity is the file's call in a release build: Dart cannot
         // add a host the file does not name.
@@ -360,7 +374,7 @@ internal object ConfigParser {
                 "(${native?.source}); declare clientCertHosts for Config API '$id' there")
         }
         val certHosts = nativeBlock?.clientCertHosts?.also { n ->
-            if (clientCertHosts != null && !NativeSecurity.sameKeys(clientCertHosts.map(String::lowercase), n.map(String::lowercase))) fixed("clientCertHosts")
+            if (clientCertHosts != null && !NativeSecurity.sameHosts(clientCertHosts, n)) fixed("clientCertHosts")
         } ?: clientCertHosts
 
         // With managed trust roots a host WITHOUT a pin entry is accepted through the platform CAs
@@ -374,7 +388,7 @@ internal object ConfigParser {
                 "list would be trusted through the roots instead of its pins)")
         }
         val pinsFor = nativeBlock?.wantPinsFor?.also { n ->
-            if (wantPinsFor != null && !NativeSecurity.sameKeys(wantPinsFor.map(String::lowercase), n.map(String::lowercase))) fixed("wantPinsFor")
+            if (wantPinsFor != null && !NativeSecurity.sameHosts(wantPinsFor, n)) fixed("wantPinsFor")
         } ?: wantPinsFor
 
         // The trust anchors and relaxations: the native security file decides, Dart only repeats.
@@ -387,7 +401,7 @@ internal object ConfigParser {
             native, release,
         )
 
-        builder.configApi(id, blockUrl) {
+        return id to { builder.configApi(id, blockUrl) {
             sec.bootstrapPins?.let { this.bootstrapPins(it) }
             configEndpoint?.let { this.configEndpoint(it) }
             fixedHealthEndpoint?.let { this.healthEndpoint(it) }
@@ -418,12 +432,13 @@ internal object ConfigParser {
             attestationInterval?.let { this.attestationInterval(it.first, it.second) }
             tokenHosts?.let { this.tokenHosts(it) }
             if (proof) this.proofOfPossession()
-        }
-        return id
+        } }
     }
 
     private fun addVaultFile(builder: PinVaultConfig.Builder, f: Fields, tokens: VaultTokenStore, native: NativeSecurity?, release: Boolean) {
-        val key = f.requireString("key", 128)
+        val dartKey = f.requireString("key", 128)
+        // The file's own key string when it declares the file (the lookup is exact on the characters).
+        val key = native?.vaultFiles?.keys?.firstOrNull { it == dartKey } ?: dartKey
         // The same rule as the library's (the key names the stored copy's file).
         if (!VAULT_KEY.matches(key) || key.all { it == '.' }) {
             throw BridgeInputException("${f.path}.key: must match [A-Za-z0-9._-]{1,64} and not be only dots")
@@ -468,7 +483,9 @@ internal object ConfigParser {
             }
             return dartValue
         }
-        val signatureKey = fromEntry("signaturePublicKey", declared?.signaturePublicKey, dartSignatureKey) { a, b -> a.trim() == b.trim() }
+        val signatureKey = fromEntry("signaturePublicKey", declared?.signaturePublicKey, dartSignatureKey) { a, b ->
+            NativeSecurity.asciiTrim(a) == NativeSecurity.asciiTrim(b)
+        }
         val encryption = fromEntry("encryption", declared?.encryption, dartEncryption)
         val userAuth = fromEntry("userAuth", declared?.userAuth, dartUserAuth)
         // Which Config API serves the file, its path there and how the device shows it may download
@@ -527,11 +544,12 @@ internal object ConfigParser {
     /** `unlockFile` prompt texts + the content encoding. */
     fun unlockPrompt(json: String): Pair<VaultFileUnlockPrompt, String> {
         val p = StrictJson.parseObject(json, "prompt", maxChars = 16 * 1024)
+        // Texts shown to the person: free text (StrictJson's ASCII rule does not apply).
         val prompt = VaultFileUnlockPrompt(
-            title = p.requireString("title", 256),
-            subtitle = p.string("subtitle", 256),
-            description = p.string("description", 1024),
-            negativeButtonText = p.string("negativeButtonText", 64) ?: "Cancel",
+            title = p.string("title", 256, freeText = true) ?: throw BridgeInputException("prompt.title: required"),
+            subtitle = p.string("subtitle", 256, freeText = true),
+            description = p.string("description", 1024, freeText = true),
+            negativeButtonText = p.string("negativeButtonText", 64, freeText = true) ?: "Cancel",
         )
         val encoding = ResultMapper.checkEncoding(p.string("encoding", 16) ?: ResultMapper.UTF8)
         p.finish()

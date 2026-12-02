@@ -18,6 +18,7 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
     private static let lock = NSLock()
     private static var startedInProcess = false
     private static var dartGuard: DartEnvironmentGuard?
+    private static var buildKindLogged = false
     private static let startQueue = StartQueue()
 
     /// Every engine the plugin is registered with (a background engine has its
@@ -443,11 +444,23 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                 let parsed: ParsedConfig
                 var newGuard: DartEnvironmentGuard?
                 do {
+                    // This target's DEBUG or the library's: the stricter of the two (review 2026-12-02).
                     #if DEBUG
-                    let release = false
+                    let release = NativeSecurity.releaseBuild(bridgeRelease: false)
                     #else
-                    let release = true
+                    let release = NativeSecurity.releaseBuild(bridgeRelease: true)
                     #endif
+                    let firstStart = Self.locked { () -> Bool in
+                        defer { Self.buildKindLogged = true }
+                        return !Self.buildKindLogged
+                    }
+                    if firstStart {
+                        NSLog("PinVault: Flutter plugin starts as a %@ build", release ? "release" : "debug")
+                    }
+                    // Judged by the library first (Core/NativeSecurity.swift); its source and SHA-256
+                    // are logged so a build pipeline can pin the file the app shipped.
+                    let native = try NativeSecurity.load()
+                    if let native { NSLog("PinVault: %@", native.startLogLine) }
                     parsed = try ConfigParser.parse(
                         json, tokens: Self.tokens,
                         guardFactory: { timeout in
@@ -461,7 +474,7 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                         listener: { event in
                             Self.emitConnectionEvent(event)
                         },
-                        native: try NativeSecurity.load(),
+                        native: native,
                         release: release,
                         noFileAllowed: NativeSecurity.noFileAllowed()
                     )

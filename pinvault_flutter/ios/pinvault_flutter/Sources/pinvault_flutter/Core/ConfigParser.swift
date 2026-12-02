@@ -55,9 +55,17 @@ public enum ConfigParser {
             )
         }
         var sentIds = Set<String>()
+        var pending: [PendingConfigApi] = []
         for api in configApis ?? [] {
-            sentIds.insert(try addConfigApi(builder, api, native: native, release: release))
+            let block = try readConfigApi(api, native: native, release: release)
+            sentIds.insert(block.id)
+            pending.append(block)
         }
+        // The library's default block is the first one registered (applyTo, PinVault.fetch use it).
+        // With a native file the blocks go in the FILE's order, so Dart cannot choose it by sending
+        // [B, A] (review 2026-12-02); blocks the file does not declare (a debug build only) follow
+        // in Dart's order.
+        for block in orderedByFile(pending, native: native) { block.register(builder) }
         for file in vaultFiles ?? [] { try addVaultFile(builder, file, tokens, native: native, release: release) }
         if let pins = try SecurityPolicy.staticPins(path: "config.staticPins", js: jsStaticPins, native: native) {
             builder.staticPins(pins)
@@ -91,7 +99,8 @@ public enum ConfigParser {
         if let v = try root.int("maxRetryCount", min: 0, max: 10) { builder.maxRetryCount(v) }
         if let v = try root.int64("updateIntervalHours", min: 1, max: 24 * 30) { builder.updateIntervalHours(v) }
         if let v = try root.int64("updateIntervalMinutes", min: 15, max: 60 * 24 * 30) { builder.updateIntervalMinutes(v) }
-        if let v = try root.string("deviceAlias", maxLength: 128) { builder.deviceAlias(v) }
+        // Free text: a name a person gave the device, shown on the server's panel.
+        if let v = try root.string("deviceAlias", maxLength: 128, freeText: true) { builder.deviceAlias(v) }
         if let d = try root.object("expiredConfigGrace") {
             let (a, u) = try duration(d)
             let ms = millis(a, u)
@@ -198,8 +207,9 @@ public enum ConfigParser {
     /// takes it only from the file, so an OTA bundle cannot send the app's connections elsewhere.
     static func applyResolve(_ given: [String: String]?, native: NativeSecurity?, release: Bool,
                              to builder: PinVaultConfig.Builder) throws {
-        let lowered: ([String: String]) -> [String: String] = { map in
-            Dictionary(map.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
+        // Byte for byte, host names folded A-Z only (never a Unicode-aware comparison).
+        let lowered: ([String: String]) -> [[UInt8]] = { map in
+            map.map { Array("\(BridgeText.lower($0.key))\u{0}\($0.value)".utf8) }.sorted { $0.lexicographicallyPrecedes($1) }
         }
         var map = given
         if let native {
@@ -251,7 +261,7 @@ public enum ConfigParser {
 
     static func httpsUrl(_ f: Fields, _ key: String) throws -> String? {
         guard let url = try f.string(key, maxLength: 2048) else { return nil }
-        guard url.hasPrefix("https://") else { throw BridgeInputError("\(f.path).\(key): must be an https:// URL") }
+        guard BridgeText.hasPrefix(url, "https://") else { throw BridgeInputError("\(f.path).\(key): must be an https:// URL") }
         return url
     }
 
@@ -266,9 +276,11 @@ public enum ConfigParser {
     static func relEndpoint(_ f: Fields, _ key: String, maxLength: Int) throws -> String? {
         guard let v = try f.string(key, maxLength: maxLength) else { return nil }
         // Whitespace around it, a backslash anywhere (parsers read it as `/`) or a
-        // `scheme:` prefix: an absolute URL however its slashes are written.
-        if v != v.trimmingCharacters(in: .whitespacesAndNewlines) || v.contains("\\") || v.contains("://") || v.hasPrefix("/")
-            || v.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) != nil {
+        // `scheme:` prefix: an absolute URL however its slashes are written. On the
+        // bytes (the value is ASCII): a `/` followed by a combining mark is one Swift
+        // Character, which `contains` / `split` would not see (review 2026-12-02).
+        if !BridgeText.same(v, BridgeText.trim(v)) || BridgeText.contains(v, "\\") || BridgeText.contains(v, "://")
+            || BridgeText.hasPrefix(v, "/") || hasSchemePrefix(v) {
             throw BridgeInputError("\(f.path).\(key): must be a relative path, not an absolute URL")
         }
         if hasParentSegment(v) {
@@ -277,11 +289,39 @@ public enum ConfigParser {
         return v
     }
 
+    /// `^[A-Za-z][A-Za-z0-9+.-]*:` on the bytes.
+    static func hasSchemePrefix(_ v: String) -> Bool {
+        let bytes = Array(v.utf8)
+        let alpha: (UInt8) -> Bool = { ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) }
+        guard let first = bytes.first, alpha(first) else { return false }
+        for c in bytes.dropFirst() {
+            if c == UInt8(ascii: ":") { return true }
+            if !(alpha(c) || (c >= 0x30 && c <= 0x39) || c == UInt8(ascii: "+") || c == UInt8(ascii: ".") || c == UInt8(ascii: "-")) { return false }
+        }
+        return false
+    }
+
     /// True when the path of `endpoint` has a `..` segment, written plainly or as `%2e` (URL parsers read both).
+    /// Scanned on the bytes, never on Swift Characters.
     static func hasParentSegment(_ endpoint: String) -> Bool {
-        let path = endpoint.prefix { $0 != "?" && $0 != "#" }
-        return path.split(separator: "/", omittingEmptySubsequences: false)
-            .contains { $0.replacingOccurrences(of: "%2e", with: ".", options: .caseInsensitive) == ".." }
+        let path = endpoint.utf8.prefix { $0 != UInt8(ascii: "?") && $0 != UInt8(ascii: "#") }
+        return path.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).contains { segment in
+            // `.` or `%2e` (any case), twice.
+            var bytes = Array(segment)
+            var dots = 0
+            while !bytes.isEmpty {
+                if bytes[0] == UInt8(ascii: ".") {
+                    bytes.removeFirst()
+                } else if bytes.count >= 3, bytes[0] == UInt8(ascii: "%"), bytes[1] == UInt8(ascii: "2"),
+                          bytes[2] == UInt8(ascii: "e") || bytes[2] == UInt8(ascii: "E") {
+                    bytes.removeFirst(3)
+                } else {
+                    return false
+                }
+                dots += 1
+            }
+            return dots == 2
+        }
     }
 
     public static func hostPin(_ p: Fields) throws -> HostPin {
@@ -316,10 +356,33 @@ public enum ConfigParser {
         return config
     }
 
+    /// One `configApis[]` entry, read and checked; registered later (``orderedByFile(_:native:)``).
+    struct PendingConfigApi {
+        /// The block's id: the native file's own string where the file declares it.
+        let id: String
+        let register: (PinVaultConfig.Builder) -> Void
+    }
+
+    /// `blocks` in the native file's order (undeclared ones after, in the order given).
+    static func orderedByFile(_ blocks: [PendingConfigApi], native: NativeSecurity?) -> [PendingConfigApi] {
+        guard let native else { return blocks }
+        let rank: (PendingConfigApi) -> Int = { block in
+            native.blockIds.firstIndex(where: { BridgeText.same($0, block.id) }) ?? native.blockIds.count
+        }
+        // Stable: equal ranks (undeclared blocks) keep their order.
+        return blocks.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
     /// Adds one `configApis[]` entry to `builder`; returns its id.
     @discardableResult
     static func addConfigApi(_ builder: PinVaultConfig.Builder, _ b: Fields, native: NativeSecurity?, release: Bool) throws -> String {
-        let id = try b.requireString("id", maxLength: 128)
+        let block = try readConfigApi(b, native: native, release: release)
+        block.register(builder)
+        return block.id
+    }
+
+    static func readConfigApi(_ b: Fields, native: NativeSecurity?, release: Bool) throws -> PendingConfigApi {
+        let jsId = try b.requireString("id", maxLength: 128)
         guard let url = try httpsUrl(b, "url") else { throw BridgeInputError("\(b.path).url: required") }
         let bootstrapPins = try b.objectList("bootstrapPins", maxItems: maxPins)?.map(hostPin)
         let configEndpoint = try relEndpoint(b, "configEndpoint", maxLength: 512)
@@ -355,13 +418,16 @@ public enum ConfigParser {
         try b.finish()
 
         // Where the block talks to and who gets its token and identity: fixed where the file says.
-        let nativeBlock = native?.blocks[id]
+        // A declared block goes to the library under the FILE's id string.
+        let declared = native?.declared(jsId)
+        let id = declared?.id ?? jsId
+        let nativeBlock = declared?.block
         func fixed(_ key: String) -> BridgeInputError {
             BridgeInputError("\(b.path).\(key): differs from the app's native security file (\(native?.source ?? "")); the native value is fixed")
         }
         var blockUrl = url
         if let n = nativeBlock?.url {
-            if n != url { throw fixed("url") }
+            if !BridgeText.same(n, url) { throw fixed("url") }
             blockUrl = n
         }
         if nativeBlock?.attestation == true && jsAttestation == false {
@@ -372,7 +438,7 @@ public enum ConfigParser {
             throw BridgeInputError("\(b.path).proofOfPossession: the app's native security file turns it on; Dart cannot turn it off")
         }
         let proof = jsProof == true || nativeBlock?.proofOfPossession == true
-        let lower: ([String]) -> [String] = { $0.map { $0.lowercased() } }
+        let lower: ([String]) -> [String] = { $0.map(BridgeText.lower) }
         // Who gets the device's token is the file's call in a release build, like the identity
         // below: the library's default is the block's own Config API only, so a tokenHosts from
         // Dart would ADD hosts that receive the token.
@@ -387,12 +453,12 @@ public enum ConfigParser {
         }
         var fixedEnrollmentUrl = enrollmentUrl
         if let n = nativeBlock?.enrollmentUrl {
-            if let j = enrollmentUrl, j != n { throw fixed("enrollmentUrl") }
+            if let j = enrollmentUrl, !BridgeText.same(j, n) { throw fixed("enrollmentUrl") }
             fixedEnrollmentUrl = n
         }
         var fixedRenewalUrl = renewalUrl
         if let n = nativeBlock?.renewalUrl {
-            if let j = renewalUrl, j != n { throw fixed("renewalUrl") }
+            if let j = renewalUrl, !BridgeText.same(j, n) { throw fixed("renewalUrl") }
             fixedRenewalUrl = n
         }
         // The device's identity goes to the enrollment and renewal addresses as well as to url:
@@ -419,13 +485,13 @@ public enum ConfigParser {
         }
         // The health check decides whether a new config stays: an answer that is not "ok"
         // rolls it back. A release build takes the path from the file (or the default).
-        if release, let nativeBlock, let healthEndpoint, healthEndpoint != nativeBlock.healthEndpoint {
+        if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
             throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
                 + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
         }
         var fixedHealthEndpoint = healthEndpoint
         if let n = nativeBlock?.healthEndpoint {
-            if let j = healthEndpoint, j != n { throw fixed("healthEndpoint") }
+            if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
             fixedHealthEndpoint = n
         }
         // The longest identity the block accepts: Dart may lower it, a release build never raises it
@@ -465,7 +531,7 @@ public enum ConfigParser {
             native: native, release: release
         )
 
-        builder.configApi(id, url: blockUrl) { api in
+        let register: (PinVaultConfig.Builder) -> Void = { builder in builder.configApi(id, url: blockUrl) { api in
             if let v = sec.bootstrapPins { api.bootstrapPins(v) }
             if let configEndpoint { api.configEndpoint(configEndpoint) }
             if let fixedHealthEndpoint { api.healthEndpoint(fixedHealthEndpoint) }
@@ -496,13 +562,14 @@ public enum ConfigParser {
             if let (amount, unit) = attestationInterval { api.attestationInterval(amount, unit) }
             if let tokenHosts { api.tokenHosts(tokenHosts) }
             if proof { api.proofOfPossession() }
-        }
-        return id
+        } }
+        return PendingConfigApi(id: id, register: register)
     }
 
+    /// `release` has no default on purpose: a caller that forgets it must not get the debug rules.
     static func addVaultFile(_ builder: PinVaultConfig.Builder, _ f: Fields, _ tokens: VaultTokenStore, native: NativeSecurity?,
-                             release: Bool = false) throws {
-        let key = try f.requireString("key", maxLength: 128)
+                             release: Bool) throws {
+        let jsKey = try f.requireString("key", maxLength: 128)
         let jsEndpoint = try relEndpoint(f, "endpoint", maxLength: 512)
         let jsSignatureKey = try f.string("signaturePublicKey", maxLength: keyLength, multiline: true)
         let updateWithPins = try f.bool("updateWithPins")
@@ -516,6 +583,8 @@ public enum ConfigParser {
         try f.finish()
         var offlineAge = maxOfflineAge
 
+        // A declared file goes to the library under the FILE's key string.
+        let key = native?.vaultEntry(jsKey)?.key ?? jsKey
         if release, let native, native.vaultFiles == nil {
             // A release build with a native file takes a vault file's signature key, encryption and
             // screen lock from it: without a vaultFiles section the bundle would choose them (review 2026-11-12).
@@ -524,8 +593,8 @@ public enum ConfigParser {
         }
         // A file the native security file names: what its entry gives is the value.
         var declared: NativeSecurity.VaultFilePolicy?
-        if let files = native?.vaultFiles {
-            guard let entry = files[key] else {
+        if native?.vaultFiles != nil {
+            guard let entry = native?.vaultEntry(jsKey)?.policy else {
                 throw BridgeInputError("\(f.path): vault file '\(key)' is not declared in the app's native security file (\(native?.source ?? ""))")
             }
             declared = entry
@@ -550,8 +619,9 @@ public enum ConfigParser {
             }
             return jsValue
         }
-        let trimmed: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let signatureKey = try fromEntry("signaturePublicKey", declared?.signaturePublicKey, jsSignatureKey) { trimmed($0) == trimmed($1) }
+        let signatureKey = try fromEntry("signaturePublicKey", declared?.signaturePublicKey, jsSignatureKey) {
+            BridgeText.same(BridgeText.trim($0), BridgeText.trim($1))
+        }
         let encryption = try fromEntry("encryption", declared?.encryption, jsEncryption) { $0 == $1 }
         let userAuth = try fromEntry("userAuth", declared?.userAuth, jsUserAuth) { $0 == $1 }
         // Which Config API serves the file, its path there and how the device shows it may download
@@ -560,7 +630,11 @@ public enum ConfigParser {
             if let entryValue, let jsValue, jsValue != entryValue { throw fixed(field) }
             return entryValue ?? jsValue
         }
-        guard let endpoint = try fixedByEntry("endpoint", declared?.endpoint, jsEndpoint) else {
+        func fixedTextByEntry(_ field: String, _ entryValue: String?, _ jsValue: String?) throws -> String? {
+            if let entryValue, let jsValue, !BridgeText.same(jsValue, entryValue) { throw fixed(field) }
+            return entryValue ?? jsValue
+        }
+        guard let endpoint = try fixedTextByEntry("endpoint", declared?.endpoint, jsEndpoint) else {
             throw BridgeInputError("\(f.path).endpoint: required")
         }
         // The block that serves the file also vouches for it (a file without its own signature key is
@@ -569,12 +643,13 @@ public enum ConfigParser {
         // absent value resolves to); Dart may repeat that, or name the only block the file declares,
         // but never pick another one (review 2026-11-17).
         if entryOnly, let native, declared?.configApi == nil, let jsConfigApi,
-           native.blocks.count > 1, jsConfigApi != ConfigApiBlock.defaultId {
+           native.blocks.count > 1, !BridgeText.same(jsConfigApi, ConfigApiBlock.defaultId) {
             throw BridgeInputError("\(f.path).configApi: the app's native security file (\(native.source)) does not give configApi for "
                 + "vault file '\(key)' and declares more than one Config API, and a release build takes it only from there "
                 + "(absent = '\(ConfigApiBlock.defaultId)'); declare it in that file's vaultFiles entry")
         }
-        let configApi = try fixedByEntry("configApi", declared?.configApi, jsConfigApi)
+        // The file's id string where the file declares that block.
+        let configApi = try fixedTextByEntry("configApi", declared?.configApi, jsConfigApi).map { native?.declared($0)?.id ?? $0 }
         let policy = try fixedByEntry("accessPolicy", declared?.accessPolicy, jsPolicy)
         if let max = declared?.maxOfflineAgeMs, maxOfflineAge == nil {
             offlineAge = (max, .milliseconds)
@@ -582,7 +657,7 @@ public enum ConfigParser {
         let forceWipe = declared?.wipeWhenStale == true
         // The tighter of the file's own cap and the config-wide one: a per-file value
         // overrides the config's, so it must not escape the config-wide cap either.
-        let cap = [native?.vaultFiles?[key]?.maxOfflineAgeMs, native?.require.vaultFileMaxOfflineAgeMs].compactMap { $0 }.min()
+        let cap = [declared?.maxOfflineAgeMs, native?.require.vaultFileMaxOfflineAgeMs].compactMap { $0 }.min()
         if let cap, let (a, u) = maxOfflineAge {
             let ms = millis(a, u)
             // 0 = no limit: longer than any.
@@ -615,10 +690,11 @@ public enum ConfigParser {
     public static func unlockPrompt(_ json: String) throws -> (VaultFileUnlockPrompt, String) {
         let p = try StrictJSON.parseObject(json, path: "prompt", maxChars: 16 * 1024)
         let prompt = VaultFileUnlockPrompt(
-            title: try p.requireString("title", maxLength: 256),
-            subtitle: try p.string("subtitle", maxLength: 256),
-            description: try p.string("description", maxLength: 1024),
-            negativeButtonText: try p.string("negativeButtonText", maxLength: 64) ?? "Cancel"
+            // Free text: shown to the person on the Face ID / passcode prompt.
+            title: try p.requireString("title", maxLength: 256, freeText: true),
+            subtitle: try p.string("subtitle", maxLength: 256, freeText: true),
+            description: try p.string("description", maxLength: 1024, freeText: true),
+            negativeButtonText: try p.string("negativeButtonText", maxLength: 64, freeText: true) ?? "Cancel"
         )
         let encoding = try ResultMapper.checkEncoding(try p.string("encoding", maxLength: 16) ?? ResultMapper.utf8)
         try p.finish()

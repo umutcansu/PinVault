@@ -16,13 +16,16 @@ public final class PinVaultReactNetworking: NSObject {
 
     /// A release build of the app: no plain http / ws through React Native's
     /// networking (Core/ReactNetworking.swift, Android's rule). The same
-    /// `#if DEBUG` as `PinVaultBridge.start`.
+    /// decision as `PinVaultBridge.start`: this target compiled without `DEBUG`
+    /// OR the PinVault library says it is a release build — the stricter of the
+    /// two, so the bridge and the library never disagree (review 2026-12-02).
     @objc public static var releaseBuild: Bool {
         #if DEBUG
-        return false
+        let bridgeRelease = false
         #else
-        return true
+        let bridgeRelease = true
         #endif
+        return NativeSecurity.releaseBuild(bridgeRelease: bridgeRelease)
     }
 
     /// https; in a release build also plain http, which ``prepare`` fails.

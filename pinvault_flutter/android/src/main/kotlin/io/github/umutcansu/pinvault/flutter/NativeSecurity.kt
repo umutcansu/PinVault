@@ -2,6 +2,7 @@ package io.github.umutcansu.pinvault.flutter
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import io.github.umutcansu.pinvault.internal.BridgeSecurityFile
 import io.github.umutcansu.pinvault.model.CertificateConfig
 import io.github.umutcansu.pinvault.model.HostPin
 import io.github.umutcansu.pinvault.model.UserAuth
@@ -100,6 +101,16 @@ import java.io.IOException
  * the three relaxations stay refused from Dart then. Debug builds take
  * everything as before. Whatever the file says, a release build caps
  * `expiredConfigGrace` at [MAX_RELEASE_GRACE_MS].
+ *
+ * The file is judged by the library's own reader first
+ * ([BridgeSecurityFile.fileProblem], review 2026-12-02): strict UTF-8 and
+ * JSON, printable ASCII, the URL shape, host lists, pins, `ios.resolve`,
+ * `staticPins` with `configApis` — one file, one verdict on every platform.
+ * What a file must contain stays this bridge's rule ([SecurityPolicy]). Where
+ * the file fixes a value, the value handed to the library is the file's own
+ * string, never Dart's copy of it, and Dart values are compared with it exactly
+ * (ASCII only: [Fields.string]). Blocks are registered in the file's order
+ * ([ConfigParser.parse]), so the default block is the file's first.
  */
 internal class NativeSecurity(
     /** Where the file came from, for messages. */
@@ -109,7 +120,12 @@ internal class NativeSecurity(
     val require: Require = Require(),
     /** Null when the file has no `vaultFiles` section. */
     val vaultFiles: Map<String, VaultFilePolicy>? = null,
+    /** SHA-256 (hex) of the file's bytes, for the start log ([startLogLine]). */
+    val sha256: String? = null,
 ) {
+
+    /** The one info line a start with this file logs: which file, by digest, so a build pipeline can pin it. */
+    fun startLogLine(): String = "PinVault: native security file $source, SHA-256 $sha256"
 
     /** The `require` section: protections Dart cannot switch off. */
     class Require(
@@ -202,15 +218,26 @@ internal class NativeSecurity(
 
         /** The file from the app's assets; null when the app ships none. A broken file throws [BridgeInputException]. */
         fun load(context: Context): NativeSecurity? {
-            val text = try {
-                context.assets.open(ASSET_NAME).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val source = "assets/$ASSET_NAME"
+            val bytes = try {
+                context.assets.open(ASSET_NAME).use { input ->
+                    // Bounded: one byte past the limit is enough for the library to refuse it.
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (out.size() <= MAX_FILE_CHARS) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                    out.toByteArray()
+                }
             } catch (_: FileNotFoundException) {
                 return null
             } catch (e: IOException) {
                 // There, but unreadable: fail closed.
-                throw BridgeInputException("native security file assets/$ASSET_NAME: cannot be read (${e.javaClass.simpleName})")
+                throw BridgeInputException("native security file $source: cannot be read (${e.javaClass.simpleName})")
             }
-            return parse(text, "assets/$ASSET_NAME")
+            return parse(bytes, source)
         }
 
         /** True when the app's manifest says it starts without a native security file in release. */
@@ -226,7 +253,22 @@ internal class NativeSecurity(
         fun isReleaseBuild(context: Context): Boolean =
             (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0
 
-        fun parse(text: String, source: String): NativeSecurity {
+        /** [text] as the file's UTF-8 bytes ([parse]). */
+        fun parse(text: String, source: String): NativeSecurity = parse(text.toByteArray(Charsets.UTF_8), source)
+
+        /**
+         * The file's [bytes]: refused when the library's reader refuses them
+         * ([BridgeSecurityFile.fileProblem]: invalid UTF-8 included), only then
+         * read by this bridge's own model, which adds what a file must contain.
+         */
+        fun parse(bytes: ByteArray, source: String): NativeSecurity {
+            BridgeSecurityFile.fileProblem(bytes)?.let { throw BridgeInputException("native security file $source: $it") }
+            // Valid UTF-8 by now. One byte order mark is allowed (the library's reader skips it); org.json does not skip it.
+            val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+            return parseText(text, source, BridgeSecurityFile.fileDigest(bytes))
+        }
+
+        private fun parseText(text: String, source: String, sha256: String): NativeSecurity {
             val root = try {
                 StrictJson.parseObject(text, source, maxChars = MAX_FILE_CHARS)
             } catch (e: BridgeInputException) {
@@ -256,7 +298,8 @@ internal class NativeSecurity(
                         enrollmentUrl = httpsOnly(b, "enrollmentUrl"),
                         renewalUrl = httpsOnly(b, "renewalUrl"),
                         healthEndpoint = ConfigParser.relEndpoint(b, "healthEndpoint", 512),
-                        maxClientCertLifetimeDays = b.int("maxClientCertLifetimeDays", 1, 3650),
+                        // The library's cap (its reader refuses more already).
+                        maxClientCertLifetimeDays = b.int("maxClientCertLifetimeDays", 1, 825),
                         wantPinsFor = b.stringList("wantPinsFor", 256, 255),
                         optional = b.bool("optional") == true,
                     )
@@ -285,6 +328,10 @@ internal class NativeSecurity(
                         // iOS-only (bundle and team ids): read for the shape, used by the iOS side.
                         r.stringList("expectedBundleIds", 16, 255)
                         r.stringList("expectedTeamIds", 16, 32)
+                        // React Native's networking (one file for every bridge): read for the shape, as the
+                        // libraries do — refusing them refused a file every other reader accepts (B10).
+                        r.bool("requirePinnedReactNativeNetworking")
+                        r.bool("allowUnpinnedReactNativeNetworking")
                         r.finish()
                     }
                 } ?: Require()
@@ -311,7 +358,7 @@ internal class NativeSecurity(
                 if (blocks.isEmpty() && staticPins == null) {
                     throw BridgeInputException("$source: declares neither configApis nor staticPins")
                 }
-                return NativeSecurity(source, blocks, staticPins, require, vaultFiles)
+                return NativeSecurity(source, blocks, staticPins, require, vaultFiles, sha256)
             } catch (e: BridgeInputException) {
                 val message = e.message ?: ""
                 throw BridgeInputException(if (message.startsWith("native security file")) message else "native security file $message")
@@ -322,11 +369,23 @@ internal class NativeSecurity(
         }
 
         // ── Comparison (order of lists does not matter) ─────────────────────
+        // Exact on the characters: both sides are printable ASCII (the library's reader for the
+        // file, Fields for Dart), and only ASCII is trimmed or case-folded — Kotlin's own trim()
+        // and lowercase() are Unicode-aware (U+212A KELVIN SIGN lower-cases to 'k').
 
-        fun sameKeys(a: List<String>, b: List<String>): Boolean = a.map(String::trim).toSet() == b.map(String::trim).toSet()
+        /** [s] without leading and trailing space, TAB, CR, LF (PEM keys may carry line breaks). */
+        fun asciiTrim(s: String): String = s.trim { it == ' ' || it == '\t' || it == '\r' || it == '\n' }
+
+        /** [s] with A-Z folded to a-z and nothing else changed. */
+        fun asciiLower(s: String): String = buildString(s.length) { s.forEach { append(if (it in 'A'..'Z') it + 32 else it) } }
+
+        fun sameKeys(a: List<String>, b: List<String>): Boolean = a.map(::asciiTrim).toSet() == b.map(::asciiTrim).toSet()
+
+        /** [sameKeys] for host names and digests, which compare without case. */
+        fun sameHosts(a: List<String>, b: List<String>): Boolean = sameKeys(a.map(::asciiLower), b.map(::asciiLower))
 
         private fun pinKey(p: HostPin) =
-            listOf(p.hostname.lowercase(), p.sha256.sorted().joinToString(","), p.version, p.forceUpdate, p.mtls, p.clientCertVersion)
+            listOf(asciiLower(p.hostname), p.sha256.sorted().joinToString(","), p.version, p.forceUpdate, p.mtls, p.clientCertVersion)
                 .joinToString("|")
 
         fun samePins(a: List<HostPin>, b: List<HostPin>): Boolean = a.map(::pinKey).sorted() == b.map(::pinKey).sorted()
@@ -398,15 +457,18 @@ internal object SecurityPolicy {
             if (js.bootstrapPins != null && !NativeSecurity.samePins(js.bootstrapPins, n)) fixed("bootstrapPins")
         } ?: js.bootstrapPins
 
-        val oneKey = js.oneKey
+        // The file's keys when it gives them, never Dart's copy (review 2026-12-02, B2): a copy that
+        // compares equal but is written differently would change the library's trust-anchor
+        // fingerprint, and a changed fingerprint resets the replay watermarks.
+        var oneKey = js.oneKey
         var keys = js.keys
         block.signaturePublicKeys?.let { n ->
             val jsKeys = js.oneKey?.let { listOf(it) } ?: js.keys
-            if (jsKeys == null) {
-                keys = n
-            } else if (!NativeSecurity.sameKeys(jsKeys, n)) {
+            if (jsKeys != null && !NativeSecurity.sameKeys(jsKeys, n)) {
                 fixed(if (js.oneKey != null) "signaturePublicKey" else "signaturePublicKeys")
             }
+            oneKey = null
+            keys = n
         }
 
         fun <T> one(key: String, nativeValue: T?, jsValue: T?): T? {

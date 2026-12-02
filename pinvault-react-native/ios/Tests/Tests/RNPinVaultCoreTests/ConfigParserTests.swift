@@ -142,7 +142,8 @@ final class ConfigParserTests: XCTestCase {
         assertRefused(#"{"configApis":[\#(api())],"requireUnlockedDevice":1}"#, "boolean")
         assertRefused(#"{"configApis":[\#(api())],"requireCaTrust":"x"}"#, "list of strings")
         assertRefused(#"{"configApis":[\#(api())],"vaultFiles":[{"key":"k","endpoint":"e","encryption":"user_auth"}]}"#, "USER_AUTH")
-        assertRefused("[]", "must be an object")
+        // The library's strict parser judges the text first (review 2026-12-02): its wording.
+        assertRefused("[]", "must be a JSON object")
         assertRefused("{", "not valid JSON")
     }
 
