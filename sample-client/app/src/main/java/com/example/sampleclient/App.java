@@ -411,7 +411,7 @@ public class App extends Application {
     }
 
     /**
-     * Sunucu panelinin ürettiği {@code assets/pinvault_security.json} ile başlar
+     * Uygulamaya gömülü {@code assets/pinvault_security.json} ile başlar
      * (-Psample.securityFile ile derlenir). Pin'ler, imza anahtarları, adresler ve
      * kapsam yalnızca dosyadan gelir; kod yalnızca güvenle ilgisi olmayan
      * ayarları verir ({@link SecurityFileOptions}: cihaz adı, olay dinleyicisi,
@@ -929,7 +929,7 @@ public class App extends Application {
             case CUSTOM_BACKEND: return BuildConfig.CUSTOM_BASE_URL.isEmpty() ? "(custom.baseUrl boş)" : BuildConfig.CUSTOM_BASE_URL;
             case EMBEDDED_API: return "uygulama içi EmbeddedConfigApi (HTTP yok)";
             case STATIC: return "APK'ya gömülü statik pin'ler (sunucu yok)";
-            case SECURITY_FILE: return "assets/pinvault_security.json (sunucu panelinden)";
+            case SECURITY_FILE: return "assets/pinvault_security.json (uygulamaya gömülü güvenlik dosyası)";
             default: return CONFIG_BASE_URL;
         }
     }

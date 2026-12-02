@@ -22,7 +22,7 @@ enum AppSettings {
         case embeddedApi = "EMBEDDED_API"
         /// Sunucusuz: uygulamaya gömülü statik pin'ler.
         case staticPins = "STATIC"
-        /// Sunucu panelinin ürettiği pinvault_security.json ile (uygulama paketinde):
+        /// Uygulama paketindeki pinvault_security.json ile:
         /// pin'ler, imza anahtarları ve adresler yalnızca dosyadan gelir.
         case securityFile = "SECURITY_FILE"
 

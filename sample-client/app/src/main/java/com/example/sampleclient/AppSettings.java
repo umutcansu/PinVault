@@ -31,7 +31,7 @@ public final class AppSettings {
         /** Sunucusuz: APK'ya gömülü statik pin'ler. */
         STATIC,
         /**
-         * Sunucu panelinin ürettiği assets/pinvault_security.json ile: pin'ler,
+         * Uygulamaya gömülü assets/pinvault_security.json ile: pin'ler,
          * imza anahtarları ve adresler yalnızca dosyadan gelir (PinVault.init(context, options)).
          */
         SECURITY_FILE;

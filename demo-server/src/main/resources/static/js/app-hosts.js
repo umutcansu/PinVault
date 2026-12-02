@@ -1478,6 +1478,9 @@ async function createHostGenerate() {
       body: JSON.stringify({ hostname })
     });
     if (!res.ok) { const err = await res.json(); toast(err.error || t('error'), 'error'); btn.disabled = false; btn.textContent = t('create'); return; }
+    // Read the answer even when it is not needed: a response nobody reads can keep
+    // the request open in Chromium, and the next step then waits on it.
+    await res.json().catch(() => null);
     // 202: waiting for approval (apiFetch said so) — no host to open yet.
     if (res.status === 202) { btn.disabled = false; btn.textContent = t('create'); return; }
 

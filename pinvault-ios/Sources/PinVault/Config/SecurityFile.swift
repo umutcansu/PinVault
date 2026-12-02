@@ -3,7 +3,7 @@ import Foundation
 // Starting from the app's security file (`pinvault_security.json`), the second
 // way to configure the library next to the code builders.
 //
-// The file is the one the server panel generates and the React Native /
+// The file is in the format the React Native /
 // Flutter bridges read as their "native security file" (README "Native
 // security file"): same keys, same limits, same strictness. It is a resource
 // of the app bundle, so the code signature seals it. In this mode the file is
@@ -158,7 +158,7 @@ extension PinVaultConfig {
         guard let url = bundle.url(forResource: "pinvault_security", withExtension: "json") else {
             throw SecurityFileError(
                 source: source,
-                message: "not in the app bundle; add the file the server panel generates to the app target, or configure " +
+                message: "not in the app bundle; add pinvault_security.json (the bridges' native security file format) to the app target, or configure " +
                     "PinVault in code and call start(config:)"
             )
         }

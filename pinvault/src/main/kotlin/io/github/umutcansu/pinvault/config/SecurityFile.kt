@@ -26,8 +26,8 @@ import java.util.concurrent.TimeUnit
  * The app's security file → [PinVaultConfig], for `PinVault.init(context)`.
  *
  * The file is the one the React Native / Flutter bridges read as their native
- * security file (`pinvault-react-native` README "Native security file"): the
- * server panel writes one file that native apps and bridges alike can ship.
+ * security file (`pinvault-react-native` README "Native security file"): one
+ * file that native apps and bridges alike can ship.
  * The schema and its limits are the bridges' (`NativeSecurity.parse`); the
  * mapping is the one a bridge release build applies to an app that sends
  * exactly what the file declares. Every value goes through the library's own
@@ -100,7 +100,7 @@ internal object SecurityFile {
             openAsset(context).use { readBounded(it) }
         } catch (e: FileNotFoundException) {
             throw SecurityFileException(
-                "$SOURCE: not found. Ship the file the server panel generates in src/main/assets/, " +
+                "$SOURCE: not found. Ship pinvault_security.json (the bridges' native security file format) in src/main/assets/, " +
                     "or configure PinVault in code with PinVault.init(context, config)", e
             )
         } catch (e: SecurityFileException) {

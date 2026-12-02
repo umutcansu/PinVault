@@ -96,8 +96,8 @@ val releaseKeyAlias = releaseSetting("sample.release.keyAlias", "SAMPLE_RELEASE_
 val releaseKeyPassword = releaseSetting("sample.release.keyPassword", "SAMPLE_RELEASE_KEY_PASSWORD")
 val releaseSigningReady = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { it != null }
 
-// -Psample.securityFile=<yol>: sunucu panelinin ürettiği pinvault_security.json
-// (Kurulum Sihirbazı → Uygulama dosyası) APK'nın assets klasörüne girer; Ayarlar'daki
+// -Psample.securityFile=<yol>: pinvault_security.json (React Native README'sindeki
+// "Native security file" biçimi) APK'nın assets klasörüne girer; Ayarlar'daki
 // "dosyadan" modu PinVault'u kodda tek bir pin ya da anahtar yazmadan, yalnızca bu
 // dosyayla başlatır (PinVault.init(context, options)). Verilmezse assets boş kalır.
 val securityFileSource: File? = providers.gradleProperty("sample.securityFile").orNull

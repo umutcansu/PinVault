@@ -285,8 +285,8 @@ object PinVault {
 
     /**
      * Initializes the library from the app's security file,
-     * `assets/pinvault_security.json` (suspend version): the file the server
-     * panel generates, sealed by the APK signature. Every trust anchor — pins,
+     * `assets/pinvault_security.json` (suspend version), written in the format
+     * of the bridges' native security file and sealed by the APK signature. Every trust anchor — pins,
      * signing keys, URLs, hosts, scopes, relaxations, the `require`
      * protections — comes from the file; the app's code gives none.
      *

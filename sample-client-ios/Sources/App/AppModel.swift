@@ -280,8 +280,8 @@ final class AppModel: ObservableObject {
         launch(gen, config, nil)
     }
 
-    /// Sunucu panelinin ürettiği `pinvault_security.json` ile başlar (uygulama paketinde;
-    /// derlemede SAMPLE_SECURITY_FILE ile konur). Pin'ler, imza anahtarları, adresler ve
+    /// Uygulama paketindeki `pinvault_security.json` ile başlar (derlemede
+    /// SAMPLE_SECURITY_FILE ile konur). Pin'ler, imza anahtarları, adresler ve
     /// kapsam yalnızca dosyadan gelir; kod yalnızca güvenle ilgisi olmayan ayarları verir
     /// (`SecurityFileOptions`). Dosya yoksa ya da bozuksa başlatma reddedilen satırı söyler.
     /// mTLS bloğu dosyada `"optional": true`: kayıtlı cihazda `includeOptional` ile o da başlar.
@@ -684,7 +684,7 @@ final class AppModel: ObservableObject {
         case .embeddedApi: return "uygulama içi EmbeddedConfigApi (HTTP yok)"
         // iOS: "uygulamaya gömülü" (Android: "APK'ya gömülü").
         case .staticPins: return "uygulamaya gömülü statik pin'ler (sunucu yok)"
-        case .securityFile: return "pinvault_security.json (sunucu panelinden, uygulama paketinde)"
+        case .securityFile: return "pinvault_security.json (uygulama paketinde)"
         case .tls: return Endpoints.configBaseUrl
         }
     }
