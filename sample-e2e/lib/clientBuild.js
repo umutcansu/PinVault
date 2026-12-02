@@ -24,11 +24,14 @@ function javaHome() {
     .find((home) => fs.existsSync(home));
 }
 
-/** `${env.buildCommandFor(propsFile)}`; çıktıyı döndürür. */
-function build(propsFile) {
-  if (env.PLATFORM === 'ios') return require('./iosBuild').build(propsFile);
+/**
+ * `${env.buildCommandFor(propsFile)}`; çıktıyı döndürür. [extraArgs] Gradle'a
+ * eklenir (ör. `-Psample.securityFile=<dosya>`: APK'ya güvenlik dosyası).
+ */
+function build(propsFile, extraArgs = []) {
+  if (env.PLATFORM === 'ios') return require('./iosBuild').build(propsFile, extraArgs);
   const home = javaHome();
-  return execFileSync('./gradlew', [...env.GRADLE_BUILD, `-PsampleHostProps=${propsFile}`], {
+  return execFileSync('./gradlew', [...env.GRADLE_BUILD, `-PsampleHostProps=${propsFile}`, ...extraArgs], {
     cwd: env.CLIENT_DIR,
     encoding: 'utf8',
     timeout: 15 * 60 * 1000,
@@ -41,8 +44,8 @@ function install(device) {
   return device.installApp(env.APP_ARTIFACT);
 }
 
-function buildAndInstall(device, propsFile) {
-  const out = build(propsFile);
+function buildAndInstall(device, propsFile, extraArgs = []) {
+  const out = build(propsFile, extraArgs);
   return `${out}\n$ ${device.installCommandLabel(path.basename(env.APP_ARTIFACT))}\n${install(device)}`;
 }
 

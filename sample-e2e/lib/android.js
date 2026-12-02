@@ -253,10 +253,19 @@ class Device {
     this.typeText(value);
   }
 
-  /** Odaktaki alana yazar. Token'lar URL güvenli Base64'tür; tırnak gerekmez. */
+  /**
+   * Odaktaki alana yazar. Token'lar URL güvenli Base64'tür; tırnak gerekmez.
+   * Bağlantılar (pinvault://enroll?token=…&url=…) için `: / ? & = @` de yazılır:
+   * metin cihaz kabuğunda tek tırnak içinde gider (bu karakter kümesinde tek
+   * tırnak ya da boşluk olmadığından kaçış gerekmez).
+   */
   typeText(text) {
-    if (!/^[A-Za-z0-9_\-.]+$/.test(text)) throw new Error(`Bu karakterler adb ile yazılamaz: ${text}`);
-    this.shell(`input text ${text}`);
+    if (/^[A-Za-z0-9_\-.]+$/.test(text)) {
+      this.shell(`input text ${text}`);
+      return;
+    }
+    if (!/^[A-Za-z0-9_\-.:/?&=@]+$/.test(text)) throw new Error(`Bu karakterler adb ile yazılamaz: ${text}`);
+    this.shell(`input text '${text}'`);
   }
 
   pressBack() {

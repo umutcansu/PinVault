@@ -163,6 +163,7 @@ Mevcut 15 senaryo korunur. Numaralar dosya adı önekidir.
 - B10 Kurtarma kapısı: süresi dolmuş sertifika mTLS portuna giremez, kapıdan (TLS, sunucu CA'sına pinli) yenilenir; denetim kaydında `via: recovery`.
 - B11 Kayıt kodu ve onay: panelde politika (kod bir kez, QR'ıyla), telefon kodu girip doğrulama koduyla bekler, panelde onaylanınca kayıt kendiliğinden tamamlanır; Durdur sonrası aynı kod 401.
 - B12 Kodsuz başvuru: panelde "Kodsuz başvurular" açılır, telefon hiçbir şey girmeden başvurur, panelde aynı doğrulama koduyla görünür, onaylanınca kayıt olur.
+- B14 Elle yazılan güvenlik dosyası: kod modundaki değerlerle yazılan pinvault_security.json APK'ya girer, uygulama dosyayla Hazır olur, token bağlantıyla verilir, kayıttan sonra mTLS bloğu da başlar; "bootstrapPin" yazım hatası başlatmayı durdurur.
 - (Özel `clientCertLabel` tutarlılığı, eski B9: uçtan uca yazılmadı — bkz. 3.4.)
 
 **C. Vault (uzaktan dosya dağıtımı)** — var: 13, 14, 15. Yeni:

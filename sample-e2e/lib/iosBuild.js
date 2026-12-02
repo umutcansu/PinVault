@@ -36,8 +36,11 @@ function generateProject() {
  * Derler; çıktının özetini (props dosyası, uyarı/hata satırları, son satırlar,
  * "** BUILD SUCCEEDED **") döndürür. Tam log .local/ios-build.log'da.
  */
-function build(propsFile) {
+function build(propsFile, extraArgs = []) {
   generateProject();
+  // Android'in -Psample.securityFile=<dosya> argümanı iOS'ta SAMPLE_SECURITY_FILE olur:
+  // project.yml'deki derleme adımı dosyayı uygulama paketine koyar (imzadan önce).
+  const securityFile = (extraArgs.find((a) => a.startsWith('-Psample.securityFile=')) || '').split('=').slice(1).join('=');
   let out;
   try {
     out = execFileSync('xcodebuild', env.IOS_BUILD, {
@@ -45,7 +48,7 @@ function build(propsFile) {
       encoding: 'utf8',
       timeout: 30 * 60 * 1000,
       maxBuffer: 512 * 1024 * 1024,
-      env: { ...process.env, SAMPLE_HOST_PROPS: propsFile },
+      env: { ...process.env, SAMPLE_HOST_PROPS: propsFile, SAMPLE_SECURITY_FILE: securityFile },
     });
   } catch (e) {
     const log = `${e.stdout || ''}${e.stderr || ''}`;
