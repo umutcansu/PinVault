@@ -137,6 +137,37 @@ public class JavaCallerCompatTest {
             PinVault.INSTANCE.attestNow("api", attestStatus -> kotlin.Unit.INSTANCE);
             PinVault.INSTANCE.fetchAttestationToken("api.example.com", result -> kotlin.Unit.INSTANCE);
             String header = PinVault.INSTANCE.attestationHeaderName();
+            // Starting from the security file: the callback forms next to the
+            // config ones (a lambda only fits Function1, never a Continuation),
+            // the options builder, the static reader and its checked exception.
+            PinVault.INSTANCE.init(context, result -> kotlin.Unit.INSTANCE);
+            io.github.umutcansu.pinvault.config.SecurityFileOptions fileOptions =
+                new io.github.umutcansu.pinvault.config.SecurityFileOptions.Builder()
+                    .includeOptional("default-mtls")
+                    .includeOptional("a", "b")
+                    .deviceAlias("Front desk")
+                    .onConnectionEvent(event -> { })
+                    .environmentGuard(operation -> true)
+                    .integrityTokenProvider(requestHash -> null)
+                    .maxRetryCount(3)
+                    .updateIntervalHours(12)
+                    .updateIntervalMinutes(60)
+                    .vaultFileStorage("statement", io.github.umutcansu.pinvault.model.StorageStrategy.ENCRYPTED_FILE)
+                    .vaultFileAccessToken("statement", () -> "token")
+                    .build();
+            PinVault.INSTANCE.init(context, fileOptions, result -> kotlin.Unit.INSTANCE);
+            PinVault.INSTANCE.init(context, io.github.umutcansu.pinvault.config.SecurityFileOptions.DEFAULT, result -> kotlin.Unit.INSTANCE);
+            // The config forms keep resolving next to them.
+            io.github.umutcansu.pinvault.model.PinVaultConfig coded = builder.build();
+            PinVault.INSTANCE.init(context, coded, result -> kotlin.Unit.INSTANCE);
+            try {
+                io.github.umutcansu.pinvault.model.PinVaultConfig fromFile =
+                    io.github.umutcansu.pinvault.model.PinVaultConfig.fromSecurityFile(context);
+                io.github.umutcansu.pinvault.model.PinVaultConfig fromFileWithOptions =
+                    io.github.umutcansu.pinvault.model.PinVaultConfig.fromSecurityFile(context, fileOptions);
+            } catch (io.github.umutcansu.pinvault.config.SecurityFileException e) {
+                String why = e.getMessage();
+            }
         };
         assertNotNull(calls);
     }

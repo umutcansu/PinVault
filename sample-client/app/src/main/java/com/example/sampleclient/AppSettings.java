@@ -29,7 +29,12 @@ public final class AppSettings {
         /** Kütüphaneden HTTP çıkmaz: config uygulama içindeki {@code CertificateConfigApi}'den. */
         EMBEDDED_API,
         /** Sunucusuz: APK'ya gömülü statik pin'ler. */
-        STATIC;
+        STATIC,
+        /**
+         * Sunucu panelinin ürettiği assets/pinvault_security.json ile: pin'ler,
+         * imza anahtarları ve adresler yalnızca dosyadan gelir (PinVault.init(context, options)).
+         */
+        SECURITY_FILE;
 
         public String label() {
             switch (this) {
@@ -37,6 +42,7 @@ public final class AppSettings {
                 case CUSTOM_BACKEND: return "özel backend";
                 case EMBEDDED_API: return "gömülü API";
                 case STATIC: return "statik pin'ler";
+                case SECURITY_FILE: return "güvenlik dosyası";
                 default: return "TLS config";
             }
         }

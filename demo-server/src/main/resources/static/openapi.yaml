@@ -2387,6 +2387,25 @@ paths:
                     Fetched plans also carry `publiclyTrusted` (the chain validates against the
                     server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
                     covers the host being pinned) — information for the operator, never a refusal.
+                    It must be a second key of the SITE: the pin of the leaf served now is
+                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain
+                    `422 backup_is_ca` (`caSubject` names that CA).
+                trustIssuer:
+                  type: boolean
+                  description: >
+                    `true` names the CA choice explicitly: the backup is the issuer's pin (the
+                    same as sending neither field — the API default, kept until a major
+                    release; the dashboard always sends one of the two). With `backupPin` too
+                    → `400 backup_and_issuer`; `false` without `backupPin` → `400 backup_required`.
+                    Any value other than a JSON boolean → `400 invalid_field`.
+                expectedLeafPin:
+                  type: string
+                  description: >
+                    The leaf pin you expect, e.g. computed with openssl or from ping-remote
+                    `chainPins[0]`. When the site serves another leaf now the request is refused
+                    with `409 served_changed` (`expectedLeafPin`, `servedLeafPin` in the body)
+                    and nothing is planned. With approvals it is checked when the change is
+                    requested; the approval applies that plan without fetching again.
       responses:
         '422': { $ref: '#/components/responses/LiveCheckRejected' }
         '200':
@@ -2765,6 +2784,25 @@ paths:
                     Fetched plans also carry `publiclyTrusted` (the chain validates against the
                     server JVM's trust store) and `hostnameMatches` (the leaf's subjectAltName
                     covers the host being pinned) — information for the operator, never a refusal.
+                    It must be a second key of the SITE: the pin of the leaf served now is
+                    `422 backup_is_leaf`, the pin of any certificate above it in the served chain
+                    `422 backup_is_ca` (`caSubject` names that CA).
+                trustIssuer:
+                  type: boolean
+                  description: >
+                    `true` names the CA choice explicitly: the backup is the issuer's pin (the
+                    same as sending neither field — the API default, kept until a major
+                    release; the dashboard always sends one of the two). With `backupPin` too
+                    → `400 backup_and_issuer`; `false` without `backupPin` → `400 backup_required`.
+                    Any value other than a JSON boolean → `400 invalid_field`.
+                expectedLeafPin:
+                  type: string
+                  description: >
+                    The leaf pin you expect, e.g. computed with openssl or from ping-remote
+                    `chainPins[0]`. When the site serves another leaf now the request is refused
+                    with `409 served_changed` (`expectedLeafPin`, `servedLeafPin` in the body)
+                    and nothing is planned. With approvals it is checked when the change is
+                    requested; the approval applies that plan without fetching again.
       responses:
         '422': { $ref: '#/components/responses/LiveCheckRejected' }
         '200':

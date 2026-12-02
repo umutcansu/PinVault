@@ -24,6 +24,7 @@ struct SettingsView: View {
         ("modeCustomBackend", .customBackend, S.modeCustomBackend),
         ("modeEmbeddedApi", .embeddedApi, S.modeEmbeddedApi),
         ("modeStatic", .staticPins, S.modeStatic),
+        ("modeSecurityFile", .securityFile, S.modeSecurityFile),
     ]
 
     var body: some View {

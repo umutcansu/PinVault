@@ -23,6 +23,7 @@ import io.github.umutcansu.pinvault.api.CertificateConfigApi;
 import io.github.umutcansu.pinvault.api.ClientCertRenewalStatus;
 import io.github.umutcansu.pinvault.api.PinVaultConnectionEvent;
 import io.github.umutcansu.pinvault.api.PinVaultConnectionListener;
+import io.github.umutcansu.pinvault.config.SecurityFileOptions;
 import io.github.umutcansu.pinvault.playintegrity.PlayIntegrityVerdictProvider;
 import io.github.umutcansu.pinvault.model.ConfigApiBlock;
 import io.github.umutcansu.pinvault.model.HostPin;
@@ -292,6 +293,9 @@ public class App extends Application {
                 case STATIC:
                     startStatic(generation);
                     break;
+                case SECURITY_FILE:
+                    startFromSecurityFile(generation);
+                    break;
                 case EMBEDDED_API:
                     startEmbeddedApi(generation);
                     break;
@@ -404,6 +408,42 @@ public class App extends Application {
      */
     private static void requireCaTrustForTarget(PinVaultConfig.Builder builder) {
         if (BuildConfig.TARGET_REQUIRE_CA_TRUST) builder.requireCaTrust(TARGET_HOST);
+    }
+
+    /**
+     * Sunucu panelinin ürettiği {@code assets/pinvault_security.json} ile başlar
+     * (-Psample.securityFile ile derlenir). Pin'ler, imza anahtarları, adresler ve
+     * kapsam yalnızca dosyadan gelir; kod yalnızca güvenle ilgisi olmayan
+     * ayarları verir ({@link SecurityFileOptions}: cihaz adı, olay dinleyicisi,
+     * ortam denetimi, güncelleme aralığı). Dosya yoksa ya da bozuksa başlatma
+     * dosyanın hangi satırının reddedildiğini söyleyerek başarısız olur.
+     *
+     * <p>mTLS bloğu dosyada {@code "optional": true}: kayıt yapılana kadar
+     * başlatılmaz, kayıtlı cihazda {@code includeOptional} ile o da başlar.
+     */
+    private void startFromSecurityFile(int generation) {
+        final Context context = getApplicationContext();
+        SecurityFileOptions.Builder options = new SecurityFileOptions.Builder()
+                .deviceAlias(deviceAlias())
+                // WorkManager'ın izin verdiği en kısa periyot.
+                .updateIntervalMinutes(15L)
+                .environmentGuard(operation -> DeviceShield.allows(context, operation))
+                .onConnectionEvent(listener());
+        if (PinVault.INSTANCE.isEnrolled(this, null) && !BuildConfig.HOST_MTLS_SCOPE.isEmpty()) {
+            options.includeOptional(BuildConfig.HOST_MTLS_SCOPE);
+        }
+        // Atestasyon dosyada açıksa ("attestation": true) rapora Play Integrity kararı da
+        // eklenir; kod modundaki addPlayIntegrity ile aynı koşul (host.playIntegrityProjectNumber).
+        if (BuildConfig.HOST_ATTESTATION && !BuildConfig.HOST_PLAY_INTEGRITY_PROJECT.isEmpty()) {
+            try {
+                long project = Long.parseLong(BuildConfig.HOST_PLAY_INTEGRITY_PROJECT);
+                options.integrityVerdictProvider(new PlayIntegrityVerdictProvider(this, project));
+            } catch (NumberFormatException ignored) {
+                // Biçim derlemede denetlenir; buraya gelmez.
+            }
+        }
+        LOCKED_FILES_ACTIVE = false;
+        PinVault.INSTANCE.init(context, options.build(), initCallback(generation));
     }
 
     /** Sunucusuz: pin'ler APK'ya gömülü, hiçbir sunucuya bağlanılmaz. */
@@ -843,7 +883,17 @@ public class App extends Application {
      * yürürlükte olmayan bir config'e aitti.
      */
     private void launch(int generation, PinVaultConfig config, @Nullable CertificateConfigApi customApi) {
-        Function1<InitResult, Unit> onResult = result -> {
+        Function1<InitResult, Unit> onResult = initCallback(generation);
+        if (customApi == null) {
+            PinVault.INSTANCE.init(getApplicationContext(), config, onResult);
+        } else {
+            PinVault.INSTANCE.init(getApplicationContext(), config, customApi, onResult);
+        }
+    }
+
+    /** Başlatma sonucu: {@code generation} hâlâ güncelse durumu yazar, hazırsa periyodik güncellemeyi kurar. */
+    private Function1<InitResult, Unit> initCallback(int generation) {
+        return result -> {
             if (generation != INIT_GENERATION.get()) {
                 Log.d(TAG, "Stale init callback dropped (gen " + generation
                         + ", current " + INIT_GENERATION.get() + "): " + result);
@@ -868,11 +918,6 @@ public class App extends Application {
             }
             return Unit.INSTANCE;
         };
-        if (customApi == null) {
-            PinVault.INSTANCE.init(getApplicationContext(), config, onResult);
-        } else {
-            PinVault.INSTANCE.init(getApplicationContext(), config, customApi, onResult);
-        }
     }
 
     // ── Yardımcılar ──────────────────────────────────────────────────────────
@@ -884,6 +929,7 @@ public class App extends Application {
             case CUSTOM_BACKEND: return BuildConfig.CUSTOM_BASE_URL.isEmpty() ? "(custom.baseUrl boş)" : BuildConfig.CUSTOM_BASE_URL;
             case EMBEDDED_API: return "uygulama içi EmbeddedConfigApi (HTTP yok)";
             case STATIC: return "APK'ya gömülü statik pin'ler (sunucu yok)";
+            case SECURITY_FILE: return "assets/pinvault_security.json (sunucu panelinden)";
             default: return CONFIG_BASE_URL;
         }
     }

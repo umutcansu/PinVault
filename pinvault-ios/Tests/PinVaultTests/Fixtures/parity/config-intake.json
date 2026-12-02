@@ -1,0 +1,250 @@
+{
+  "_about": "Config intake decisions the Android library (ssl/ConfigIntakeRules.kt) and the iOS library (TLS/ConfigIntakeRules.swift) must share. Times are Unix epoch ms. window: problem is null, missing_times, issued_ahead, expired, window_too_long or expires_too_far. versions: watermark null = a host never seen; problem is null, first_too_high, downgrade or jump.",
+  "window": [
+    {
+      "name": "a signed config issued a second ago, valid for a day",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799999999000,
+      "expiresAt": 1800086400000,
+      "signed": true,
+      "problem": null
+    },
+    {
+      "name": "signed without issuedAt",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 0,
+      "expiresAt": 1800086400000,
+      "signed": true,
+      "problem": "missing_times"
+    },
+    {
+      "name": "signed without expiresAt",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799999999000,
+      "expiresAt": 0,
+      "signed": true,
+      "problem": "missing_times"
+    },
+    {
+      "name": "unsigned may leave both out",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 0,
+      "expiresAt": 0,
+      "signed": false,
+      "problem": null
+    },
+    {
+      "name": "issued exactly one hour ahead",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1800003600000,
+      "expiresAt": 1800086400000,
+      "signed": true,
+      "problem": null
+    },
+    {
+      "name": "issued one hour and a millisecond ahead",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1800003600001,
+      "expiresAt": 1800086400000,
+      "signed": true,
+      "problem": "issued_ahead"
+    },
+    {
+      "name": "expires at this very millisecond",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799913600000,
+      "expiresAt": 1800000000000,
+      "signed": true,
+      "problem": "expired"
+    },
+    {
+      "name": "expires a millisecond from now",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799913600000,
+      "expiresAt": 1800000000001,
+      "signed": true,
+      "problem": null
+    },
+    {
+      "name": "not expired by the device clock, expired by the trusted clock",
+      "now": 1800000000000,
+      "expiryNow": 1800172800000,
+      "issuedAt": 1799913600000,
+      "expiresAt": 1800086400000,
+      "signed": true,
+      "problem": "expired"
+    },
+    {
+      "name": "expired by the device clock, not by the clock expiry is judged with",
+      "now": 1800000000000,
+      "expiryNow": 1799827200000,
+      "issuedAt": 1799740800000,
+      "expiresAt": 1799913600000,
+      "signed": true,
+      "problem": null
+    },
+    {
+      "name": "a window of exactly 30 days",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799913600000,
+      "expiresAt": 1802505600000,
+      "signed": true,
+      "problem": null
+    },
+    {
+      "name": "a window of 30 days and a millisecond",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1799913600000,
+      "expiresAt": 1802505600001,
+      "signed": true,
+      "problem": "window_too_long"
+    },
+    {
+      "name": "unsigned, no issuedAt, expires 30 days and an hour from now",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 0,
+      "expiresAt": 1802595600000,
+      "signed": false,
+      "problem": null
+    },
+    {
+      "name": "unsigned, no issuedAt, expires a millisecond later than that",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 0,
+      "expiresAt": 1802595600001,
+      "signed": false,
+      "problem": "expires_too_far"
+    },
+    {
+      "name": "unsigned, no issuedAt, already expired",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 0,
+      "expiresAt": 1799999999999,
+      "signed": false,
+      "problem": "expired"
+    },
+    {
+      "name": "missing times are named before a clock ahead",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1800007200000,
+      "expiresAt": 0,
+      "signed": true,
+      "problem": "missing_times"
+    },
+    {
+      "name": "a clock ahead is named before expiry",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1800007200000,
+      "expiresAt": 1799999999999,
+      "signed": true,
+      "problem": "issued_ahead"
+    },
+    {
+      "name": "expiry is named before a window too long",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1796544000000,
+      "expiresAt": 1799999999999,
+      "signed": true,
+      "problem": "expired"
+    },
+    {
+      "name": "issued an hour ahead with a 30 day window: within the far bound",
+      "now": 1800000000000,
+      "expiryNow": 1800000000000,
+      "issuedAt": 1800003600000,
+      "expiresAt": 1802595600000,
+      "signed": true,
+      "problem": null
+    }
+  ],
+  "versions": [
+    {
+      "name": "a new host at v1",
+      "watermark": null,
+      "version": 1,
+      "problem": null
+    },
+    {
+      "name": "a new host at v0",
+      "watermark": null,
+      "version": 0,
+      "problem": null
+    },
+    {
+      "name": "a new host at the cap",
+      "watermark": null,
+      "version": 1000000,
+      "problem": null
+    },
+    {
+      "name": "a new host above the cap",
+      "watermark": null,
+      "version": 1000001,
+      "problem": "first_too_high"
+    },
+    {
+      "name": "the stored version again",
+      "watermark": 5,
+      "version": 5,
+      "problem": null
+    },
+    {
+      "name": "one below the stored version",
+      "watermark": 5,
+      "version": 4,
+      "problem": "downgrade"
+    },
+    {
+      "name": "the largest step",
+      "watermark": 5,
+      "version": 1000005,
+      "problem": null
+    },
+    {
+      "name": "one more than the largest step",
+      "watermark": 5,
+      "version": 1000006,
+      "problem": "jump"
+    },
+    {
+      "name": "a host seen at v0, at the largest step",
+      "watermark": 0,
+      "version": 1000000,
+      "problem": null
+    },
+    {
+      "name": "a host seen at v0, one above it",
+      "watermark": 0,
+      "version": 1000001,
+      "problem": "jump"
+    },
+    {
+      "name": "near the top of a 32-bit version",
+      "watermark": 2147483000,
+      "version": 2147483647,
+      "problem": null
+    },
+    {
+      "name": "from v1 to the top of a 32-bit version",
+      "watermark": 1,
+      "version": 2147483647,
+      "problem": "jump"
+    }
+  ]
+}

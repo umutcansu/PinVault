@@ -1502,7 +1502,7 @@ async function createHostFetch() {
   try {
     const res = await apiFetch('/api/v1/hosts/fetch-from-url', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(backupPin ? { url, backupPin } : { url })
+      body: JSON.stringify(backupPin ? { url, backupPin } : { url, trustIssuer: true })
     });
     if (!res.ok) { toast(reasonError(await res.json()), 'error'); btn.disabled = false; btn.textContent = t('create'); return; }
     // 202: waiting for approval (apiFetch said so) — no host to open yet.

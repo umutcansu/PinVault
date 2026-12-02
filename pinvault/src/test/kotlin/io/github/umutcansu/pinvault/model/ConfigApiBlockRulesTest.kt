@@ -37,6 +37,58 @@ class ConfigApiBlockRulesTest {
         override suspend fun fetchSignedConfig(currentVersion: Int) = SignedConfigResponse("{}", "")
     }
 
+    // ── Keys and options: one set of rules for the builder and the constructor ──
+
+    private fun constructed(
+        keys: List<String> = listOf(key),
+        required: Int = 1,
+        recovery: List<String> = emptyList(),
+        requiredRecovery: Int = 1,
+        proof: Boolean = false
+    ) = ConfigApiBlock(
+        id = "api", configUrl = "https://config.example.com/", bootstrapPins = pins,
+        signaturePublicKey = keys.firstOrNull(), signaturePublicKeys = keys, requiredSignatures = required,
+        recoveryPublicKeys = recovery, requiredRecoverySignatures = requiredRecovery, tokenProof = proof
+    )
+
+    @Test
+    fun `the constructor cannot ask for more signatures than it has keys`() {
+        assertNull(constructed().configurationError())
+        // Used to pass init and then verify nothing: two signatures of one key never come.
+        assertTrue(constructed(required = 2).configurationError()!!.contains("requiredSignatures(2)"))
+        assertTrue(constructed(required = 0).configurationError()!!.contains("requiredSignatures(0)"))
+        assertNull(constructed(keys = listOf(key, key + "B"), required = 2).configurationError())
+    }
+
+    @Test
+    fun `the constructor keeps recovery keys apart from signing keys`() {
+        val recovery = key + "R"
+        assertNull(constructed(recovery = listOf(recovery)).configurationError())
+        assertTrue(constructed(recovery = listOf(key)).configurationError()!!.contains("must not also be a signing key"))
+        assertTrue(constructed(recovery = listOf(recovery), requiredRecovery = 2).configurationError()!!.contains("requiredRecoverySignatures(2)"))
+    }
+
+    @Test
+    fun `proof of possession without attestation is refused on both paths`() {
+        assertTrue(constructed(proof = true).configurationError()!!.contains("needs attestation()"))
+        try {
+            builder().proofOfPossession().build()
+            fail("the builder refuses it too")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("needs attestation()"))
+        }
+    }
+
+    @Test
+    fun `the builder still throws on the key rules`() {
+        try {
+            builder().signaturePublicKeys(key, key + "B").requiredSignatures(3).build()
+            fail("three signatures of two keys")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("requiredSignatures(3)"))
+        }
+    }
+
     // ── https and bootstrap pins ────────────────────────────────────────
 
     @Test

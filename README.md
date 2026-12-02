@@ -319,6 +319,46 @@ Only `PinVault.fetch` and `PinVaultWebSocket` are pinned — Dart's own `HttpCli
 >   | openssl dgst -sha256 -binary | openssl base64
 > ```
 
+### Or start from a file
+
+Instead of copying pins and keys into code, write the app's security file
+`pinvault_security.json` by hand in the format of the bridges'
+[native security file](pinvault-react-native/README.md#native-security-file), using
+the values the reference server's *Setup Wizard* shows in its code step (bootstrap
+pins, signing keys, Config API URLs, scope). Mark an mTLS block used only after
+enrollment as `"optional": true`.
+
+Put it in the app — Android `src/main/assets/pinvault_security.json` (a build
+type's or flavor's own `src/<name>/assets/` for other environments), iOS a bundle
+resource of the app target — and commit it like code. The app signature seals it;
+nothing in it is secret (no API key, token, enrollment code or private key), and
+the server does not sign it. Then:
+
+```kotlin
+if (PinVault.init(context) !is InitResult.Ready) return            // Android
+```
+```swift
+guard case .ready = await PinVault.shared.start() else { return }  // iOS
+```
+
+Pins, signing keys, URLs, scope and the `require` protections come only from the
+file. Code may add only what is not a trust anchor, through `SecurityFileOptions`
+(device alias, event listener, environment guard, integrity providers, update
+interval, vault storage / token sources, and `includeOptional(…)` for an optional
+block). A missing or broken file fails the start with the JSON path it refused;
+there is no fallback. A file that relaxes a block (`allowUnsigned`,
+`allowUnpinnedConfigApi`) is refused in a release
+build unless the code acknowledges it with `acceptFileRelaxationsInRelease()`, as
+code mode needs `allowRelaxationsInRelease()`. iOS reads the file from the main
+bundle only. The code-built config above keeps working unchanged and never
+reads the file. The format is the bridges' [native security file](pinvault-react-native/README.md#native-security-file),
+so one file serves native, React Native and Flutter apps.
+
+Per-device values never go in the file: enroll after the start with
+`PinVault.enrollForResult(context, token)` (iOS `enrollForResult(token:)`). For a
+token that arrives by QR code or link, `EnrollmentLink.parse(text)` returns the
+token or code only — it refuses a link that also names an address or a pin.
+
 That is all pinning needs. Everything below is optional and can be switched
 on one piece at a time.
 

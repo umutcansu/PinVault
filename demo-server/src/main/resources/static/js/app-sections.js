@@ -337,10 +337,16 @@ const REASON_TEXTS = {
   invalid_keystore: 'offlineInvalidKeystore',
   no_second_certificate: 'noSecondCertificate',
   issuer_not_pinnable: 'issuerNotPinnable',
+  backup_is_ca: 'backupIsCa',
+  backup_is_leaf: 'backupIsLeaf',
+  backup_and_issuer: 'backupAndIssuer',
+  backup_required: 'backupRequired',
+  served_changed: 'servedChanged',
 };
 function reasonError(data) {
   const key = data && REASON_TEXTS[data.reason];
-  return key ? t(key) : (data && data.error) || t('error');
+  // backup_is_ca names the CA whose pin was given as the site's second key.
+  return key ? t(key, data.caSubject || '') : (data && data.error) || t('error');
 }
 
 async function renewBootstrapCert() {
@@ -476,7 +482,8 @@ async function fetchBootstrapFromUrl(e) {
     const res = await apiFetch('/api/v1/server-tls-pins/fetch-from-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(backupPin ? { url, backupPin } : { url })
+      // The CA choice is sent explicitly: the warning above the field is what it means.
+      body: JSON.stringify(backupPin ? { url, backupPin } : { url, trustIssuer: true })
     });
     if (res.status === 202) return; // waits for a second admin; apiFetch said so
     const data = await res.json();

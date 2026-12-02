@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+### Start from a security file (Android and iOS libraries, sample apps)
+
+- **`PinVault.init(context)` / `PinVault.shared.start()` start from the app's
+  `pinvault_security.json`** (Android assets, iOS bundle resource) instead of a
+  config built in code. The format is the React Native / Flutter bridges' native
+  security file, so one file serves every platform. Pins, signing keys, URLs, scope,
+  relaxations and the `require` protections come only from the file; code may pass
+  only `SecurityFileOptions` (device alias, connection listener, environment guard,
+  integrity providers, retry count, update interval, vault storage and token
+  sources, `includeOptional` for blocks marked `"optional": true`). A missing or
+  broken file → `InitResult.Failed` carrying `SecurityFileException` /
+  `SecurityFileError` whose message starts with the refused JSON path; nothing is
+  set up and there is no fallback. With `require.managedTrustRoots` every block
+  starts. `PinVaultConfig.fromSecurityFile(…)` builds the same config for
+  `enrollForResult(context, config, token)` before the start. The code-built path
+  (`init(context, config)`, `start(config:)`) is unchanged and never reads the file;
+  a debug build that ships the file anyway logs one warning. Each library has its own
+  strict hand-written parser (unknown and repeated keys, trailing commas and content,
+  `\u` escapes that are not four hex digits, lone surrogates refused); bootstrap and
+  static pins get the host rules and the pin format at intake, every block —
+  optional ones too — is held to the builder rules, and `require` values have the
+  same format on both platforms (team / bundle ids as written, signer digests as
+  64 hex). Both libraries are held to `Fixtures/parity/security-file.json`
+  (48 cases). A file's relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`) are
+  refused in a release build unless the code says `acceptFileRelaxationsInRelease()`
+  (iOS `SecurityFileOptions(acceptFileRelaxationsInRelease: true)`), the same
+  acknowledgement code mode needs. iOS reads the file from `Bundle.main` only. The bridges keep their own parser for now
+  and move to the library's when they move to this release.
+- **`EnrollmentLink.parse(text)`** (both libraries): the token or enrollment code
+  from a scanned QR code or an opened link — bare, `pinvault-enroll:<value>` or
+  `pinvault://enroll?token=<value>` — and nothing else; a link that also carries an
+  address, a pin or a second token is refused. Fixture `Fixtures/parity/enrollment-link.json`.
+- **Sample clients:** Android `-Psample.securityFile=<path>` puts a file in the
+  APK's assets, iOS `SAMPLE_SECURITY_FILE=<path>` puts it in the app bundle (a
+  build phase before signing); the *Güvenlik dosyasından* mode (Settings) starts
+  from it, and the mTLS screen takes `pinvault…` enrollment links through
+  `EnrollmentLink.parse`.
+
+### Server: fetch refusals
+
+- `fetch-from-url` / `{hostname}/fetch-cert-url` (and the Config API's own
+  `server-tls-pins/fetch-from-url`) take an explicit backup choice: `trustIssuer: true`
+  (the issuing CA's pin) or `backupPin` (a second key of the site), both together
+  400 `backup_and_issuer`, `trustIssuer: false` without `backupPin` 400
+  `backup_required`. A backup pin equal to a CA of the served chain is refused (422
+  `backup_is_ca`, it would silently trust that CA), equal to the leaf 422
+  `backup_is_leaf`. `expectedLeafPin` refuses a site that serves another leaf than
+  the one expected (409 `served_changed`, nothing planned). Without either choice the
+  API still pins the issuer (scripts; to change at a major release); the panel always
+  sends one of the two. Tests `AddHostChoiceTest`.
+
 ### Server
 
 - **Dashboard buttons that send no body work over HTTPS again.** Ktor 3.1.3's

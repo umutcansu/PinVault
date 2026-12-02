@@ -102,6 +102,7 @@ enum S {
     static let mtlsManualImport = "P12 içe aktar"
     static let mtlsManualDrop = "Elle P12'yi bırak"
     static let mtlsTokenRequired = "❌ Önce kayıt token'ını gir"
+    static let mtlsLinkRefused = "❌ Bağlantı reddedildi — QR kodu ya da bağlantı token dışında bir şey (adres, pin) taşıyor"
     static let mtlsEnrolling = "Kayıt olunuyor…"
     static func mtlsEnrollSuccess(_ cn: String) -> String {
         #if TEST_CONTROLS
@@ -251,6 +252,7 @@ enum S {
     static let modeCustomBackend = "Özel backend (özel uç yolları)"
     static let modeEmbeddedApi = "Gömülü API (uygulama içi CertificateConfigApi, HTTP yok)"
     static let modeStatic = "Statik pin'ler (sunucusuz)"
+    static let modeSecurityFile = "Güvenlik dosyasından (pinvault_security.json)"
     static let settingsTelemetryTitle = "Telemetri (dashboard raporları)"
     static let settingsReportSuccess = "Başarılı el sıkışmaları da raporla"
     static let settingsDedupHint = "Tekrar bastırma penceresi (ms, 0 = kapalı)"

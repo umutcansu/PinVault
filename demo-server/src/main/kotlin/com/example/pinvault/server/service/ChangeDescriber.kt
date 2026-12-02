@@ -157,25 +157,11 @@ class ChangeDescriber(
                     throw ApprovalService.Refused(HttpStatusCode.Conflict, "stale_config",
                         com.example.pinvault.server.route.staleConfigBody(scope, PinDiff.stateHash(current)))
                 }
-                // By lower-cased name, as the handler matches them: an entry that
-                // differs from a host only by case is that host.
-                val byHost = current.pins.associateBy { it.hostname.lowercase() }
-                // Managed trust roots, by the handler's rule: a body that carries
-                // `trustRoots` replaces the scope's list, one without keeps it.
-                val trustRoots = if (json?.containsKey("trustRoots") == true) incoming.trustRoots.map { it.trim() } else current.trustRoots
-                PinConfigRules.trustRootErrors(trustRoots).takeIf { it.isNotEmpty() }?.let { errors ->
+                // What the write will store: the handler's own function.
+                val versioned = PinUpdate.plan(current, incoming, json?.containsKey("trustRoots") == true)
+                PinConfigRules.trustRootErrors(versioned.trustRoots).takeIf { it.isNotEmpty() }?.let { errors ->
                     throw ApprovalService.Refused(HttpStatusCode.BadRequest, errors.take(5).joinToString("; "))
                 }
-                // The same versioning the write applies, so the diff shows real changes only.
-                val versioned = incoming.copy(trustRoots = trustRoots, pins = incoming.pins.map { sent ->
-                    val old = byHost[sent.hostname.lowercase()]
-                    val pin = if (old != null) sent.copy(hostname = old.hostname) else sent
-                    when {
-                        old == null -> pin.copy(version = 1)
-                        old.sha256 != pin.sha256 -> pin.copy(version = old.version + 1)
-                        else -> pin.copy(version = old.version)
-                    }
-                })
                 val diff = PinDiff.of(current, versioned)
                 val live = liveGateOrRefuse(input, scope, current, versioned)
                 Description(

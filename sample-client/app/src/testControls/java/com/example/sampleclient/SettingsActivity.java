@@ -99,6 +99,7 @@ public class SettingsActivity extends ActionActivity {
             case CUSTOM_BACKEND: return R.id.modeCustomBackend;
             case EMBEDDED_API: return R.id.modeEmbeddedApi;
             case STATIC: return R.id.modeStatic;
+            case SECURITY_FILE: return R.id.modeSecurityFile;
             default: return R.id.modeTls;
         }
     }
@@ -109,6 +110,7 @@ public class SettingsActivity extends ActionActivity {
         if (id == R.id.modeCustomBackend) return AppSettings.Mode.CUSTOM_BACKEND;
         if (id == R.id.modeEmbeddedApi) return AppSettings.Mode.EMBEDDED_API;
         if (id == R.id.modeStatic) return AppSettings.Mode.STATIC;
+        if (id == R.id.modeSecurityFile) return AppSettings.Mode.SECURITY_FILE;
         return AppSettings.Mode.TLS;
     }
 

@@ -515,20 +515,6 @@ class EnrollmentPolicyStore(private val db: DatabaseManager) {
             stmt.executeUpdate() == 1
         }
 
-    private fun <T> inTransaction(conn: Connection, block: () -> T): T {
-        conn.autoCommit = false
-        try {
-            val result = block()
-            if (!conn.autoCommit) conn.commit()
-            return result
-        } catch (e: Exception) {
-            runCatching { conn.rollback() }
-            throw e
-        } finally {
-            runCatching { conn.autoCommit = true }
-        }
-    }
-
     /** A client id no certificate, identity or request uses yet. */
     private fun newClientId(prefix: String): String {
         repeat(8) {

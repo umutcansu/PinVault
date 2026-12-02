@@ -1,0 +1,1605 @@
+{
+  "_about": "Starting from the app's security file (pinvault_security.json): the decisions the Android library (config/SecurityFile.kt) and the iOS library (Config/SecurityFile.swift) must share. The schema is the one the React Native / Flutter bridges read as their native security file (README \"Native security file\"): a file the panel generates must work for native apps and bridges alike, so neither library accepts a key the bridges do not know. Each case: `file` (a JSON object) or `fileText` (raw text), optional `options.includeOptional` (block ids), and `expect`. `accepted: false` cases may give `errorContains` (a substring of the error message, usually the JSON path). For `accepted: true` only the keys present in `expect` are compared. `blocks` is the started Config APIs in file order; per block only the keys given are compared (`bootstrapHosts` sorted, `signatureKeys` / `recoveryKeys` / `clientCaPins` are counts). `require` keys are the library config's values (Android names; a key a platform has no counterpart for is skipped there: expectedSignerSha256 on iOS). Relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`) are accepted at parse; a RELEASE build still refuses them at start unless the app's code says `acceptFileRelaxationsInRelease()` in its options (the same acknowledgement code mode needs) — the parity cases run as debug.",
+  "keys": {
+    "_about": "Every key either library accepts, per object. A key not listed is refused (strict parser).",
+    "root": [
+      "configApis",
+      "staticPins",
+      "require",
+      "vaultFiles",
+      "ios"
+    ],
+    "configApis[]": [
+      "id",
+      "url",
+      "bootstrapPins",
+      "signaturePublicKeys",
+      "requiredSignatures",
+      "recoveryPublicKeys",
+      "requiredRecoverySignatures",
+      "serverScope",
+      "clientCaPins",
+      "attestation",
+      "tokenHosts",
+      "proofOfPossession",
+      "clientCertHosts",
+      "enrollmentUrl",
+      "renewalUrl",
+      "healthEndpoint",
+      "maxClientCertLifetimeDays",
+      "wantPinsFor",
+      "optional",
+      "allowUnsigned",
+      "allowUnpinnedConfigApi",
+      "allowServerGeneratedKey"
+    ],
+    "require": [
+      "requireUnlockedDevice",
+      "requireUnlockedDeviceAllowFallback",
+      "requireHardwareBackedKeys",
+      "requirePinnedReactNativeNetworking",
+      "allowUnpinnedReactNativeNetworking",
+      "managedTrustRoots",
+      "wipeVaultFilesOnRevocation",
+      "requireCaTrust",
+      "expectedSignerSha256",
+      "expectedBundleIds",
+      "expectedTeamIds",
+      "expiredConfigGraceSeconds",
+      "vaultFileMaxOfflineAgeSeconds",
+      "userAuthStrength"
+    ],
+    "vaultFiles[]": [
+      "key",
+      "signaturePublicKey",
+      "encryption",
+      "userAuth",
+      "maxOfflineAgeSeconds",
+      "wipeWhenStale",
+      "configApi",
+      "endpoint",
+      "accessPolicy"
+    ],
+    "ios": [
+      "resolve"
+    ]
+  },
+  "cases": [
+    {
+      "name": "minimal TLS block",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapHosts": [
+              "config.example.com"
+            ],
+            "signatureKeys": 1,
+            "requiredSignatures": 1,
+            "serverScope": "default-tls",
+            "attestation": false,
+            "allowUnsigned": false,
+            "allowUnpinnedConfigApi": false
+          }
+        ],
+        "staticPinHosts": [],
+        "vaultFiles": []
+      }
+    },
+    {
+      "name": "the whole block: every key the panel writes",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=",
+                  "9M7lLSM+XdzxJEv6+GGWxZ2UmFE7AvmWSwXEUPtkNbc="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA==",
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw2xgv/fuD/z7DabXjJZOylNaWQKA/LDBbWzQUbeH1XJT7bLHvle8RJdrWYr2fD4XJph2QWzlsRJgP5t36ZZvbg=="
+            ],
+            "requiredSignatures": 2,
+            "serverScope": "default-tls",
+            "clientCaPins": [
+              "t6fLV1/boM/rwyXUGzmPdKGMq5uMm4dzM22NKz0AQFI=",
+              "9M7lLSM+XdzxJEv6+GGWxZ2UmFE7AvmWSwXEUPtkNbc="
+            ],
+            "enrollmentUrl": "https://config.example.com:8091/",
+            "renewalUrl": "https://config.example.com:8093/",
+            "tokenHosts": [
+              "api.example.com"
+            ],
+            "clientCertHosts": [
+              "api.example.com:443"
+            ],
+            "healthEndpoint": "health",
+            "maxClientCertLifetimeDays": 90,
+            "wantPinsFor": [
+              "api.example.com",
+              "cdn.example.com"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "bootstrapHosts": [
+              "config.example.com"
+            ],
+            "signatureKeys": 2,
+            "requiredSignatures": 2,
+            "clientCaPins": 2,
+            "enrollmentUrl": "https://config.example.com:8091/",
+            "renewalUrl": "https://config.example.com:8093/",
+            "tokenHosts": [
+              "api.example.com"
+            ],
+            "clientCertHosts": [
+              "api.example.com:443"
+            ],
+            "maxClientCertLifetimeDays": 90,
+            "wantPinsFor": [
+              "api.example.com",
+              "cdn.example.com"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an optional block is not started unless the app asks for it",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "optional": true
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "includeOptional starts the optional block too, in file order",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "optional": true
+          }
+        ]
+      },
+      "options": {
+        "includeOptional": [
+          "default-mtls"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/"
+          }
+        ]
+      }
+    },
+    {
+      "name": "includeOptional naming a block the file does not declare",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "options": {
+        "includeOptional": [
+          "elsewhere"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "'elsewhere'"
+      }
+    },
+    {
+      "name": "includeOptional naming a block that is not optional is accepted (it starts anyway)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "options": {
+        "includeOptional": [
+          "default-tls"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "with managed trust roots every block starts, optional or not (a left-out block's hosts would fall to the roots)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "optional": true
+          }
+        ],
+        "require": {
+          "managedTrustRoots": true
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          },
+          {
+            "id": "default-mtls"
+          }
+        ],
+        "require": {
+          "managedTrustRoots": true
+        }
+      }
+    },
+    {
+      "name": "url must be https",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "http://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].url"
+      }
+    },
+    {
+      "name": "url is required: with no code around the file, nothing else names where the block talks to",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].url"
+      }
+    },
+    {
+      "name": "bootstrap pins are required unless the block allows an unpinned Config API",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].bootstrapPins"
+      }
+    },
+    {
+      "name": "the file may allow an unpinned Config API (a hand-written relaxation; the panel never writes it)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "allowUnpinnedConfigApi": true
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "bootstrapHosts": [],
+            "allowUnpinnedConfigApi": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "one bootstrap pin per host is refused (the library keeps two)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].bootstrapPins"
+      }
+    },
+    {
+      "name": "signing keys are required unless the block allows unsigned configs",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].signaturePublicKeys"
+      }
+    },
+    {
+      "name": "the file may allow unsigned configs (a hand-written relaxation)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "signatureKeys": 0,
+            "allowUnsigned": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown key in a block",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "configEndpoint": "api/v1/certificate-config"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configEndpoint"
+      }
+    },
+    {
+      "name": "formatVersion is not a key (yet): the released bridges refuse it, so neither library takes it",
+      "file": {
+        "formatVersion": 1,
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "formatVersion"
+      }
+    },
+    {
+      "name": "a secret-shaped key is refused like any unknown key (no enrollment code or token in the file)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "enrollmentToken": "abc"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "enrollmentToken"
+      }
+    },
+    {
+      "name": "the same block id twice",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          },
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "declared twice"
+      }
+    },
+    {
+      "name": "neither Config APIs nor static pins",
+      "file": {
+        "require": {
+          "managedTrustRoots": false
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "neither configApis nor staticPins"
+      }
+    },
+    {
+      "name": "static pins only (offline mode)",
+      "file": {
+        "staticPins": {
+          "version": 1,
+          "pins": [
+            {
+              "hostname": "api.example.com",
+              "sha256": [
+                "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [],
+        "staticPinHosts": [
+          "api.example.com"
+        ]
+      }
+    },
+    {
+      "name": "require: every platform's keys are read, each library applies its own and skips the rest",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "requireHardwareBackedKeys": true,
+          "wipeVaultFilesOnRevocation": true,
+          "requireCaTrust": [
+            "api.example.com"
+          ],
+          "expectedSignerSha256": [
+            "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233"
+          ],
+          "expectedBundleIds": [
+            "com.example.app"
+          ],
+          "expectedTeamIds": [
+            "ABCDE12345"
+          ],
+          "expiredConfigGraceSeconds": 3600,
+          "vaultFileMaxOfflineAgeSeconds": 604800,
+          "requirePinnedReactNativeNetworking": true,
+          "allowUnpinnedReactNativeNetworking": false,
+          "userAuthStrength": "BIOMETRIC_CURRENT_SET"
+        },
+        "ios": {
+          "resolve": {
+            "config.example.com": "10.0.0.12"
+          }
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          }
+        ],
+        "require": {
+          "requireHardwareBackedKeys": true,
+          "wipeVaultFilesOnRevocation": true,
+          "requireCaTrust": [
+            "api.example.com"
+          ],
+          "expectedSignerSha256": [
+            "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233"
+          ],
+          "expiredConfigGraceMs": 3600000,
+          "vaultFileMaxOfflineAgeMs": 604800000,
+          "managedTrustRoots": false
+        }
+      }
+    },
+    {
+      "name": "an unknown require key",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ],
+        "require": {
+          "allowEverything": true
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "allowEverything"
+      }
+    },
+    {
+      "name": "a vault file declared by the file",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "configApi": "default-tls",
+            "endpoint": "api/v1/vault/statement",
+            "accessPolicy": "TOKEN",
+            "encryption": "PLAIN",
+            "maxOfflineAgeSeconds": 86400,
+            "wipeWhenStale": true
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "vaultFiles": [
+          "statement"
+        ]
+      }
+    },
+    {
+      "name": "a vault file on a Config API the file does not declare",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "configApi": "elsewhere",
+            "endpoint": "api/v1/vault/statement"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "vaultFiles[0].configApi"
+      }
+    },
+    {
+      "name": "a vault endpoint that climbs out of its path",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ]
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "configApi": "default-tls",
+            "endpoint": "api/v1/../../admin"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "vaultFiles[0].endpoint"
+      }
+    },
+    {
+      "name": "a vault file without configApi goes to the library's default id ('default'), which this file does not declare",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "endpoint": "api/v1/vault/statement"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "vaultFiles[0].configApi"
+      }
+    },
+    {
+      "name": "a vault file without configApi on a file whose block is named 'default'",
+      "file": {
+        "configApis": [
+          {
+            "id": "default",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default"
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "endpoint": "api/v1/vault/statement"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "vaultFiles": [
+          "statement"
+        ]
+      }
+    },
+    {
+      "name": "a vault file on an optional block the app did not start",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "optional": true
+          }
+        ],
+        "vaultFiles": [
+          {
+            "key": "statement",
+            "configApi": "default-mtls",
+            "endpoint": "api/v1/vault/statement"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "vaultFiles[0].configApi"
+      }
+    },
+    {
+      "name": "requireUnlockedDeviceAllowFallback alone is read and changes nothing (the bridges read the same file the same way)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "requireUnlockedDeviceAllowFallback": true
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "not JSON",
+      "fileText": "{ \"configApis\": [",
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "the same key twice in an otherwise valid block (one parser would keep the first, another the last)",
+      "fileText": "{\"configApis\": [{\"id\": \"default-tls\", \"url\": \"https://config.example.com:8091/\", \"url\": \"https://elsewhere.example.com:8091/\", \"bootstrapPins\": [{\"hostname\": \"config.example.com\", \"sha256\": [\"6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=\", \"DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=\"]}], \"signaturePublicKeys\": [\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA==\"], \"serverScope\": \"default-tls\"}]}",
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a trailing comma",
+      "fileText": "{\"configApis\": [{\"id\": \"default-tls\", \"url\": \"https://config.example.com:8091/\", \"bootstrapPins\": [{\"hostname\": \"config.example.com\", \"sha256\": [\"6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=\", \"DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=\"]}], \"signaturePublicKeys\": [\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA==\"], \"serverScope\": \"default-tls\",}]}",
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a \\u escape with a sign instead of four hex digits",
+      "fileText": "{\"configApis\": [{\"id\": \"default-tls\", \"url\": \"https://config.example.com:8091/\", \"bootstrapPins\": [{\"hostname\": \"config.example.com\", \"sha256\": [\"6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=\", \"DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=\"]}], \"signaturePublicKeys\": [\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA==\"], \"serverScope\": \"default-\\u+04c\"}]}",
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "an optional block that breaks a builder rule is refused even when not started",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "optional": true,
+            "requiredSignatures": 3
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[1]"
+      }
+    },
+    {
+      "name": "a bootstrap pin that is not a Base64 SHA-256",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "not-a-pin"
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].bootstrapPins"
+      }
+    },
+    {
+      "name": "a bootstrap pin host the host rules refuse",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "*.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].bootstrapPins"
+      }
+    },
+    {
+      "name": "a bootstrap pin host with a port (the recovery door's entry)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              },
+              {
+                "hostname": "config.example.com:8093",
+                "sha256": [
+                  "9M7lLSM+XdzxJEv6+GGWxZ2UmFE7AvmWSwXEUPtkNbc=",
+                  "t6fLV1/boM/rwyXUGzmPdKGMq5uMm4dzM22NKz0AQFI="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "bootstrapHosts": [
+              "config.example.com",
+              "config.example.com:8093"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "static pins are checked at intake",
+      "file": {
+        "staticPins": {
+          "version": 1,
+          "pins": [
+            {
+              "hostname": "api.example.com",
+              "sha256": [
+                "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                "short"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "staticPins"
+      }
+    },
+    {
+      "name": "userAuthStrength must be one of the library's values on every platform",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "userAuthStrength": "WHATEVER"
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "require.userAuthStrength"
+      }
+    },
+    {
+      "name": "expectedSignerSha256 must be 64 hex digits on every platform",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedSignerSha256": [
+            "not-hex"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "require.expectedSignerSha256"
+      }
+    },
+    {
+      "name": "expectedTeamIds are checked on every platform",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedTeamIds": [
+            "not a team id!"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "require.expectedTeamIds"
+      }
+    },
+    {
+      "name": "the same bootstrap host twice (case-insensitive)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              },
+              {
+                "hostname": "CONFIG.example.com",
+                "sha256": [
+                  "9M7lLSM+XdzxJEv6+GGWxZ2UmFE7AvmWSwXEUPtkNbc=",
+                  "t6fLV1/boM/rwyXUGzmPdKGMq5uMm4dzM22NKz0AQFI="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].bootstrapPins"
+      }
+    },
+    {
+      "name": "a team id with a leading space (ids are read as written)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedTeamIds": [
+            " ABCDE12345"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "require.expectedTeamIds"
+      }
+    },
+    {
+      "name": "a lower-case team id is accepted",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedTeamIds": [
+            "abcde12345"
+          ],
+          "expectedBundleIds": [
+            "com.example.app"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "a bundle id with an underscore",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedBundleIds": [
+            "com.example_app"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "require.expectedBundleIds"
+      }
+    },
+    {
+      "name": "a signer digest with colons and a sha256: prefix is accepted",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ],
+        "require": {
+          "expectedSignerSha256": [
+            "SHA256:AA:11:BB:22:CC:33:DD:44:EE:55:FF:66:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "a JSON array at the top",
+      "fileText": "[]",
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "content after the JSON value",
+      "fileText": "{\"staticPins\": {\"version\": 1, \"pins\": [{\"hostname\": \"api.example.com\", \"sha256\": [\"6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=\", \"DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q=\"]}]}} {}",
+      "expect": {
+        "accepted": false
+      }
+    }
+  ]
+}

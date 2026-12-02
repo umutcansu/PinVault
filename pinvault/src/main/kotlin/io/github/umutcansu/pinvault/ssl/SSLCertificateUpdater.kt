@@ -866,29 +866,22 @@ internal class SSLCertificateUpdater(
 
         remoteConfig.pins.forEach { remotePin ->
             val watermark = versionWatermarks[remotePin.hostname.lowercase()]
-            if (watermark == null) {
-                // A host this device has never seen has nothing to jump
-                // from, so its first version is capped instead: starting a
-                // host at Int.MAX_VALUE would leave no version above it.
-                if (remotePin.version > MAX_VERSION_JUMP) {
-                    throw SecurityException(
-                        "Per-host version rejected for ${remotePin.hostname}: first version " +
+            // A host this device has never seen has nothing to jump from, so
+            // its first version is capped instead (ConfigIntakeRules).
+            when (ConfigIntakeRules.versionProblem(watermark, remotePin.version)) {
+                ConfigIntakeRules.VersionProblem.FIRST_TOO_HIGH -> throw SecurityException(
+                    "Per-host version rejected for ${remotePin.hostname}: first version " +
                         "v${remotePin.version} is above $MAX_VERSION_JUMP."
-                    )
-                }
-                return@forEach
-            }
-            if (remotePin.version < watermark) {
-                throw SecurityException(
+                )
+                ConfigIntakeRules.VersionProblem.DOWNGRADE -> throw SecurityException(
                     "Per-host version downgrade rejected for ${remotePin.hostname}: " +
-                    "remote v${remotePin.version} < stored v$watermark."
+                        "remote v${remotePin.version} < stored v$watermark."
                 )
-            }
-            if (remotePin.version.toLong() - watermark > MAX_VERSION_JUMP) {
-                throw SecurityException(
+                ConfigIntakeRules.VersionProblem.JUMP -> throw SecurityException(
                     "Per-host version jump rejected for ${remotePin.hostname}: " +
-                    "remote v${remotePin.version} is more than $MAX_VERSION_JUMP above stored v$watermark."
+                        "remote v${remotePin.version} is more than $MAX_VERSION_JUMP above stored v$watermark."
                 )
+                null -> Unit
             }
         }
 
@@ -1043,43 +1036,34 @@ internal class SSLCertificateUpdater(
      */
     private fun checkPlausible(config: CertificateConfig, signed: Boolean) {
         val now = clock()
-        if (signed && (config.issuedAt <= 0L || config.expiresAt <= 0L)) {
-            throw SecurityException(
-                "Config rejected: a signed config must carry issuedAt and expiresAt " +
-                    "(issuedAt=${config.issuedAt}, expiresAt=${config.expiresAt})."
-            )
-        }
-        if (config.issuedAt > now + MAX_CLOCK_SKEW_MS) {
-            throw SecurityException(
-                "Config rejected: issuedAt=${config.issuedAt} is ${(config.issuedAt - now) / 1000}s ahead of this " +
-                    "device's clock (now=$now); more than ${MAX_CLOCK_SKEW_MS / 60_000} minutes ahead is refused."
-            )
-        }
         // "Already expired" by the trusted clock where there is one, so a
         // device clock set back does not let an expired config in — except
         // for a config newer than all before, the one that may correct a
         // trusted clock that ran ahead (SignedConfigVerifier.expiryNow).
-        val expiryNow = SignedConfigVerifier.expiryNow(
-            config, clock, trustedClock?.let { it::now }, configStore::getCurrentIssuedAt
+        var expiryNow = now
+        val problem = ConfigIntakeRules.windowProblem(config.issuedAt, config.expiresAt, signed, now) {
+            SignedConfigVerifier.expiryNow(config, clock, trustedClock?.let { it::now }, configStore::getCurrentIssuedAt)
+                .also { expiryNow = it }
+        } ?: return
+        throw SecurityException(
+            when (problem) {
+                ConfigIntakeRules.WindowProblem.MISSING_TIMES ->
+                    "Config rejected: a signed config must carry issuedAt and expiresAt " +
+                        "(issuedAt=${config.issuedAt}, expiresAt=${config.expiresAt})."
+                ConfigIntakeRules.WindowProblem.ISSUED_AHEAD ->
+                    "Config rejected: issuedAt=${config.issuedAt} is ${(config.issuedAt - now) / 1000}s ahead of this " +
+                        "device's clock (now=$now); more than ${MAX_CLOCK_SKEW_MS / 60_000} minutes ahead is refused."
+                ConfigIntakeRules.WindowProblem.EXPIRED ->
+                    "Config rejected: already expired (expiresAt=${config.expiresAt}, now=$expiryNow); the stored config is kept."
+                ConfigIntakeRules.WindowProblem.WINDOW_TOO_LONG ->
+                    "Config rejected: valid for ${(config.expiresAt - config.issuedAt) / 3_600_000}h " +
+                        "(issuedAt=${config.issuedAt}, expiresAt=${config.expiresAt}); more than " +
+                        "${MAX_VALIDITY_MS / 86_400_000} days is refused."
+                ConfigIntakeRules.WindowProblem.EXPIRES_TOO_FAR ->
+                    "Config rejected: expiresAt=${config.expiresAt} is ${(config.expiresAt - now) / 3_600_000}h from now; " +
+                        "more than ${MAX_VALIDITY_MS / 86_400_000} days is refused."
+            }
         )
-        if (config.expiresAt > 0L && config.expiresAt <= expiryNow) {
-            throw SecurityException(
-                "Config rejected: already expired (expiresAt=${config.expiresAt}, now=$expiryNow); the stored config is kept."
-            )
-        }
-        if (config.issuedAt > 0L && config.expiresAt > 0L && config.expiresAt - config.issuedAt > MAX_VALIDITY_MS) {
-            throw SecurityException(
-                "Config rejected: valid for ${(config.expiresAt - config.issuedAt) / 3_600_000}h " +
-                    "(issuedAt=${config.issuedAt}, expiresAt=${config.expiresAt}); more than " +
-                    "${MAX_VALIDITY_MS / 86_400_000} days is refused."
-            )
-        }
-        if (config.expiresAt > now + MAX_VALIDITY_MS + MAX_CLOCK_SKEW_MS) {
-            throw SecurityException(
-                "Config rejected: expiresAt=${config.expiresAt} is ${(config.expiresAt - now) / 3_600_000}h from now; " +
-                    "more than ${MAX_VALIDITY_MS / 86_400_000} days is refused."
-            )
-        }
     }
 
     fun schedulePeriodicUpdates(intervalHours: Long = DEFAULT_INTERVAL_HOURS, onScheduled: ((Boolean) -> Unit)? = null) {
@@ -1291,10 +1275,10 @@ internal class SSLCertificateUpdater(
          * a manual setting) must not lose every config; the bound only has to
          * stop an issuedAt so far ahead that it locks out the configs after it.
          */
-        internal const val MAX_CLOCK_SKEW_MS = 60L * 60 * 1000
+        internal const val MAX_CLOCK_SKEW_MS = ConfigIntakeRules.MAX_CLOCK_SKEW_MS
         /** Longest accepted expiresAt - issuedAt. */
-        internal const val MAX_VALIDITY_MS = 30L * 24 * 60 * 60 * 1000
+        internal const val MAX_VALIDITY_MS = ConfigIntakeRules.MAX_VALIDITY_MS
         /** Largest accepted step of a per-host version over the stored one. */
-        internal const val MAX_VERSION_JUMP = 1_000_000L
+        internal const val MAX_VERSION_JUMP = ConfigIntakeRules.MAX_VERSION_JUMP
     }
 }

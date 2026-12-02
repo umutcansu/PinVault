@@ -156,6 +156,7 @@
     <string name="mode_custom_backend">Özel backend (özel uç yolları)</string>
     <string name="mode_embedded_api">Gömülü API (uygulama içi CertificateConfigApi, HTTP yok)</string>
     <string name="mode_static">Statik pin\'ler (sunucusuz)</string>
+    <string name="mode_security_file">Güvenlik dosyasından (assets/pinvault_security.json)</string>
     <string name="settings_telemetry_title">Telemetri (dashboard raporları)</string>
     <string name="settings_report_success">Başarılı el sıkışmaları da raporla</string>
     <string name="settings_dedup_hint">Tekrar bastırma penceresi (ms, 0 = kapalı)</string>
@@ -191,4 +192,5 @@
     <string name="settings_work_none">(planlı iş yok)</string>
     <string name="settings_work_cancelled">✅ Periyodik güncelleme iptal edildi</string>
     <string name="settings_work_scheduled">✅ Periyodik güncelleme planlandı (15 dk)</string>
+    <string name="mtls_link_refused">Bağlantı reddedildi — QR kodu ya da bağlantı token dışında bir şey (adres, pin) taşıyor</string>
 </resources>

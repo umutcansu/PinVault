@@ -4,6 +4,31 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Next release (unreleased): starting from a security file
+
+Nothing changes for apps that build their config in code. To move one to the
+file:
+
+1. Write `pinvault_security.json` by hand in the format of the bridges'
+   [native security file](pinvault-react-native/README.md#native-security-file),
+   using the values the setup wizard's code step shows, for the same Config APIs
+   the code uses, marking an mTLS block that starts only after enrollment as
+   optional. Compare its values with your code once: the block ids are the
+   server's Config API ids, and a store is namespaced by block id, so a different
+   id than the code used means one fresh config fetch on first start.
+2. Put it in `src/main/assets/` (Android) or the app target's resources (iOS);
+   other environments get their own file in their own source set / build
+   configuration. Commit it.
+3. Replace the builder and `init(context, config)` with `init(context, options)`
+   / `start(options:)`, moving only the non-trust settings into
+   `SecurityFileOptions`. Enrolled devices pass `includeOptional(<mTLS id>)`.
+4. When the server's bootstrap pins or signing keys change (new bootstrap key,
+   rotation to an offline backup, new signing key), ship an app update with a
+   fresh file.
+
+React Native / Flutter apps already ship the same file as their native security
+file; nothing changes for them.
+
 ## Upgrading from 2.12.0 to 2.12.1
 
 Nothing changes for apps. The server's start script now passes

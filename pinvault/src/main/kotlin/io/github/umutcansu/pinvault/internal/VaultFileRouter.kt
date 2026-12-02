@@ -78,10 +78,23 @@ internal class VaultFileRouter(
     private val userAuthRegistration = Mutex()
 
     /**
+     * One fetch per file at a time. A fetch reads the stored version, asks
+     * the server, then writes the content and — as a second write — the
+     * signatures it came with. The periodic worker's `syncAllFiles` and the
+     * app's own `fetchFile` could run that for the same key at once: the
+     * content of one answer under the signatures of the other fails its
+     * check at the next read and the file looks invalidated.
+     */
+    private val fetchLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    /**
      * Perform the fetch. Does NOT send the distribution report — caller does
      * that once it has the final [VaultFileResult].
      */
-    suspend fun fetchFile(file: VaultFileConfig): VaultFileResult {
+    suspend fun fetchFile(file: VaultFileConfig): VaultFileResult =
+        fetchLocks.getOrPut(file.key) { Mutex() }.withLock { fetchFileLocked(file) }
+
+    private suspend fun fetchFileLocked(file: VaultFileConfig): VaultFileResult {
         val client = clients[file.configApiId]
             ?: return VaultFileResult.Failed(
                 file.key,

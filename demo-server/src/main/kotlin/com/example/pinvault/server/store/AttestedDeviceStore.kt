@@ -553,20 +553,6 @@ class AttestedDeviceStore(private val db: DatabaseManager) {
         emptyList()
     }
 
-    private fun <T> inTransaction(conn: Connection, block: () -> T): T {
-        conn.autoCommit = false
-        try {
-            val result = block()
-            if (!conn.autoCommit) conn.commit()
-            return result
-        } catch (e: Exception) {
-            runCatching { conn.rollback() }
-            throw e
-        } finally {
-            runCatching { conn.autoCommit = true }
-        }
-    }
-
     companion object {
         private const val HOUR_MS = 3_600_000L
 

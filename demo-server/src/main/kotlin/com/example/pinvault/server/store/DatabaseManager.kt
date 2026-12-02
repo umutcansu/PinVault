@@ -149,3 +149,24 @@ class DatabaseManager(
         const val BUSY_TIMEOUT_MS = 5_000
     }
 }
+
+/**
+ * [block] as one transaction on [conn]: committed when it returns, rolled back
+ * when it throws. [conn] must come from [DatabaseManager.immediateConnection]
+ * (`StoreInvariantsTest` checks every caller): a transaction that reads and
+ * then writes on a deferred connection fails with `SQLITE_BUSY_SNAPSHOT`.
+ * The stores' one copy — three of them each had their own.
+ */
+internal fun <T> inTransaction(conn: Connection, block: () -> T): T {
+    conn.autoCommit = false
+    try {
+        val result = block()
+        if (!conn.autoCommit) conn.commit()
+        return result
+    } catch (e: Exception) {
+        runCatching { conn.rollback() }
+        throw e
+    } finally {
+        runCatching { conn.autoCommit = true }
+    }
+}

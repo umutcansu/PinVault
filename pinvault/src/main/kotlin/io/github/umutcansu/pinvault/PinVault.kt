@@ -262,8 +262,100 @@ object PinVault {
 
     // ── Init (PinVaultConfig — recommended) ─────────────────────────────
 
-    /** Initializes the library with a [PinVaultConfig] (suspend version). */
+    /**
+     * Initializes the library with a [PinVaultConfig] (suspend version).
+     *
+     * The config is the app's code: `assets/pinvault_security.json` is not
+     * read (see [init] with a context only, which starts from that file).
+     */
     suspend fun init(context: Context, config: PinVaultConfig): InitResult {
+        warnIfSecurityFileIgnored(context)
+        return start(context, config)
+    }
+
+    /**
+     * Initializes the library with a [PinVaultConfig] (callback version).
+     */
+    fun init(context: Context, config: PinVaultConfig, onResult: (InitResult) -> Unit) {
+        warnIfSecurityFileIgnored(context)
+        start(context, config, onResult)
+    }
+
+    // ── Init (the app's security file) ──────────────────────────────────
+
+    /**
+     * Initializes the library from the app's security file,
+     * `assets/pinvault_security.json` (suspend version): the file the server
+     * panel generates, sealed by the APK signature. Every trust anchor — pins,
+     * signing keys, URLs, hosts, scopes, relaxations, the `require`
+     * protections — comes from the file; the app's code gives none.
+     *
+     * A missing or broken file returns [InitResult.Failed] with a
+     * [io.github.umutcansu.pinvault.config.SecurityFileException] and changes
+     * nothing. Otherwise it is [init] with
+     * [PinVaultConfig.fromSecurityFile]`(context)`.
+     */
+    suspend fun init(context: Context): InitResult =
+        init(context, io.github.umutcansu.pinvault.config.SecurityFileOptions.DEFAULT)
+
+    /**
+     * [init] from the security file, with [options]: the optional Config APIs
+     * to start and what the code adds that is not a trust anchor (see
+     * [io.github.umutcansu.pinvault.config.SecurityFileOptions]).
+     */
+    suspend fun init(context: Context, options: io.github.umutcansu.pinvault.config.SecurityFileOptions): InitResult {
+        val config = securityFileConfig(context, options).getOrElse { return securityFileFailure(it) }
+        return start(context, config)
+    }
+
+    /** Callback version of [init] from the security file. */
+    fun init(context: Context, onResult: (InitResult) -> Unit) =
+        init(context, io.github.umutcansu.pinvault.config.SecurityFileOptions.DEFAULT, onResult)
+
+    /** Callback version of [init] from the security file, with [options]. */
+    fun init(context: Context, options: io.github.umutcansu.pinvault.config.SecurityFileOptions, onResult: (InitResult) -> Unit) {
+        val config = securityFileConfig(context, options).getOrElse { return onResult(securityFileFailure(it)) }
+        start(context, config, onResult)
+    }
+
+    /** The security file's config, or its [io.github.umutcansu.pinvault.config.SecurityFileException]. */
+    private fun securityFileConfig(
+        context: Context,
+        options: io.github.umutcansu.pinvault.config.SecurityFileOptions
+    ): Result<PinVaultConfig> = try {
+        Result.success(PinVaultConfig.fromSecurityFile(context, options))
+    } catch (e: io.github.umutcansu.pinvault.config.SecurityFileException) {
+        Result.failure(e)
+    }
+
+    private fun securityFileFailure(e: Throwable): InitResult.Failed {
+        Timber.e("PinVault: the security file cannot be used: %s", e.message)
+        return InitResult.Failed(e.message ?: "The security file cannot be used", e as? Exception)
+    }
+
+    /** Set once [warnIfSecurityFileIgnored] has looked, so it looks once per process. */
+    private val securityFileLooked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetSecurityFileWarning() = securityFileLooked.set(false)
+
+    /**
+     * A debug build that ships the security file but starts in code is told,
+     * once per process, that the file is not read. Release builds: silent.
+     */
+    private fun warnIfSecurityFileIgnored(context: Context) {
+        if (!securityFileLooked.compareAndSet(false, true)) return
+        if (!isDebuggableApp(context)) return
+        if (io.github.umutcansu.pinvault.config.SecurityFile.exists(context)) {
+            Timber.w(
+                "assets/pinvault_security.json is present but PinVault.init(context, config) does not read it; " +
+                    "PinVault.init(context) starts from it (the React Native / Flutter bridges read it themselves)"
+            )
+        }
+    }
+
+    /** [init] with [config], without the code-mode warning: the one route both ways share. */
+    private suspend fun start(context: Context, config: PinVaultConfig): InitResult {
         initRefusal(config)?.let { return it }
         releaseRefusal(context, config)?.let { return InitResult.Failed(it.message ?: "", it) }
         return when (val setUp = setupSafely(context, config, null)) {
@@ -273,10 +365,8 @@ object PinVault {
         }
     }
 
-    /**
-     * Initializes the library with a [PinVaultConfig] (callback version).
-     */
-    fun init(context: Context, config: PinVaultConfig, onResult: (InitResult) -> Unit) {
+    /** Callback version of [start]. */
+    private fun start(context: Context, config: PinVaultConfig, onResult: (InitResult) -> Unit) {
         initRefusal(config)?.let { return onResult(it) }
         releaseRefusal(context, config)?.let { return onResult(InitResult.Failed(it.message ?: "", it)) }
         when (val setUp = setupSafely(context, config, null)) {
@@ -310,6 +400,7 @@ object PinVault {
      * integrity check on the stored config).
      */
     suspend fun init(context: Context, config: PinVaultConfig, configApi: CertificateConfigApi): InitResult {
+        warnIfSecurityFileIgnored(context)
         initRefusal(config)?.let { return it }
         releaseRefusal(context, config)?.let { return InitResult.Failed(it.message ?: "", it) }
         return when (val setUp = setupSafely(context, config, configApi)) {
@@ -321,6 +412,7 @@ object PinVault {
 
     /** Callback variant of [init] with a custom [CertificateConfigApi]. */
     fun init(context: Context, config: PinVaultConfig, configApi: CertificateConfigApi, onResult: (InitResult) -> Unit) {
+        warnIfSecurityFileIgnored(context)
         initRefusal(config)?.let { return onResult(it) }
         releaseRefusal(context, config)?.let { return onResult(InitResult.Failed(it.message ?: "", it)) }
         when (val setUp = setupSafely(context, config, configApi)) {
@@ -379,7 +471,10 @@ object PinVault {
      * `allowUnsigned()` and `allowUnpinnedConfigApi()` are test relaxations:
      * in a release build (the app is not debuggable) a block that has one is
      * refused unless it also called `allowRelaxationsInRelease()`. Checked
-     * before anything is set up or sent.
+     * before anything is set up or sent. A config from the security file gets
+     * `allowRelaxationsInRelease()` only through
+     * `SecurityFileOptions.Builder.acceptFileRelaxationsInRelease()`, and its
+     * refusal names the file and that option.
      */
     @androidx.annotation.VisibleForTesting
     internal fun releaseRefusal(context: Context, config: PinVaultConfig): IllegalStateException? {
@@ -391,6 +486,19 @@ object PinVault {
                 "allowUnsigned()".takeIf { block.allowUnsigned },
                 "allowUnpinnedConfigApi()".takeIf { block.allowUnpinnedConfigApi }
             ).joinToString(" and ")
+        }
+        config.securityFileSource?.let { source ->
+            val fileWhat = relaxed.joinToString("; ") { block ->
+                "'${block.id}': " + listOfNotNull(
+                    "\"allowUnsigned\": true".takeIf { block.allowUnsigned },
+                    "\"allowUnpinnedConfigApi\": true".takeIf { block.allowUnpinnedConfigApi }
+                ).joinToString(" and ")
+            }
+            return IllegalStateException(
+                "Release build refused: $source allows test relaxations for Config API $fileWhat. Remove them " +
+                    "from the file for release, or call SecurityFileOptions.Builder.acceptFileRelaxationsInRelease() " +
+                    "in the app's code to keep them deliberately."
+            )
         }
         return IllegalStateException(
             "Release build refused: Config API $what — test relaxations. Remove them for release, " +
@@ -429,7 +537,7 @@ object PinVault {
         if (setup(context, config, configApi) == null) SetUp.AlreadyInitialized else SetUp.Done
     } catch (e: Exception) {
         Timber.e(e, "PinVault setup failed")
-        synchronized(this) { initialized = false }
+        initFailed()
         val locked = config.requireUnlockedDevice && runCatching {
             context.applicationContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == true
         }.getOrDefault(false)
@@ -667,12 +775,31 @@ object PinVault {
         throw e
     } catch (e: Exception) {
         Timber.e(e, "PinVault init failed unexpectedly")
-        synchronized(this) { initialized = false }
+        initFailed()
         InitResult.Failed(e.message ?: e.javaClass.simpleName, e)
     } catch (e: LinkageError) {
         Timber.e(e, "PinVault init failed: this device lacks an API it needs")
-        synchronized(this) { initialized = false }
+        initFailed()
         InitResult.Failed(e.toString(), IllegalStateException(e.toString(), e))
+    }
+
+    /**
+     * An init that did not come up: the library is uninitialized again, and
+     * what the attempt started stops with it. The attestation loops used to
+     * keep running on the clients of the failed attempt, which the next
+     * [init] replaces with new ones.
+     */
+    private fun initFailed() {
+        synchronized(this) {
+            configApiClients.values.forEach { client ->
+                try {
+                    client.attestation?.stop()
+                } catch (e: Exception) {
+                    Timber.w(e, "ConfigApi[%s] attestation loop did not stop", client.block.id)
+                }
+            }
+            initialized = false
+        }
     }
 
     private suspend fun executeInit(): InitResult {
@@ -687,7 +814,7 @@ object PinVault {
                 io.github.umutcansu.pinvault.ssl.PinConfigValidator.validate(staticConfig)
             } catch (e: io.github.umutcansu.pinvault.model.InvalidPinFormatException) {
                 Timber.e("Static pins refused: %s", e.message)
-                synchronized(this) { initialized = false }
+                initFailed()
                 return InitResult.Failed("Static pins are not valid: ${e.message}", e)
             }
             clientProvider.swap(staticConfig)
@@ -781,7 +908,7 @@ object PinVault {
             ?: return InitResult.Failed("No Config APIs configured", null)
 
         if (defaultResult is InitResult.Failed) {
-            synchronized(this) { initialized = false }
+            initFailed()
         }
 
         return defaultResult

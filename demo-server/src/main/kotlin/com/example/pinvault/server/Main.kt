@@ -307,7 +307,9 @@ private fun startServer() {
     val enrollmentMode = com.example.pinvault.server.service.ServerEnv.get("ENROLLMENT_MODE")
         ?.trim()?.lowercase()?.ifBlank { null } ?: "token"
     // Lifetime of certificates issued over device-held keys (CSR enrollment).
-    val clientCertTtlDays = (com.example.pinvault.server.service.ServerEnv.get("CLIENT_CERT_TTL_DAYS")?.toLongOrNull() ?: 90L).coerceIn(1, 3650)
+    // The catalog's range (1–825, the lifetime the libraries accept by default): a
+    // longer one used to be issued here (up to 3650) while the dashboard refused it.
+    val clientCertTtlDays = com.example.pinvault.server.service.ServerSettingsCatalog.number("CLIENT_CERT_TTL_DAYS")
     // E2E keys a source address may write over TLS per 10 minutes (0 = no limit), and
     // the most a Config API stores. Key registration asks for no credential there.
     val deviceKeyRateLimit = (com.example.pinvault.server.service.ServerEnv.get("DEVICE_KEY_RATE_LIMIT")?.toIntOrNull() ?: 30).coerceAtLeast(0)
@@ -372,11 +374,7 @@ private fun startServer() {
     }
     // Server-made keys (P12): ENROLLMENT_P12=on (default, for older apps) | off.
     // Off — and under ENROLLMENT_ATTESTATION=enforce — no private key is made here.
-    val enrollmentP12 = when (com.example.pinvault.server.service.ServerEnv.get("ENROLLMENT_P12")?.trim()?.lowercase()) {
-        null, "", "on", "true" -> true
-        "off", "false" -> false
-        else -> error("ENROLLMENT_P12 must be on or off (got '${com.example.pinvault.server.service.ServerEnv.get("ENROLLMENT_P12")}')")
-    }
+    val enrollmentP12 = com.example.pinvault.server.service.ServerEnv.bool("ENROLLMENT_P12", default = true, expected = "on or off")
     // The enrolling device's integrity verdict (Play Integrity or a RASP product's
     // attestation): INTEGRITY_VERIFICATION=off|warn|enforce (default off), decoded
     // by INTEGRITY_VERIFIER_COMMAND (App Attest tokens by the verifier above).
@@ -396,11 +394,7 @@ private fun startServer() {
     // HOST_CLIENT_CERT_REQUIRE_GRANT (on unless set to false) it is handed out
     // only where the device host ACL names the device; a scope without an ACL
     // serves it to nobody (403 host_not_allowed).
-    val requireHostCertGrant = when (com.example.pinvault.server.service.ServerEnv.get("HOST_CLIENT_CERT_REQUIRE_GRANT")?.trim()?.lowercase()) {
-        "false", "off" -> false
-        null, "", "true", "on" -> true
-        else -> error("HOST_CLIENT_CERT_REQUIRE_GRANT must be true or false (got '${com.example.pinvault.server.service.ServerEnv.get("HOST_CLIENT_CERT_REQUIRE_GRANT")}')")
-    }
+    val requireHostCertGrant = com.example.pinvault.server.service.ServerSettingsCatalog.bool("HOST_CLIENT_CERT_REQUIRE_GRANT")
     println("HOST_CLIENT_CERT_REQUIRE_GRANT=$requireHostCertGrant" +
         (if (requireHostCertGrant) "" else " — a scope without a device host ACL hands host client certificates to every enrolled device"))
     // Test-only endpoints (short certificate lifetimes for the Espresso suite). Never in production.
@@ -660,11 +654,7 @@ private fun startServer() {
     // first registration's Android Key Attestation must do (same verifier settings as
     // above); ATTESTATION_POLICY_DEFAULT / _TOKEN_TTL_SECONDS / _INTERVAL_SECONDS /
     // _REVEAL_REASONS are the policy of a Config API with none stored.
-    val attestationEnabled = when (com.example.pinvault.server.service.ServerEnv.get("ATTESTATION_ENABLED")?.trim()?.lowercase()) {
-        null, "", "on", "true" -> true
-        "off", "false" -> false
-        else -> error("ATTESTATION_ENABLED must be true or false (got '${com.example.pinvault.server.service.ServerEnv.get("ATTESTATION_ENABLED")}')")
-    }
+    val attestationEnabled = com.example.pinvault.server.service.ServerSettingsCatalog.bool("ATTESTATION_ENABLED")
     val attestationKeyPolicy = com.example.pinvault.server.service.attestation.AttestationKeyPolicy.parse(com.example.pinvault.server.service.ServerEnv.get("ATTESTATION_KEY_POLICY"))
     // enforce without the package + signer binding refuses to start (as for the other two attestation modes).
     com.example.pinvault.server.service.attestation.AttestationKeyPolicy.startupCheck(attestationKeyPolicy, userAuthAttestation, appAttest = appAttest != null)
@@ -682,18 +672,10 @@ private fun startServer() {
     // Most registered attestation devices per Config API (0 = unlimited); a new device beyond it gets 503.
     val attestationDeviceLimit = (com.example.pinvault.server.service.ServerEnv.get("ATTESTATION_DEVICE_LIMIT")?.toIntOrNull() ?: 100_000).coerceAtLeast(0)
     // The mock hosts refuse requests without a valid PinVault-Token, as an app's own API would.
-    val mockHostRequireToken = when (com.example.pinvault.server.service.ServerEnv.get("MOCK_HOST_REQUIRE_TOKEN")?.trim()?.lowercase()) {
-        null, "", "false", "off" -> false
-        "true", "on" -> true
-        else -> error("MOCK_HOST_REQUIRE_TOKEN must be true or false (got '${com.example.pinvault.server.service.ServerEnv.get("MOCK_HOST_REQUIRE_TOKEN")}')")
-    }
+    val mockHostRequireToken = com.example.pinvault.server.service.ServerSettingsCatalog.bool("MOCK_HOST_REQUIRE_TOKEN")
     // ...and, with PINVAULT_TOKEN_REQUIRE_CERT_BINDING, only over mTLS with the client
     // certificate the token's cnf.x5t#S256 names (ATTESTATION.md §5): a TLS mock host then refuses everything.
-    val tokenRequireCertBinding = when (com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_REQUIRE_CERT_BINDING")?.trim()?.lowercase()) {
-        null, "", "false", "off" -> false
-        "true", "on" -> true
-        else -> error("PINVAULT_TOKEN_REQUIRE_CERT_BINDING must be true or false (got '${com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_REQUIRE_CERT_BINDING")}')")
-    }
+    val tokenRequireCertBinding = com.example.pinvault.server.service.ServerEnv.bool("PINVAULT_TOKEN_REQUIRE_CERT_BINDING", default = false)
     // MOCK_HOST_TOKEN_AUDIENCES: the Config API ids (the token's `aud`) a mock host accepts; unset = every
     // Config API this server runs.
     val mockHostTokenAudiences = com.example.pinvault.server.service.ServerEnv.get("MOCK_HOST_TOKEN_AUDIENCES")
@@ -701,11 +683,7 @@ private fun startServer() {
     // ...and, with PINVAULT_TOKEN_REQUIRE_PROOF (on unless set to false), only with a PinVault-Proof
     // per request signed by the device key the token's cnf.jkt names (ATTESTATION.md §5.1): a lifted
     // token is useless alone.
-    val tokenRequireProof = when (com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_REQUIRE_PROOF")?.trim()?.lowercase()) {
-        "false", "off" -> false
-        null, "", "true", "on" -> true
-        else -> error("PINVAULT_TOKEN_REQUIRE_PROOF must be true or false (got '${com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_REQUIRE_PROOF")}')")
-    }
+    val tokenRequireProof = com.example.pinvault.server.service.ServerSettingsCatalog.bool("PINVAULT_TOKEN_REQUIRE_PROOF")
     // PINVAULT_PROOF_PER_KEY_LIMIT: live proofs one device key may hold in a mock host's replay cache
     // (default 600, 0 = no limit): one device cannot fill the cache for the others (proof_quota).
     val proofPerKeyLimit = com.example.pinvault.server.service.ServerEnv.get("PINVAULT_PROOF_PER_KEY_LIMIT")?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -729,15 +707,11 @@ private fun startServer() {
         com.example.pinvault.server.service.attestation.TokenAnomalyDetector(
             windowSeconds = com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_ANOMALY_WINDOW_SECONDS")?.trim()?.toLongOrNull()
                 ?: com.example.pinvault.server.service.attestation.TokenAnomalyDetector.DEFAULT_WINDOW_SECONDS,
-            maxAddresses = com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_ANOMALY_MAX_ADDRESSES")?.trim()?.toIntOrNull()
-                ?: com.example.pinvault.server.service.attestation.TokenAnomalyDetector.DEFAULT_MAX_ADDRESSES,
-            maxRequests = com.example.pinvault.server.service.ServerEnv.get("PINVAULT_TOKEN_ANOMALY_MAX_REQUESTS")?.trim()?.toIntOrNull()
-                ?: com.example.pinvault.server.service.attestation.TokenAnomalyDetector.DEFAULT_MAX_REQUESTS
+            maxAddresses = com.example.pinvault.server.service.ServerSettingsCatalog.number("PINVAULT_TOKEN_ANOMALY_MAX_ADDRESSES").toInt(),
+            maxRequests = com.example.pinvault.server.service.ServerSettingsCatalog.number("PINVAULT_TOKEN_ANOMALY_MAX_REQUESTS").toInt()
         )
     }
-    val attestationAnomalyTtl = com.example.pinvault.server.service.ServerEnv.get("ATTESTATION_ANOMALY_TTL_SECONDS")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-        it.toLongOrNull()?.takeIf { v -> v in 60..30L * 86_400 } ?: error("ATTESTATION_ANOMALY_TTL_SECONDS must be 60–2592000 (got '$it')")
-    } ?: com.example.pinvault.server.service.attestation.AttestationService.DEFAULT_ANOMALY_TTL_SECONDS
+    val attestationAnomalyTtl = com.example.pinvault.server.service.ServerSettingsCatalog.number("ATTESTATION_ANOMALY_TTL_SECONDS", strict = true)
     val attestationPolicyStore = com.example.pinvault.server.store.AttestationPolicyStore(db)
     val attestedDeviceStore = com.example.pinvault.server.store.AttestedDeviceStore(db)
     // PINVAULT_TOKEN_ALG: ES256 (default since 2.4.2) signs PinVault-Tokens with an EC key that never
@@ -1513,42 +1487,16 @@ private fun startServer() {
                 val clientId = enrollmentTokenStore.validate(token)
                     ?: return@post call.respondText("""{"error":"Geçersiz veya kullanılmış token"}""", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                 val remote = call.request.origin.remoteAddress
-                // As on the Config API copy: a token bound to a device (V20) enrolls that device only.
                 val boundUid = enrollmentTokenStore.boundDeviceUid(token)
-                if (boundUid != null) {
-                    if (deviceUid == null) deviceUid = boundUid
-                    if (deviceUid != boundUid) {
-                        managementEnrollRefusals.refused(remote, clientId, "Enrollment of $clientId refused: the token is bound to another device", authenticated = true)
-                        return@post call.respondText("""{"error":"device_uid_mismatch","message":"This token was issued for another device."}""",
-                            ContentType.Application.Json, HttpStatusCode.Forbidden)
+                // The Config API handler's own checks, all before the token is spent
+                // (TokenEnrollment): identifier shapes, the token's device binding,
+                // revocation, one active identity per device.
+                when (val checked = com.example.pinvault.server.route.TokenEnrollment.precheck(clientId, deviceUid, boundUid, clientCertStore, clientIdentityStore)) {
+                    is com.example.pinvault.server.route.TokenEnrollment.Checked.Passed -> deviceUid = checked.deviceUid
+                    is com.example.pinvault.server.route.TokenEnrollment.Checked.Refused -> {
+                        checked.refusal.report?.let { managementEnrollRefusals.refused(remote, clientId, it, authenticated = true) }
+                        return@post call.respondText(checked.refusal.body, ContentType.Application.Json, checked.refusal.status)
                     }
-                }
-
-                // Same rules as the Config API copy, all before the token is
-                // spent: the device id is stored and matched against
-                // X-Device-Id; a revoked id stays revoked (client_certs.add
-                // would otherwise un-revoke it); one active identity per device.
-                // Without the device id, an mTLS listener would refuse the
-                // device's own X-Device-Id (DeviceIdBinding).
-                if (deviceUid != null && !com.example.pinvault.server.route.isValidIdentifier(deviceUid)) {
-                    return@post call.respondText("""{"error":"invalid_device_uid","message":"Letters, digits, '.', '_', ':' and '-' only, at most 64."}""",
-                        ContentType.Application.Json, HttpStatusCode.BadRequest)
-                }
-                if (clientCertStore.get(clientId)?.revoked == true || clientIdentityStore.get(clientId)?.revoked == true) {
-                    // The token was valid: per client id, as the Config API copy does.
-                    managementEnrollRefusals.refused(remote, clientId, "Enrollment of revoked client id $clientId refused", authenticated = true)
-                    return@post call.respondText(
-                        """{"error":"revoked","message":"This client id was revoked. Ask an administrator for a new one."}""",
-                        ContentType.Application.Json, HttpStatusCode.Forbidden
-                    )
-                }
-                val holder = deviceUid?.let { clientCertStore.activeHolderOf(it, exceptId = clientId) }
-                if (holder != null) {
-                    managementEnrollRefusals.refused(remote, clientId, "Enrollment of $clientId refused: device $deviceUid is enrolled as $holder", authenticated = true)
-                    return@post call.respondText(
-                        """{"error":"device_already_enrolled","message":"This device is enrolled under another client id. Ask an administrator to revoke it, then retry with the same token."}""",
-                        ContentType.Application.Json, HttpStatusCode.Conflict
-                    )
                 }
                 // A password the client can use, before the token is spent.
                 val wrapping = com.example.pinvault.server.service.P12Transfer.wrappingFor(call)
@@ -1560,49 +1508,26 @@ private fun startServer() {
                     return@post call.respondText("""{"error":"Geçersiz veya kullanılmış token"}""", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                 }
 
-                // Issued by the client CA: nothing is added to the truststore.
-                val result = certService.generateClientCertificate(clientId, wrapping.password)
-                // Never over a revoked row: a revocation that landed after the checks above stays.
-                if (!clientCertStore.addUnlessRevoked(clientId, result.commonName, result.fingerprint, java.time.Instant.now().toString(),
-                        deviceAlias = deviceAlias, deviceUid = deviceUid,
-                        // Proven only by the token's binding or the device id as the client id (V20).
-                        deviceUidProven = deviceUid != null && (deviceUid == clientId || deviceUid == boundUid))) {
-                    deviceUid?.let { clientCertStore.activeHolderOf(it, exceptId = clientId) }?.let { racing ->
-                        return@post call.respondText(
-                            """{"error":"device_already_enrolled","message":"This device is enrolled under another client id ($racing). Ask an administrator to revoke it, then retry."}""",
-                            ContentType.Application.Json, HttpStatusCode.Conflict
-                        )
+                // The Config API handler's own issuing steps (TokenEnrollment).
+                val result = when (val p12 = com.example.pinvault.server.route.TokenEnrollment.issueServerMadeP12(
+                    clientId, wrapping.password, deviceAlias, deviceUid,
+                    // Proven only by the token's binding or the device id as the client id (V20).
+                    deviceUidProven = deviceUid != null && (deviceUid == clientId || deviceUid == boundUid),
+                    configApiId = "", remote = remote,
+                    certService = certService, clientCertStore = clientCertStore, clientIdentityStore = clientIdentityStore, audit = auditLog,
+                    giveTokenBack = { enrollmentTokenStore.restore(token) }
+                )) {
+                    is com.example.pinvault.server.route.TokenEnrollment.P12.Refused -> {
+                        p12.refusal.report?.let { managementEnrollRefusals.refused(remote, clientId, it, authenticated = true) }
+                        return@post call.respondText(p12.refusal.body, ContentType.Application.Json, p12.refusal.status)
                     }
-                    return@post call.respondText(
-                        """{"error":"revoked","message":"This client id was revoked. Ask an administrator for a new one."}""",
-                        ContentType.Application.Json, HttpStatusCode.Forbidden
-                    )
+                    is com.example.pinvault.server.route.TokenEnrollment.P12.Issued -> {
+                        if (p12.anchorRemoved) refreshMtlsTrust("old client certificate anchor removed: $clientId", true)
+                        p12.result
+                    }
                 }
-                val p12Now = java.time.Instant.now().toString()
-                // Replacing a CSR identity of the same id: its key is retired (as on the Config API copy).
-                clientIdentityStore.supersede(clientId, p12Now).takeIf { it > 0 }?.let { retired ->
-                    auditLog.record("client_cert_key_replaced", "$clientId re-enrolled with a server-made P12: its $retired previous key(s) retired",
-                        target = clientId, actor = clientId, ip = call.request.origin.remoteAddress)
-                }
-                clientIdentityStore.recordServerMadeKey(clientId, result.spkiSha256, p12Now)
-                // An older self-signed P12 of the id (its own trust anchor) leaves the truststore.
-                if (com.example.pinvault.server.route.retireLegacyAnchor(certService, clientIdentityStore, clientId, result.spkiSha256, p12Now)) {
-                    refreshMtlsTrust("old client certificate anchor removed: $clientId", true)
-                }
-
-                // Integrity header (H-05). The library refuses to install a P12
-                // that arrives without X-P12-SHA256, so this management-port
-                // copy of the enrollment endpoint must send it just like the
-                // Config API copy in CertificateConfigRoute does — otherwise a
-                // client pointed at :8090 fails enrollment outright.
-                // A private key was made here and is leaving the server (as on the Config API copy).
-                auditLog.record("client_cert_issued", "Certificate issued to $clientId as a server-made P12 (valid until ${result.validUntil})",
-                    target = clientId, actor = clientId, ip = call.request.origin.remoteAddress,
-                    detail = kotlinx.serialization.json.buildJsonObject {
-                        put("format", kotlinx.serialization.json.JsonPrimitive("p12"))
-                        put("fingerprint", kotlinx.serialization.json.JsonPrimitive(result.fingerprint))
-                        put("notAfter", kotlinx.serialization.json.JsonPrimitive(result.validUntil))
-                    })
+                // Integrity header (H-05): the library refuses to install a P12 that
+                // arrives without X-P12-SHA256; P12Transfer.respond sends it.
                 call.response.header("Content-Disposition", "attachment; filename=\"$clientId.p12\"")
                 com.example.pinvault.server.service.P12Transfer.respond(call, result.p12Bytes, wrapping)
             }

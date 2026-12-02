@@ -71,11 +71,11 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     /// phones whose clock runs a few minutes slow (no network time, a manual
     /// setting) must not lose every config; the bound only has to stop an
     /// issuedAt so far ahead that it locks out the configs after it.
-    static let maxClockSkewMs: Int64 = 60 * 60 * 1000
+    static let maxClockSkewMs = ConfigIntakeRules.maxClockSkewMs
     /// Longest accepted expiresAt - issuedAt.
-    static let maxValidityMs: Int64 = 30 * 24 * 60 * 60 * 1000
+    static let maxValidityMs = ConfigIntakeRules.maxValidityMs
     /// Largest accepted step of a per-host version over the stored one.
-    static let maxVersionJump: Int64 = 1_000_000
+    static let maxVersionJump = ConfigIntakeRules.maxVersionJump
 
     private let configApi: any CertificateConfigApi
     private let configStore: any UpdaterConfigStore
@@ -719,28 +719,27 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             versionWatermarks[host] = max(versionWatermarks[host] ?? 0, pin.version)
         }
         for remotePin in remoteConfig.pins {
-            guard let watermark = versionWatermarks[remotePin.hostname.lowercased()] else {
-                // A host this device has never seen has nothing to jump from, so
-                // its first version is capped instead.
-                if Int64(remotePin.version) > Self.maxVersionJump {
-                    throw PinVaultError.security(message:
-                        "Per-host version rejected for \(remotePin.hostname): first version " +
-                            "v\(remotePin.version) is above \(Self.maxVersionJump)."
-                    )
-                }
-                continue
-            }
-            if remotePin.version < watermark {
+            let watermark = versionWatermarks[remotePin.hostname.lowercased()]
+            // A host this device has never seen has nothing to jump from, so
+            // its first version is capped instead (ConfigIntakeRules).
+            switch ConfigIntakeRules.versionProblem(watermark: watermark, version: remotePin.version) {
+            case .firstTooHigh:
+                throw PinVaultError.security(message:
+                    "Per-host version rejected for \(remotePin.hostname): first version " +
+                        "v\(remotePin.version) is above \(Self.maxVersionJump)."
+                )
+            case .downgrade:
                 throw PinVaultError.security(message:
                     "Per-host version downgrade rejected for \(remotePin.hostname): " +
-                        "remote v\(remotePin.version) < stored v\(watermark)."
+                        "remote v\(remotePin.version) < stored v\(watermark ?? 0)."
                 )
-            }
-            if Int64(remotePin.version) - Int64(watermark) > Self.maxVersionJump {
+            case .jump:
                 throw PinVaultError.security(message:
                     "Per-host version jump rejected for \(remotePin.hostname): " +
-                        "remote v\(remotePin.version) is more than \(Self.maxVersionJump) above stored v\(watermark)."
+                        "remote v\(remotePin.version) is more than \(Self.maxVersionJump) above stored v\(watermark ?? 0)."
                 )
+            case nil:
+                break
             }
         }
 
@@ -850,40 +849,45 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     /// A signed config must carry both fields.
     private func checkPlausible(_ config: CertificateConfig, signed: Bool) throws {
         let now = clock()
-        if signed, config.issuedAt <= 0 || config.expiresAt <= 0 {
+        // "Already expired" by the trusted clock where there is one, except for
+        // a config newer than all before (SignedConfigVerifier.expiryNow).
+        let trusted = trustedClock
+        var expiryNow = now
+        let problem = try ConfigIntakeRules.windowProblem(
+            issuedAt: config.issuedAt, expiresAt: config.expiresAt, signed: signed, now: now
+        ) {
+            expiryNow = try SignedConfigVerifier.expiryNow(
+                config: config,
+                wall: clock,
+                trustedNow: trusted.map { clock in { clock.now() } },
+                issuedAtWatermark: { try configStore.getCurrentIssuedAt() }
+            )
+            return expiryNow
+        }
+        switch problem {
+        case nil:
+            return
+        case .missingTimes:
             throw PinVaultError.security(message:
                 "Config rejected: a signed config must carry issuedAt and expiresAt " +
                     "(issuedAt=\(config.issuedAt), expiresAt=\(config.expiresAt))."
             )
-        }
-        if config.issuedAt > now + Self.maxClockSkewMs {
+        case .issuedAhead:
             throw PinVaultError.security(message:
                 "Config rejected: issuedAt=\(config.issuedAt) is \((config.issuedAt - now) / 1000)s ahead of this " +
                     "device's clock (now=\(now)); more than \(Self.maxClockSkewMs / 60_000) minutes ahead is refused."
             )
-        }
-        // "Already expired" by the trusted clock where there is one, except for
-        // a config newer than all before (SignedConfigVerifier.expiryNow).
-        let trusted = trustedClock
-        let expiryNow = try SignedConfigVerifier.expiryNow(
-            config: config,
-            wall: clock,
-            trustedNow: trusted.map { clock in { clock.now() } },
-            issuedAtWatermark: { try configStore.getCurrentIssuedAt() }
-        )
-        if config.expiresAt > 0, config.expiresAt <= expiryNow {
+        case .expired:
             throw PinVaultError.security(message:
                 "Config rejected: already expired (expiresAt=\(config.expiresAt), now=\(expiryNow)); the stored config is kept."
             )
-        }
-        if config.issuedAt > 0, config.expiresAt > 0, config.expiresAt - config.issuedAt > Self.maxValidityMs {
+        case .windowTooLong:
             throw PinVaultError.security(message:
                 "Config rejected: valid for \((config.expiresAt - config.issuedAt) / 3_600_000)h " +
                     "(issuedAt=\(config.issuedAt), expiresAt=\(config.expiresAt)); more than " +
                     "\(Self.maxValidityMs / 86_400_000) days is refused."
             )
-        }
-        if config.expiresAt > now + Self.maxValidityMs + Self.maxClockSkewMs {
+        case .expiresTooFar:
             throw PinVaultError.security(message:
                 "Config rejected: expiresAt=\(config.expiresAt) is \((config.expiresAt - now) / 3_600_000)h from now; " +
                     "more than \(Self.maxValidityMs / 86_400_000) days is refused."

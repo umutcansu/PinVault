@@ -33,20 +33,23 @@ object PinChain {
      * Why devices would not honour a pin of `chain[anchor]` (an issuer above
      * the leaf), in words for the operator, or null when they would.
      */
-    fun issuerProblem(chain: List<X509Certificate>, anchor: Int): String? {
+    fun issuerProblem(chain: List<X509Certificate>, anchor: Int): String? = issuerProblemOf(chain, anchor)?.text
+
+    /** Why devices would not honour a pin of `chain[anchor]`, as a code and words ([IssuerProblem]), or null when they would. */
+    fun issuerProblemOf(chain: List<X509Certificate>, anchor: Int): IssuerProblem? {
         val leaf = chain[0]
         // PKIX takes a trust anchor as given, so that it is a CA is checked here.
-        if (chain[anchor].basicConstraints < 0) return "it is not a CA certificate"
+        if (chain[anchor].basicConstraints < 0) return IssuerProblem.NOT_A_CA
         val serverCertificate = try {
             leaf.extendedKeyUsage.let { it == null || SERVER_AUTH in it || ANY_EXTENDED_KEY_USAGE in it }
         } catch (e: java.security.cert.CertificateParsingException) {
             false
         }
-        if (!serverCertificate) return "the site's certificate is not a TLS server certificate"
+        if (!serverCertificate) return IssuerProblem.NOT_A_SERVER_CERTIFICATE
         try {
             leaf.checkValidity()
         } catch (e: GeneralSecurityException) {
-            return "the site's certificate has expired or is not valid yet"
+            return IssuerProblem.LEAF_NOT_VALID
         }
         return try {
             chain[anchor].checkValidity()
@@ -55,10 +58,23 @@ object PinChain {
             CertPathValidator.getInstance("PKIX").validate(path, params)
             null
         } catch (e: GeneralSecurityException) {
-            "the site's certificate does not chain to it"
+            IssuerProblem.DOES_NOT_CHAIN
         } catch (e: IllegalArgumentException) {
-            "the site's certificate does not chain to it"
+            IssuerProblem.DOES_NOT_CHAIN
         }
+    }
+
+    /**
+     * Why the certificate above a site's own cannot be its backup pin. [code]
+     * is what the panel translates; [text] the operator's words in an answer.
+     */
+    enum class IssuerProblem(val code: String, val text: String) {
+        /** The site served its certificate alone: there is nothing above it. */
+        SINGLE_CERTIFICATE("single_certificate", "the site serves its certificate alone"),
+        NOT_A_CA("not_a_ca", "it is not a CA certificate"),
+        NOT_A_SERVER_CERTIFICATE("not_a_server_certificate", "the site's certificate is not a TLS server certificate"),
+        LEAF_NOT_VALID("leaf_not_valid", "the site's certificate has expired or is not valid yet"),
+        DOES_NOT_CHAIN("does_not_chain", "the site's certificate does not chain to it")
     }
 
     private const val SERVER_AUTH = "1.3.6.1.5.5.7.3.1"

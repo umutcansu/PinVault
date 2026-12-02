@@ -13,6 +13,7 @@ import io.github.umutcansu.pinvault.store.VaultStorageProvider
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -407,5 +408,46 @@ class VaultFileSignatureRouterTest {
 
         val unknownApi = routerWith(MemStore(), answering(unsigned)).fetchFile(fileFor("ts").copy(configApiId = "gone")) as VaultFileResult.Failed
         assertEquals(VaultFileResult.Failed.CODE_NOT_CONFIGURED, unknownApi.code)
+    }
+
+    // ── One fetch per file at a time ────────────────────────────────────
+
+    /** An API that says how many downloads were in flight at once, per run. */
+    private fun slowApi(inFlightMax: java.util.concurrent.atomic.AtomicInteger): CertificateConfigApi {
+        val inFlight = java.util.concurrent.atomic.AtomicInteger()
+        return mockk<CertificateConfigApi>().also {
+            coEvery { it.downloadVaultFileWithMeta(any(), any(), any(), any()) } coAnswers {
+                inFlightMax.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+                kotlinx.coroutines.delay(50)
+                inFlight.decrementAndGet()
+                VaultFetchResponse(content = "bytes".toByteArray(), version = 1, encryption = "plain", notModified = false)
+            }
+        }
+    }
+
+    private fun unsignedBlock() = ConfigApiBlock(
+        id = "default", configUrl = "https://example.test/", bootstrapPins = emptyList(), signaturePublicKey = null
+    )
+
+    @Test
+    fun `two fetches of one file run one after the other`() = runTest {
+        // The periodic worker's sync and the app's own fetchFile: side by side
+        // they stored one answer's content under the other's signatures.
+        val max = java.util.concurrent.atomic.AtomicInteger()
+        val router = routerWith(MemStore(), slowApi(max), unsignedBlock())
+        val a = async { router.fetchFile(fileFor("model")) }
+        val b = async { router.fetchFile(fileFor("model")) }
+        a.await(); b.await()
+        assertEquals(1, max.get())
+    }
+
+    @Test
+    fun `fetches of different files do not wait for each other`() = runTest {
+        val max = java.util.concurrent.atomic.AtomicInteger()
+        val router = routerWith(MemStore(), slowApi(max), unsignedBlock())
+        val a = async { router.fetchFile(fileFor("model")) }
+        val b = async { router.fetchFile(fileFor("rules")) }
+        a.await(); b.await()
+        assertEquals(2, max.get())
     }
 }

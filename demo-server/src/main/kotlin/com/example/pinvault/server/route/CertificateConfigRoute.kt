@@ -258,63 +258,14 @@ fun Route.certificateConfigRoutes(
                 return@post call.respondText("""{"error":"token gerekli — management API'den token oluşturun"}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
             }
 
-            // The client id is printed in the dashboard and goes into the
-            // certificate subject; the device id is stored and matched against
-            // X-Device-Id. Neither may carry markup or extra name parts.
-            if (!isValidIdentifier(clientId)) {
-                return@post call.respondText("""{"error":"invalid_client_id","message":"Letters, digits, '.', '_', ':' and '-' only, at most 64."}""",
-                    ContentType.Application.Json, HttpStatusCode.BadRequest)
-            }
-            // Open mode takes the client id from the device: `client-ca` would name
-            // the client CA's truststore entry, which revoke and forget act on.
-            if (isReservedClientId(clientId)) {
-                return@post call.respondText(RESERVED_CLIENT_ID, ContentType.Application.Json, HttpStatusCode.BadRequest)
-            }
-            if (deviceUid != null && !isValidIdentifier(deviceUid)) {
-                return@post call.respondText("""{"error":"invalid_device_uid","message":"Letters, digits, '.', '_', ':' and '-' only, at most 64."}""",
-                    ContentType.Application.Json, HttpStatusCode.BadRequest)
-            }
-
-            // A token minted for one device enrolls that device only: another
-            // device id is refused before the token is spent; none means that one.
-            boundUid?.let { bound ->
-                if (deviceUid == null) deviceUid = bound
-                if (deviceUid != bound) {
-                    enrollRefused(call.request.origin.remoteAddress, clientId, "Enrollment of $clientId refused: the token is bound to another device", tokenValid)
-                    return@post call.respondText("""{"error":"device_uid_mismatch","message":"This token was issued for another device."}""",
-                        ContentType.Application.Json, HttpStatusCode.Forbidden)
-                }
-            }
-
             val remote = call.request.origin.remoteAddress
-
-            // A revoked client id stays revoked: re-enrolling it would otherwise
-            // put the identity straight back into trust (INSERT OR REPLACE in
-            // client_certs used to do exactly that). Checked before the token
-            // is spent so an operator's token is not wasted on a refusal.
-            if (clientCertStore?.get(clientId)?.revoked == true || clientIdentityStore?.get(clientId)?.revoked == true) {
-                enrollRefused(remote, clientId, "Enrollment of revoked client id $clientId refused", tokenValid)
-                return@post call.respondText(
-                    """{"error":"revoked","message":"This client id was revoked. Ask an administrator for a new one."}""",
-                    ContentType.Application.Json, HttpStatusCode.Forbidden
-                )
-            }
-
-            // One active identity per device. The device id is whatever the
-            // enrolling party sends, and token_mtls and E2E key registration
-            // trust it to tie a certificate to a device: a second identity
-            // claiming a device id that is already enrolled could act for that
-            // device. Re-enrolling under the same client id replaces it; a new
-            // client id needs the old one revoked first. Before the token is
-            // spent, so the device can retry with it once that is done.
-            if (deviceUid != null) {
-                val holder = clientCertStore?.activeHolderOf(deviceUid, exceptId = clientId)
-                if (holder != null) {
-                    enrollRefused(remote, clientId, "Enrollment of $clientId refused: device $deviceUid is enrolled as $holder", tokenValid)
-                    return@post call.respondText(
-                        """{"error":"device_already_enrolled","message":"This device is enrolled under another client id. Ask an administrator to revoke it, then retry with the same token."}""",
-                        ContentType.Application.Json, HttpStatusCode.Conflict
-                    )
+            // Identifier shapes, the token's device binding, revocation and one
+            // identity per device — all before the token is spent (TokenEnrollment).
+            when (val checked = TokenEnrollment.precheck(clientId, deviceUid, boundUid, clientCertStore, clientIdentityStore)) {
+                is TokenEnrollment.Checked.Passed -> deviceUid = checked.deviceUid
+                is TokenEnrollment.Checked.Refused -> {
+                    checked.refusal.report?.let { enrollRefused(remote, clientId, it, tokenValid) }
+                    return@post call.respondText(checked.refusal.body, ContentType.Application.Json, checked.refusal.status)
                 }
             }
             // CSR enrollment: the device keeps its key, we only sign a
@@ -522,55 +473,24 @@ fun Route.certificateConfigRoutes(
             }
 
             checkNotNull(wrapping) // the CSR flow returned above
-            // Issued by the client CA: nothing is added to the truststore.
-            val result = try {
-                certService.generateClientCertificate(clientId, wrapping.password)
-            } catch (e: Exception) {
-                giveTokenBack()
-                throw e
-            }
-            // Never over a revoked row: a revocation that landed after the checks above stays.
-            if (clientCertStore?.addUnlessRevoked(clientId, result.commonName, result.fingerprint, java.time.Instant.now().toString(),
-                    deviceAlias = deviceAlias, deviceUid = deviceUid, deviceUidProven = deviceUidProven) == false) {
-                deviceUid?.let { clientCertStore.activeHolderOf(it, exceptId = clientId) }?.let { holder ->
-                    enrollRefused(remote, clientId, "Enrollment of $clientId refused: device $deviceUid is enrolled as $holder", tokenValid)
-                    giveTokenBack()
-                    return@post call.respondText(
-                        """{"error":"device_already_enrolled","message":"This device is enrolled under another client id. Ask an administrator to revoke it, then retry with the same token."}""",
-                        ContentType.Application.Json, HttpStatusCode.Conflict
-                    )
+            val result = when (val p12 = TokenEnrollment.issueServerMadeP12(
+                clientId, wrapping.password, deviceAlias, deviceUid, deviceUidProven, configApiId, remote,
+                certService, clientCertStore, clientIdentityStore, audit, ::giveTokenBack
+            )) {
+                is TokenEnrollment.P12.Refused -> {
+                    p12.refusal.report?.let { enrollRefused(remote, clientId, it, tokenValid) }
+                    return@post call.respondText(p12.refusal.body, ContentType.Application.Json, p12.refusal.status)
                 }
-                enrollRefused(remote, clientId, "Enrollment of $clientId refused: revoked while it was being issued", tokenValid)
-                return@post call.respondText(
-                    """{"error":"revoked","message":"This client id was revoked. Ask an administrator for a new one."}""",
-                    ContentType.Application.Json, HttpStatusCode.Forbidden
-                )
+                is TokenEnrollment.P12.Issued -> {
+                    // Only a removed anchor needs the mTLS listeners (Config APIs and mock
+                    // hosts, which read the truststore when they start) restarted — Main
+                    // folds repeated requests into one per interval (CoalescedRestart).
+                    if (p12.anchorRemoved) {
+                        if (onClientCertEnrolled != null) onClientCertEnrolled() else mockServerManager?.restartMtlsServers(certService)
+                    }
+                    p12.result
+                }
             }
-            val p12Now = java.time.Instant.now().toString()
-            // A token minted again for an id enrolled over a CSR, used without
-            // one: the P12 replaces that identity, whose key is retired.
-            clientIdentityStore?.supersede(clientId, p12Now)?.takeIf { it > 0 }?.let { retired ->
-                audit?.record("client_cert_key_replaced", "$clientId re-enrolled with a server-made P12: its $retired previous key(s) retired",
-                    configApiId, clientId, actor = clientId, ip = remote)
-            }
-            // The new key on record, every older one of the id retired.
-            clientIdentityStore?.recordServerMadeKey(clientId, result.spkiSha256, p12Now)
-            // An older self-signed P12 of the same id was its own trust anchor: it goes.
-            // Only then do the mTLS listeners (Config APIs and mock hosts, which read
-            // the truststore when they start) need a restart — Main folds repeated
-            // requests into one per interval (CoalescedRestart).
-            if (retireLegacyAnchor(certService, clientIdentityStore, clientId, keep = result.spkiSha256, now = p12Now)) {
-                if (onClientCertEnrolled != null) onClientCertEnrolled() else mockServerManager?.restartMtlsServers(certService)
-            }
-
-            // A private key was made here and is leaving the server: recorded like a CSR issuance.
-            audit?.record("client_cert_issued", "Certificate issued to $clientId as a server-made P12 (valid until ${result.validUntil})",
-                configApiId, clientId, actor = clientId, ip = remote,
-                detail = kotlinx.serialization.json.buildJsonObject {
-                    put("format", kotlinx.serialization.json.JsonPrimitive("p12"))
-                    put("fingerprint", kotlinx.serialization.json.JsonPrimitive(result.fingerprint))
-                    put("notAfter", kotlinx.serialization.json.JsonPrimitive(result.validUntil))
-                })
             com.example.pinvault.server.service.P12Transfer.respond(call, result.p12Bytes, wrapping)
         }
 
@@ -1241,37 +1161,10 @@ internal suspend fun ApplicationCall.applyPinConfigUpdate(
         return
     }
 
-    // Per-host versioning: sadece değişen host'ların versiyonunu artır.
-    //
-    // "Changed" is the whole entry but its version — pins, `mtls`,
-    // `forceUpdate`, `clientCertVersion`. The client's change detection is
-    // version based (SSLCertificateUpdater.updateNow answers AlreadyCurrent
-    // for a version it holds), so a flag that moved without the version
-    // never reached a fielded device: a host switched to mTLS, or a rotated
-    // host client certificate, was seen only by a device whose data had been
-    // wiped. The toggle-mtls and upload-client-cert routes bump for their own
-    // change; this is the same rule for the whole entry.
-    //
-    // Names are matched ignoring case, as devices match them: an entry that
-    // differs from a host of the scope only by case is that host — it keeps
-    // the stored spelling and its version goes on from where it was.
-    val currentByLowerName = current.pins.associateBy { it.hostname.lowercase() }
+    // Versions and trust roots as the write stores them — the approval card
+    // asks the same function (PinUpdate.plan).
     val currentPinMap = current.pins.associateBy { it.hostname }
-    val updatedPins = incoming.pins.map { sentPin ->
-        val oldPin = currentByLowerName[sentPin.hostname.lowercase()]
-        val newPin = if (oldPin != null) sentPin.copy(hostname = oldPin.hostname) else sentPin
-        when {
-            oldPin == null -> newPin.copy(version = 1) // yeni host
-            oldPin.copy(version = newPin.version) != newPin -> newPin.copy(version = oldPin.version + 1) // girdi değişti
-            else -> newPin.copy(version = oldPin.version) // değişmedi
-        }
-    }
-    // Managed trust roots (ATTESTATION.md §10) travel with the pins. A body
-    // that carries `trustRoots` replaces the scope's list (`[]` clears it); a
-    // body without the field — an older script or dashboard — keeps the list
-    // the scope has, so a pin edit cannot drop the roots by accident.
-    val trustRoots = if (bodyJson.containsKey("trustRoots")) incoming.trustRoots.map { it.trim() } else current.trustRoots
-    val updated = incoming.copy(pins = updatedPins, trustRoots = trustRoots)
+    val updated = com.example.pinvault.server.service.PinUpdate.plan(current, incoming, bodyJson.containsKey("trustRoots"))
 
     val errors = validatePinConfig(updated)
     if (errors.isNotEmpty()) {

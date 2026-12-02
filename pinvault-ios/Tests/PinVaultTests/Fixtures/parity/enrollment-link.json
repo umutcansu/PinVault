@@ -1,0 +1,115 @@
+{
+  "_about": "What a scanned QR code or an opened link may hand an app for enrollment: the enrollment token or the enrollment policy code, nothing else. Android: config/EnrollmentLink.kt, iOS: Config/EnrollmentLink.swift. Accepted forms: the bare value, `pinvault-enroll:<value>`, `pinvault://enroll?token=<value>` (prefixes compared without case). Leading/trailing whitespace is dropped (scanners add a newline). The value is 8-128 characters of A-Z a-z 0-9 '-' and '_' (enrollment tokens are base64url, policy codes Crockford base32 with dashes). Anything else — another parameter (an address, a pin), a fragment, a second token, another scheme, percent-escapes, inner whitespace — is refused: where the device connects comes from the app's security file, never from a QR code. `value` null = refused.",
+  "cases": [
+    {
+      "name": "a bare enrollment policy code as the panel's QR shows it",
+      "text": "K7QM2-XRT9V-ABCDE-FGHJK-MNPQR",
+      "value": "K7QM2-XRT9V-ABCDE-FGHJK-MNPQR"
+    },
+    {
+      "name": "a bare hex token",
+      "text": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "value": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+    },
+    {
+      "name": "a base64url enrollment token as the panel makes it",
+      "text": "q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw",
+      "value": "q3_Zk-8vR2mX0aLp_Yt7Wc4N9eHj1uBsDfGhK5oQxVw"
+    },
+    {
+      "name": "the pinvault-enroll: form",
+      "text": "pinvault-enroll:a1b2c3d4e5f6a7b8",
+      "value": "a1b2c3d4e5f6a7b8"
+    },
+    {
+      "name": "the prefix in another case",
+      "text": "PINVAULT-ENROLL:a1b2c3d4e5f6a7b8",
+      "value": "a1b2c3d4e5f6a7b8"
+    },
+    {
+      "name": "the link form",
+      "text": "pinvault://enroll?token=a1b2c3d4e5f6a7b8",
+      "value": "a1b2c3d4e5f6a7b8"
+    },
+    {
+      "name": "a scanner's trailing newline",
+      "text": "  a1b2c3d4e5f6a7b8\n",
+      "value": "a1b2c3d4e5f6a7b8"
+    },
+    {
+      "name": "exactly 8 characters",
+      "text": "abcdefgh",
+      "value": "abcdefgh"
+    },
+    {
+      "name": "too short",
+      "text": "abcdefg",
+      "value": null
+    },
+    {
+      "name": "129 characters",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "value": null
+    },
+    {
+      "name": "empty",
+      "text": "",
+      "value": null
+    },
+    {
+      "name": "the prefix without a value",
+      "text": "pinvault-enroll:",
+      "value": null
+    },
+    {
+      "name": "a link that also names an address",
+      "text": "pinvault://enroll?token=a1b2c3d4e5f6a7b8&url=https://evil.example/",
+      "value": null
+    },
+    {
+      "name": "an address before the token",
+      "text": "pinvault://enroll?url=https://evil.example/&token=a1b2c3d4e5f6a7b8",
+      "value": null
+    },
+    {
+      "name": "a second token",
+      "text": "pinvault://enroll?token=a1b2c3d4e5f6a7b8&token=b1b2c3d4e5f6a7b8",
+      "value": null
+    },
+    {
+      "name": "a fragment",
+      "text": "pinvault://enroll?token=a1b2c3d4e5f6a7b8#x",
+      "value": null
+    },
+    {
+      "name": "a web address",
+      "text": "https://evil.example/enroll?token=a1b2c3d4e5f6a7b8",
+      "value": null
+    },
+    {
+      "name": "another path of the scheme",
+      "text": "pinvault://pins?token=a1b2c3d4e5f6a7b8",
+      "value": null
+    },
+    {
+      "name": "percent-escapes",
+      "text": "pinvault-enroll:a1b2c3d4%2Fe5f6a7b8",
+      "value": null
+    },
+    {
+      "name": "inner whitespace",
+      "text": "K7QM2 XRT9V ABCDE FGHJK MNPQR",
+      "value": null
+    },
+    {
+      "name": "a JSON blob",
+      "text": "{\"token\":\"a1b2c3d4e5f6a7b8\"}",
+      "value": null
+    },
+    {
+      "name": "non-ASCII letters",
+      "text": "a1b2c3d4ğ5f6a7b8",
+      "value": null
+    }
+  ]
+}

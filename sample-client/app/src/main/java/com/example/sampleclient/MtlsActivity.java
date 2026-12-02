@@ -7,6 +7,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import io.github.umutcansu.pinvault.PinVault;
+import io.github.umutcansu.pinvault.config.EnrollmentLink;
 import io.github.umutcansu.pinvault.model.ClientCertEnrollmentResult;
 
 /**
@@ -148,8 +149,22 @@ public class MtlsActivity extends ActionActivity {
         // Token (ya da kayıt kodu) tek kullanımlık bir gizli değer: istek yola
         // çıkınca ekranda ve alanın belleğinde kalmasın. Kayıt olmazsa yeniden girilir.
         tokenInput.setText("");
+        // QR kodundan ya da bağlantıdan gelen değer (pinvault-enroll:…, pinvault://enroll?token=…):
+        // kütüphane yalnızca token'ı / kodu çıkarır; adres ya da pin taşıyan bir bağlantıyı
+        // reddeder (cihazın nereye bağlanacağı QR'dan gelmez). Düz yazılan token aynen gider.
+        final String value;
+        if (token.regionMatches(true, 0, "pinvault", 0, "pinvault".length())) {
+            EnrollmentLink link = EnrollmentLink.parse(token);
+            if (link == null) {
+                showResult(getString(R.string.mtls_link_refused));
+                return;
+            }
+            value = link.getValue();
+        } else {
+            value = token;
+        }
         runAction(getString(R.string.mtls_enrolling), () -> {
-            ClientCertEnrollmentResult result = PinManagerLite.enrollBlocking(getApplicationContext(), token);
+            ClientCertEnrollmentResult result = PinManagerLite.enrollBlocking(getApplicationContext(), value);
             if (result instanceof ClientCertEnrollmentResult.Pending) {
                 return awaitApproval((ClientCertEnrollmentResult.Pending) result);
             }

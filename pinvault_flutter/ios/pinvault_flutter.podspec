@@ -18,9 +18,10 @@ Pod::Spec.new do |s|
   # the app's Podfile names it:
   #   pod 'PinVault', :git => 'https://github.com/umutcansu/PinVault.git', :tag => 'v2.12.1'
   # (or `:path => '<checkout>'` for a local checkout, as the example does).
-  # 2.6.0: PinnedSession.makeWebSocketTask(for:), which the pinned WebSocket calls.
-  # 2.6.1: without tokenHosts only the Config API carries the token.
-  s.dependency 'PinVault', '>= 2.6.1'
+  # The floor is the release this plugin is built and tested against, the same
+  # one its Package.swift asks for (`from:`): an older tag satisfied the former
+  # '>= 2.6.1' here and then did not carry what the bridge calls.
+  s.dependency 'PinVault', '>= 2.12.1'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }

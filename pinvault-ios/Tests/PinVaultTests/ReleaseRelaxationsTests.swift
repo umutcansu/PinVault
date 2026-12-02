@@ -61,7 +61,8 @@ final class ReleaseRelaxationsTests: XCTestCase {
         XCTAssertEqual(
             message,
             "Release build refused: Config API 'api': allowUnpinnedConfigApi() — test relaxations. Remove them for release, " +
-                "or call allowRelaxationsInRelease() on the block to keep them deliberately."
+                "or keep them deliberately: allowRelaxationsInRelease() on the block in code, or " +
+                "SecurityFileOptions(acceptFileRelaxationsInRelease: true) when starting from the security file."
         )
     }
 

@@ -149,7 +149,7 @@ class CertChangePlanner(
                 HostPatternRules.error(name)?.let { throw PlanRefused(HttpStatusCode.BadRequest, it) }
                 certService.planGenerated(name)
             }
-            Kind.ADD_FETCHED -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), null, jsonField(body, "backupPin"))
+            Kind.ADD_FETCHED -> fetched(body, null)
             Kind.ADD_UPLOADED -> {
                 val form = form(contentType, body)
                 val host = form.fields["hostname"]?.trim()?.takeIf { it.isNotEmpty() }
@@ -159,13 +159,13 @@ class CertChangePlanner(
             Kind.REGENERATE -> certService.planGenerated(hostname!!)
             Kind.ROTATE -> certService.planRotation(keystoreId(hostname!!), hostname)
             Kind.UPLOAD -> imported(form(contentType, body), hostname!!, keepBackupOf = keystoreId(hostname))
-            Kind.FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), hostname!!, jsonField(body, "backupPin"), pinnedHost = hostname)
+            Kind.FETCH -> fetched(body, hostname!!, pinnedHost = hostname)
             Kind.BOOTSTRAP_REGENERATE -> certService.planGenerated(BOOTSTRAP_HOST)
             Kind.BOOTSTRAP_ROTATE -> certService.planRotation(serverCertId, BOOTSTRAP_HOST)
             // The pins stay exactly as apps hold them; check() made sure the served key is one of them.
             Kind.BOOTSTRAP_RENEW -> certService.planRenewal(serverCertId, BOOTSTRAP_HOST, bootstrapPins().filter { it !in offlineBootstrapPins() })
             Kind.BOOTSTRAP_UPLOAD -> imported(form(contentType, body), BOOTSTRAP_HOST, keepBackupOf = serverCertId)
-            Kind.BOOTSTRAP_FETCH -> fetched(jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli"), BOOTSTRAP_HOST, jsonField(body, "backupPin"))
+            Kind.BOOTSTRAP_FETCH -> fetched(body, BOOTSTRAP_HOST)
             Kind.BOOTSTRAP_OFFLINE_ADD, Kind.BOOTSTRAP_OFFLINE_REMOVE -> offlinePinChange(kind, jsonField(body, "pin"))
             Kind.BOOTSTRAP_ROTATE_OFFLINE -> offlinePromotion(form(contentType, body))
         }.let { if (kind.host) it else withOfflinePins(kind, it) }
@@ -264,20 +264,29 @@ class CertChangePlanner(
         hostStore.listConfigApisFor(hostname).filter { scope -> pinConfigStore.load(scope).pins.any { it.hostname == hostname } }.sorted()
 
     /**
-     * [backupPin]: the operator's second pin in place of the issuer's. [pinnedHost]:
-     * the name the certificate is asked for when it is not the URL's host (see
-     * [CertificateService.fetchFromUrl]).
+     * A fetch request's fields: `url`; the backup choice — `backupPin` (the
+     * operator's second pin of the site) or `trustIssuer: true` (the CA's
+     * pin), neither = the CA (the API default); `expectedLeafPin` (the leaf
+     * the operator expects). [pinnedHost]: the name the certificate is asked
+     * for when it is not the URL's host (see [CertificateService.fetchFromUrl]).
      */
-    private fun fetched(url: String, hostname: String?, backupPin: String?, pinnedHost: String? = null): CertPlan = try {
-        certService.planFetched(url, hostname, backupPin, pinnedHost)
-    } catch (e: NoSecondCertificateException) {
-        throw PlanRefused(HttpStatusCode.UnprocessableEntity, reason("no_second_certificate", e.message ?: ""))
-    } catch (e: IssuerNotPinnableException) {
-        throw PlanRefused(HttpStatusCode.UnprocessableEntity, reason("issuer_not_pinnable", e.message ?: ""))
-    } catch (e: EgressRefusedException) {
-        throw PlanRefused(HttpStatusCode.BadRequest, reason("target_not_allowed", e.message ?: "This address may not be fetched."))
-    } catch (e: Exception) {
-        throw PlanRefused(HttpStatusCode.BadRequest, "Baglanti hatasi: ${e.message}")
+    private fun fetched(body: ByteArray, hostname: String?, pinnedHost: String? = null): CertPlan {
+        val url = jsonField(body, "url") ?: throw PlanRefused(HttpStatusCode.BadRequest, "url gerekli")
+        val trustIssuer = jsonBoolean(body, "trustIssuer")
+        return try {
+            certService.planFetched(url, hostname, jsonField(body, "backupPin"), pinnedHost, trustIssuer, jsonField(body, "expectedLeafPin"))
+        } catch (e: Exception) {
+            throw fetchRefusal(e)
+        }
+    }
+
+    /** A JSON boolean field; absent or null = null, any other type is refused (400 `invalid_field`). */
+    private fun jsonBoolean(body: ByteArray, name: String): Boolean? {
+        val value = runCatching { (Json.parseToJsonElement(body.decodeToString()) as JsonObject)[name] }.getOrNull() ?: return null
+        if (value is kotlinx.serialization.json.JsonNull) return null
+        val primitive = value as? JsonPrimitive
+        return primitive?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull()
+            ?: throw PlanRefused(HttpStatusCode.BadRequest, reason("invalid_field", "$name must be true or false."))
     }
 
     private fun form(contentType: String?, body: ByteArray): MultipartForm =
@@ -306,6 +315,21 @@ class CertChangePlanner(
     private fun reason(reason: String, error: String) = buildJsonObject { put("reason", reason); put("error", error) }
 
     companion object {
+        /** The answer to a failed read of a URL's certificate (one mapping, one set of reasons). */
+        fun fetchRefusal(e: Exception): PlanRefused = when (e) {
+            is PlanRefused -> e
+            is FetchChoiceRefused -> PlanRefused(HttpStatusCode.fromValue(e.status), buildJsonObject {
+                put("reason", e.reason); put("error", e.message ?: e.reason)
+                e.extra.forEach { (k, v) -> put(k, v) }
+            })
+            is NoSecondCertificateException -> PlanRefused(HttpStatusCode.UnprocessableEntity, refusal("no_second_certificate", e.message ?: ""))
+            is IssuerNotPinnableException -> PlanRefused(HttpStatusCode.UnprocessableEntity, refusal("issuer_not_pinnable", e.message ?: ""))
+            is EgressRefusedException -> PlanRefused(HttpStatusCode.BadRequest, refusal("target_not_allowed", e.message ?: "This address may not be fetched."))
+            else -> PlanRefused(HttpStatusCode.BadRequest, "Baglanti hatasi: ${e.message}")
+        }
+
+        private fun refusal(reason: String, error: String) = buildJsonObject { put("reason", reason); put("error", error) }
+
         /** The name the Config API's own certificate is issued for. */
         const val BOOTSTRAP_HOST = "localhost"
 

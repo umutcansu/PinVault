@@ -502,20 +502,6 @@ class ClientIdentityStore(private val db: DatabaseManager) {
         }
     }
 
-    private fun <T> inTransaction(conn: java.sql.Connection, block: () -> T): T {
-        conn.autoCommit = false
-        try {
-            val result = block()
-            if (!conn.autoCommit) conn.commit()
-            return result
-        } catch (e: Exception) {
-            runCatching { conn.rollback() }
-            throw e
-        } finally {
-            runCatching { conn.autoCommit = true }
-        }
-    }
-
     /**
      * Renewal: a new certificate over the same key. Never changes the key or
      * the revoked flag.

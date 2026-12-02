@@ -564,7 +564,9 @@ class BackendTest {
                 contentType(ContentType.Application.Json)
                 setBody("""{"url":"$url","backupPin":"${Pki.pin(leaf)}"}""")
             }
-            assertEquals(HttpStatusCode.BadRequest, sameAsLeaf.status, "the leaf's pin twice is not two pins")
+            // The leaf's pin twice is not two pins: refused by name before the shared pin rules (add-host phase 2).
+            assertEquals(HttpStatusCode.UnprocessableEntity, sameAsLeaf.status, "the leaf's pin twice is not two pins")
+            assertTrue(sameAsLeaf.bodyAsText().contains("backup_is_leaf"), sameAsLeaf.bodyAsText())
             val added = client.post("/api/v1/hosts/fetch-from-url") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"url":"$url","backupPin":"sha256/$siteBackup"}""".replace("sha256/", ""))

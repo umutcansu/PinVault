@@ -57,6 +57,26 @@ class ApprovalCardsTest {
         """{"version":0,"forceUpdate":false,"pins":[{"hostname":"$host","sha256":[${pins.joinToString(",") { "\"$it\"" }}],"version":1}]""" +
             (roots?.let { r -> ""","trustRoots":[${r.joinToString(",") { "\"$it\"" }}]""" } ?: "") + "}"
 
+    // ── Versions on the card ────────────────────────────────────────────
+
+    @Test
+    fun `a flag change shows the version the write stores`() {
+        GovernanceHarness(dir).use { h ->
+            h.publish(pinsA, emptyList())
+            val body = """{"version":0,"forceUpdate":false,"pins":[{"hostname":"$host","sha256":[${pinsA.joinToString(",") { "\"$it\"" }}],"version":1,"mtls":true}]}"""
+
+            val pending = h.call("PUT", "/api/v1/certificate-config", ALICE, body)
+            assertEquals(202, pending.status, pending.body)
+            val to = h.detail(pending.changeRequestId)["changed"]!!.jsonArray.single().jsonObject["to"]!!.jsonObject
+            // The card used to keep v1 here (it bumped for a pin change only)
+            // while the write stored v2.
+            assertEquals(2, to["version"]!!.jsonPrimitive.long.toInt(), "the card names the version devices will get")
+
+            assertEquals(200, h.approve(pending.changeRequestId).status)
+            assertEquals(2, h.pins.load(h.scope).pins.single().version)
+        }
+    }
+
     // ── Managed trust roots ─────────────────────────────────────────────
 
     @Test

@@ -96,6 +96,50 @@ class IssuerNotPinnableException(val host: String, why: String) : IllegalStateEx
         "Enter the second pin yourself: a backup key the site's owner keeps."
 )
 
+/**
+ * A fetch the request itself rules out: the backup choice is contradictory
+ * or missing ([reason] `backup_and_issuer`, `backup_required`, 400), the
+ * backup pin given is not a second key of the site (`backup_is_ca`,
+ * `backup_is_leaf`, 422), or the site serves another certificate than the
+ * one the operator expected (`served_changed`, 409; [extra] carries both
+ * leaf pins so the panel can show the new one).
+ */
+class FetchChoiceRefused(
+    val status: Int,
+    val reason: String,
+    message: String,
+    val extra: Map<String, String> = emptyMap()
+) : IllegalStateException(message)
+
+/**
+ * What a TLS server at a URL presented ([CertificateService.readServedChain]):
+ * the chain as served (leaf first) and what the server checked about it.
+ * Nothing here is stored; a fetch plans from it.
+ */
+class ServedChain(
+    /** The URL's host (brackets of an IPv6 literal removed). */
+    val hostname: String,
+    /** `address:port` the handshake went to (the one the egress filter checked). */
+    val fetchedFrom: String,
+    val chain: List<X509Certificate>,
+    /** The chain validates against the trust store in use (information only). */
+    val publiclyTrusted: Boolean,
+    /** The leaf names the host being pinned (information only). */
+    val hostnameMatches: Boolean
+) {
+    val leaf: X509Certificate get() = chain[0]
+    val pins: List<String> = chain.map { PinChain.spkiPin(it) }
+    val leafPin: String get() = pins[0]
+
+    /**
+     * Why the certificate above the leaf cannot be the backup pin (devices
+     * would never honour it, the library's `ChainPinMatcher`), or null when
+     * it can.
+     */
+    val issuerProblem: PinChain.IssuerProblem? =
+        if (chain.size < 2) PinChain.IssuerProblem.SINGLE_CERTIFICATE else PinChain.issuerProblemOf(chain, 1)
+}
+
 class CertificateService(
     private val certsDir: File,
     /**
@@ -472,10 +516,131 @@ class CertificateService(
      * [pinnedHost] — the host the pins are for, which devices will ask the
      * certificate to name — or the URL's host when none is given.
      *
+     * [trustIssuer] = true names the CA choice explicitly (the panel always
+     * sends it or [backupPin]); with [backupPin] too it is refused, and false
+     * without [backupPin] is refused (nothing chosen). A [backupPin] must be
+     * a second key of the site: the served leaf's pin (`backup_is_leaf`) and
+     * the pin of any certificate above it (`backup_is_ca`) are refused.
+     * [expectedLeafPin]: the leaf the operator expects; another one served
+     * now is refused (`served_changed`). See [FetchChoiceRefused].
+     *
      * @throws EgressRefusedException when the target may not be reached.
      */
-    fun fetchFromUrl(url: String, backupPin: String? = null, pinnedHost: String? = null): FetchResult {
-        val providedBackup = backupPin?.trim()?.takeIf { it.isNotEmpty() }
+    fun fetchFromUrl(
+        url: String,
+        backupPin: String? = null,
+        pinnedHost: String? = null,
+        trustIssuer: Boolean? = null,
+        expectedLeafPin: String? = null
+    ): FetchResult {
+        val provided = backupChoice(backupPin, trustIssuer)
+        return resultFromChain(readServedChain(url, pinnedHost), provided, expectedLeafPin)
+    }
+
+    /**
+     * The backup choice of a fetch, checked before anything is read: the
+     * second pin given (null = the CA), never with `trustIssuer: true`, and
+     * `trustIssuer: false` needs one. See [fetchFromUrl].
+     */
+    private fun backupChoice(backupPin: String?, trustIssuer: Boolean?): String? {
+        val provided = backupPin?.trim()?.takeIf { it.isNotEmpty() }
+        // The choice is the operator's: a second key of the site XOR the CA.
+        // Neither named = the CA (the API default until a major release).
+        if (provided != null && trustIssuer == true) {
+            throw FetchChoiceRefused(400, "backup_and_issuer",
+                "Give either the site's second pin (backupPin) or trustIssuer, not both: the second pin replaces the CA's.")
+        }
+        if (provided == null && trustIssuer == false) {
+            throw FetchChoiceRefused(400, "backup_required",
+                "trustIssuer is false, so the site's second pin (backupPin) is required.")
+        }
+        return provided
+    }
+
+    /**
+     * The pins of a chain served at a URL with the backup chosen: the pin
+     * given must be a second key of the site (`backup_is_leaf`,
+     * `backup_is_ca`), the CA only where devices would honour its pin
+     * (`issuer_not_pinnable`, `no_second_certificate`), and [expectedLeafPin]
+     * must be the leaf of [read] (`served_changed`).
+     */
+    private fun resultFromChain(read: ServedChain, provided: String?, expectedLeafPin: String?): FetchResult {
+        val served = read.chain
+        val leaf = read.leaf
+        val primaryHash = read.leafPin
+        val hostname = read.hostname
+        // The plan is made from what the operator saw: a site that serves
+        // another certificate now is shown again, never saved unseen.
+        val expected = expectedLeafPin?.trim()?.removePrefix("sha256/")?.takeIf { it.isNotEmpty() }
+        if (expected != null && expected != primaryHash) {
+            throw FetchChoiceRefused(409, "served_changed",
+                "$hostname serves another certificate than the one expected (leaf pin ${primaryHash.take(12)}…, expected ${expected.take(12)}…). Read it again and choose again.",
+                mapOf("expectedLeafPin" to expected, "servedLeafPin" to primaryHash))
+        }
+        if (provided != null) {
+            // A second key of the SITE: never the key it serves now, never a CA's
+            // (a CA pin given as "the site's backup" would trust everything that CA signs, unannounced).
+            DeclaredBackups.checkNotInChain(listOf(provided), read.chain, hostname)
+        } else {
+            // Without a pin from the operator the backup is the issuer's:
+            // devices accept a leaf that chains to it, so the host survives a
+            // renewal by the same CA (and so does a leaf the CA's stolen key
+            // signed — the operator was told so before choosing).
+            if (served.size < 2) throw NoSecondCertificateException(hostname)
+            read.issuerProblem?.let { throw IssuerNotPinnableException(hostname, it.text) }
+        }
+        val backupHash = provided ?: read.pins[1]
+
+        val pubKey = leaf.publicKey
+        val keyBits = if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
+
+        val sanList = mutableListOf<String>()
+        leaf.subjectAlternativeNames?.forEach { san ->
+            val type = san[0] as Int
+            val value = san[1].toString()
+            sanList += when (type) {
+                2 -> "DNS: $value"
+                7 -> "IP: $value"
+                else -> value
+            }
+        }
+
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest(leaf.encoded)
+            .joinToString(":") { "%02X".format(it) }
+
+        return FetchResult(
+            hostname = hostname,
+            sha256Pins = listOf(primaryHash, backupHash),
+            certInfo = CertInfo(
+                subject = leaf.subjectX500Principal.name,
+                issuer = leaf.issuerX500Principal.name,
+                serialNumber = leaf.serialNumber.toString(16).uppercase(),
+                validFrom = leaf.notBefore.toInstant().toString(),
+                validUntil = leaf.notAfter.toInstant().toString(),
+                signatureAlgorithm = leaf.sigAlgName,
+                publicKeyAlgorithm = pubKey.algorithm,
+                publicKeyBits = keyBits,
+                subjectAltNames = sanList,
+                sha256Fingerprint = fingerprint,
+                primaryPin = primaryHash,
+                backupPin = backupHash
+            ),
+            fetchedFrom = read.fetchedFrom,
+            backupFromIssuer = provided == null,
+            publiclyTrusted = read.publiclyTrusted,
+            hostnameMatches = read.hostnameMatches
+        )
+    }
+
+    /**
+     * One TLS handshake with [url] (https only), trusting any certificate on
+     * purpose (its job is to look), connected to the address [egress]
+     * checked; returns the chain as served. [pinnedHost]: the name the leaf
+     * is asked to cover (default the URL's host; a pattern or a port is not
+     * part of it).
+     */
+    fun readServedChain(url: String, pinnedHost: String? = null): ServedChain {
         val parsedUrl = java.net.URL(url)
         require(parsedUrl.protocol.equals("https", ignoreCase = true)) {
             "fetch-from-url requires an https:// URL (got '${parsedUrl.protocol}')"
@@ -508,59 +673,15 @@ class CertificateService(
             it.startHandshake()
             val chain = it.session.peerCertificates
             if (chain.isEmpty()) throw RuntimeException("Sertifika zinciri boş")
-
-            // Without a pin from the operator the backup is the issuer's:
-            // devices accept a leaf that chains to it, so the host survives a
-            // renewal by the same CA (and so does a leaf the CA's stolen key
-            // signed — the operator was told so before choosing).
             val served = chain.map { c -> c as X509Certificate }
-            val leaf = served[0]
-            val primaryHash = extractHash(leaf)
-            if (providedBackup == null && served.size < 2) throw NoSecondCertificateException(hostname)
-            if (providedBackup == null) PinChain.issuerProblem(served, 1)?.let { throw IssuerNotPinnableException(hostname, it) }
-            val backupHash = providedBackup ?: extractHash(served[1])
             // A pattern (`*.example.com`) cannot be asked of a certificate: the URL's host stands in.
             val nameToMatch = pinnedHost?.substringBefore(':')?.takeUnless { n -> n.isBlank() || '*' in n } ?: hostname
-
-            val pubKey = leaf.publicKey
-            val keyBits = if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
-
-            val sanList = mutableListOf<String>()
-            leaf.subjectAlternativeNames?.forEach { san ->
-                val type = san[0] as Int
-                val value = san[1].toString()
-                sanList += when (type) {
-                    2 -> "DNS: $value"
-                    7 -> "IP: $value"
-                    else -> value
-                }
-            }
-
-            val fingerprint = MessageDigest.getInstance("SHA-256")
-                .digest(leaf.encoded)
-                .joinToString(":") { "%02X".format(it) }
-
-            return FetchResult(
+            return ServedChain(
                 hostname = hostname,
-                sha256Pins = listOf(primaryHash, backupHash),
-                certInfo = CertInfo(
-                    subject = leaf.subjectX500Principal.name,
-                    issuer = leaf.issuerX500Principal.name,
-                    serialNumber = leaf.serialNumber.toString(16).uppercase(),
-                    validFrom = leaf.notBefore.toInstant().toString(),
-                    validUntil = leaf.notAfter.toInstant().toString(),
-                    signatureAlgorithm = leaf.sigAlgName,
-                    publicKeyAlgorithm = pubKey.algorithm,
-                    publicKeyBits = keyBits,
-                    subjectAltNames = sanList,
-                    sha256Fingerprint = fingerprint,
-                    primaryPin = primaryHash,
-                    backupPin = backupHash
-                ),
                 fetchedFrom = "${address.hostAddress}:$port",
-                backupFromIssuer = providedBackup == null,
+                chain = served,
                 publiclyTrusted = publiclyTrusted(served.toTypedArray()),
-                hostnameMatches = runCatching { okhttp3.internal.tls.OkHostnameVerifier.verify(nameToMatch, leaf) }.getOrDefault(false)
+                hostnameMatches = runCatching { okhttp3.internal.tls.OkHostnameVerifier.verify(nameToMatch, served[0]) }.getOrDefault(false)
             )
         }
     }
@@ -583,9 +704,17 @@ class CertificateService(
      * given. There is no keystore — the server only looked. [pinnedHost]: see
      * [fetchFromUrl] (the Config API's own plan is named `localhost`, so the
      * name to ask the certificate for is passed apart from [hostname]).
+     * [trustIssuer], [expectedLeafPin]: see [fetchFromUrl].
      */
-    fun planFetched(url: String, hostname: String? = null, backupPin: String? = null, pinnedHost: String? = null): CertPlan {
-        val fetched = fetchFromUrl(url, backupPin, pinnedHost)
+    fun planFetched(
+        url: String,
+        hostname: String? = null,
+        backupPin: String? = null,
+        pinnedHost: String? = null,
+        trustIssuer: Boolean? = null,
+        expectedLeafPin: String? = null
+    ): CertPlan {
+        val fetched = fetchFromUrl(url, backupPin, pinnedHost, trustIssuer, expectedLeafPin)
         return CertPlan(
             source = "fetched",
             hostname = hostname ?: fetched.hostname,

@@ -96,6 +96,26 @@ val releaseKeyAlias = releaseSetting("sample.release.keyAlias", "SAMPLE_RELEASE_
 val releaseKeyPassword = releaseSetting("sample.release.keyPassword", "SAMPLE_RELEASE_KEY_PASSWORD")
 val releaseSigningReady = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { it != null }
 
+// -Psample.securityFile=<yol>: sunucu panelinin ürettiği pinvault_security.json
+// (Kurulum Sihirbazı → Uygulama dosyası) APK'nın assets klasörüne girer; Ayarlar'daki
+// "dosyadan" modu PinVault'u kodda tek bir pin ya da anahtar yazmadan, yalnızca bu
+// dosyayla başlatır (PinVault.init(context, options)). Verilmezse assets boş kalır.
+val securityFileSource: File? = providers.gradleProperty("sample.securityFile").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+val securityFileAssets: File = layout.buildDirectory.dir("generated/securityFileAssets").get().asFile
+run {
+    val target = File(securityFileAssets, "pinvault_security.json")
+    if (securityFileSource == null) {
+        target.delete()
+    } else {
+        require(securityFileSource.isFile) { "sample.securityFile: dosya yok: $securityFileSource" }
+        securityFileAssets.mkdirs()
+        securityFileSource.copyTo(target, overwrite = true)
+        println("PinVault sample: assets/pinvault_security.json ← $securityFileSource")
+    }
+}
+
 android {
     namespace = "com.example.sampleclient"
     compileSdk = 35
@@ -151,6 +171,8 @@ android {
         // derlemesi "false" ile derlenmez.
         buildConfigField("boolean", "TARGET_REQUIRE_CA_TRUST", targetRequireCaTrust.toString())
         buildConfigField("boolean", "HOST_ATTESTATION", hostAttestation.toString())
+        // APK'da assets/pinvault_security.json var mı (-Psample.securityFile); "dosyadan" modu buna bakar.
+        buildConfigField("boolean", "SECURITY_FILE", (securityFileSource != null).toString())
         buildConfigField("String", "HOST_PLAY_INTEGRITY_PROJECT", javaString(hostPlayIntegrityProject))
         // Uygulamanın beklenen imza sertifikası SHA-256'sı (virgülle birden çok:
         // yayın + Play App Signing). Kütüphane atestasyon raporunda app_integrity'yi
@@ -235,6 +257,7 @@ android {
     // yerine src/release altındaki boş karşılığı (TestControls) alır: o ekranlar
     // ve kod yolları release APK'sında hiç yoktur.
     sourceSets {
+        getByName("main").assets.srcDir(securityFileAssets)
         listOf("debug", "e2e").forEach { type ->
             getByName(type) {
                 java.srcDir("src/testControls/java")

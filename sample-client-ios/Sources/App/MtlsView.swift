@@ -97,10 +97,24 @@ struct MtlsView: View {
     }
 
     private func enroll() {
-        let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.isEmpty {
+        let typed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty {
             state.showResult(S.mtlsTokenRequired)
             return
+        }
+        // QR kodundan ya da bağlantıdan gelen değer (pinvault-enroll:…, pinvault://enroll?token=…):
+        // kütüphane yalnızca token'ı / kodu çıkarır; adres ya da pin taşıyan bir bağlantıyı
+        // reddeder (cihazın nereye bağlanacağı QR'dan gelmez). Düz yazılan token aynen gider.
+        let value: String
+        if typed.lowercased().hasPrefix("pinvault") {
+            guard let link = EnrollmentLink.parse(typed) else {
+                token = ""
+                state.showResult(S.mtlsLinkRefused)
+                return
+            }
+            value = link.value
+        } else {
+            value = typed
         }
         // Token (ya da kayıt kodu) tek kullanımlık bir gizli değer: istek yola çıkınca
         // ekranda ve alanda kalmasın. Kayıt olmazsa yeniden girilir.

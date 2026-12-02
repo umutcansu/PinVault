@@ -206,6 +206,39 @@ data class ConfigApiBlock @JvmOverloads constructor(
             return "Config API '$id': signaturePublicKey is missing — without it no config is verified, so whoever " +
                 "answers for the Config API decides the pins. Call allowUnsigned() to accept that (tests, demos)."
         }
+        return keyRulesError()
+    }
+
+    /**
+     * The rules between the block's keys and options, or null when they hold.
+     * [Builder.build] throws on them; [configurationError] reports them for a
+     * block made with the constructor, which used to skip them: such a block
+     * could ask for more signatures than it has keys (nothing ever verified)
+     * or use one key in both roles.
+     */
+    internal fun keyRulesError(): String? {
+        if (tokenProof && !attestationEnabled) {
+            return "ConfigApi '$id': proofOfPossession() proves the attestation token, so it needs attestation()."
+        }
+        val signingKeys = effectiveSignatureKeys()
+        if (signingKeys.isNotEmpty() && requiredSignatures !in 1..signingKeys.size) {
+            return "ConfigApi '$id': requiredSignatures($requiredSignatures) must be between 1 and " +
+                "the number of signing keys (${signingKeys.size})."
+        }
+        if (recoveryPublicKeys.isNotEmpty()) {
+            if (signingKeys.isEmpty()) {
+                return "ConfigApi '$id': recoveryPublicKeys(...) rotates signing keys, so it needs " +
+                    "signaturePublicKey(...) / signaturePublicKeys(...) as the starting set."
+            }
+            if (recoveryPublicKeys.any { it in signingKeys }) {
+                return "ConfigApi '$id': a recovery key must not also be a signing key — keep the two " +
+                    "roles on separate keys."
+            }
+            if (requiredRecoverySignatures !in 1..recoveryPublicKeys.size) {
+                return "ConfigApi '$id': requiredRecoverySignatures($requiredRecoverySignatures) must be " +
+                    "between 1 and the number of recovery keys (${recoveryPublicKeys.size})."
+            }
+        }
         return null
     }
 
@@ -615,9 +648,6 @@ data class ConfigApiBlock @JvmOverloads constructor(
         internal fun build(): ConfigApiBlock {
             require(id.isNotBlank()) { "ConfigApi id must not be blank" }
             require(configUrl.isNotBlank()) { "ConfigApi configUrl must not be blank" }
-            require(!tokenProof || attestationEnabled) {
-                "ConfigApi '$id': proofOfPossession() proves the attestation token, so it needs attestation()."
-            }
             require(signaturePublicKeys.isNotEmpty() || allowUnsigned) {
                 "ConfigApi '$id': signaturePublicKey is required. Pass the ECDSA P-256 " +
                 "public key (X.509-encoded, Base64) via signaturePublicKey(...) — this " +
@@ -625,28 +655,10 @@ data class ConfigApiBlock @JvmOverloads constructor(
                 "intentionally running without signed configs (tests, demos, transitional " +
                 "setup), call allowUnsigned() to opt out explicitly."
             }
-            if (signaturePublicKeys.isNotEmpty()) {
-                require(requiredSignatures in 1..signaturePublicKeys.size) {
-                    "ConfigApi '$id': requiredSignatures($requiredSignatures) must be between 1 and " +
-                    "the number of signing keys (${signaturePublicKeys.size})."
-                }
-            }
-            if (recoveryPublicKeys.isNotEmpty()) {
-                require(signaturePublicKeys.isNotEmpty()) {
-                    "ConfigApi '$id': recoveryPublicKeys(...) rotates signing keys, so it needs " +
-                    "signaturePublicKey(...) / signaturePublicKeys(...) as the starting set."
-                }
-                require(recoveryPublicKeys.none { it in signaturePublicKeys }) {
-                    "ConfigApi '$id': a recovery key must not also be a signing key — keep the two " +
-                    "roles on separate keys."
-                }
-                require(requiredRecoverySignatures in 1..recoveryPublicKeys.size) {
-                    "ConfigApi '$id': requiredRecoverySignatures($requiredRecoverySignatures) must be " +
-                    "between 1 and the number of recovery keys (${recoveryPublicKeys.size})."
-                }
-            }
             val normalizedUrl = if (configUrl.endsWith("/")) configUrl else "$configUrl/"
-            return ConfigApiBlock(
+            // The rules between keys and options are the block's own
+            // (keyRulesError), so the constructor path is held to them too.
+            return validated(ConfigApiBlock(
                 id = id,
                 configUrl = normalizedUrl,
                 bootstrapPins = bootstrapPins,
@@ -682,7 +694,12 @@ data class ConfigApiBlock @JvmOverloads constructor(
                 tokenHosts = tokenHosts,
                 tokenProof = tokenProof,
                 relaxationsInRelease = relaxationsInRelease
-            )
+            ))
+        }
+
+        private fun validated(block: ConfigApiBlock): ConfigApiBlock {
+            block.keyRulesError()?.let { throw IllegalArgumentException(it) }
+            return block
         }
     }
 

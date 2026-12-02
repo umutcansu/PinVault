@@ -39,6 +39,18 @@ object ServerEnv {
         return merged
     }
 
+    /**
+     * A switch: `true`/`on`, `false`/`off`, [default] when unset or blank.
+     * Anything else stops the start — a typo must not read as the default.
+     */
+    fun bool(name: String, default: Boolean, expected: String = "true or false"): Boolean =
+        when (get(name)?.trim()?.lowercase()) {
+            null, "" -> default
+            "true", "on" -> true
+            "false", "off" -> false
+            else -> error("$name must be $expected (got '${get(name)}')")
+        }
+
     /** Whether the environment itself sets [name] (the dashboard cannot change it). */
     fun lockedByEnvironment(name: String): Boolean = !System.getenv(name).isNullOrBlank()
 }
@@ -124,6 +136,39 @@ object ServerSettingsCatalog {
     private val byKey = all.associateBy { it.key }
 
     fun find(key: String): ServerSetting? = byKey[key]
+
+    private fun setting(key: String, kind: ServerSetting.Kind): ServerSetting =
+        byKey[key]?.takeIf { it.kind == kind } ?: error("$key is not a ${kind.name} setting of the catalog")
+
+    /**
+     * The start-up's reading of a BOOL setting: the default is the catalog's,
+     * so the dashboard and the process cannot name two.
+     */
+    fun bool(key: String): Boolean = ServerEnv.bool(key, setting(key, ServerSetting.Kind.BOOL).default.toBoolean())
+
+    /**
+     * The start-up's reading of a NUMBER setting, with the catalog's default
+     * and range — the range the dashboard accepts is the range in force.
+     * Unset or blank is the default. [strict]: anything else that is not a
+     * number in range stops the start. Otherwise a non-number is the default
+     * (as these settings always read) and out of range the nearest
+     * bound applies and [warn] says so, so an environment written for an
+     * older, wider range still starts.
+     */
+    fun number(key: String, strict: Boolean = false, warn: (String) -> Unit = { System.err.println(it) }): Long {
+        val setting = setting(key, ServerSetting.Kind.NUMBER)
+        val raw = ServerEnv.get(key)?.trim().orEmpty()
+        val value = raw.toLongOrNull()
+        if (value == null) {
+            if (strict && raw.isNotEmpty()) error("$key must be ${setting.min}–${setting.max} (got '$raw')")
+            return setting.default.toLong()
+        }
+        if (value in setting.min..setting.max) return value
+        if (strict) error("$key must be ${setting.min}–${setting.max} (got '$raw')")
+        val bounded = value.coerceIn(setting.min, setting.max)
+        warn("WARNING: $key=$raw is outside ${setting.min}–${setting.max}; using $bounded")
+        return bounded
+    }
 
     /**
      * What stops the server from starting with [effective] (the environment

@@ -22,6 +22,9 @@ enum AppSettings {
         case embeddedApi = "EMBEDDED_API"
         /// Sunucusuz: uygulamaya gömülü statik pin'ler.
         case staticPins = "STATIC"
+        /// Sunucu panelinin ürettiği pinvault_security.json ile (uygulama paketinde):
+        /// pin'ler, imza anahtarları ve adresler yalnızca dosyadan gelir.
+        case securityFile = "SECURITY_FILE"
 
         var label: String {
             switch self {
@@ -29,6 +32,7 @@ enum AppSettings {
             case .customBackend: return "özel backend"
             case .embeddedApi: return "gömülü API"
             case .staticPins: return "statik pin'ler"
+            case .securityFile: return "güvenlik dosyası"
             case .tls: return "TLS config"
             }
         }
