@@ -25,6 +25,12 @@ import java.time.Instant
  * from a proxy's URL, the served key is not a bootstrap pin) is left alone;
  * the refusal is audited once per reason (`bootstrap_cert_auto_renew_skipped`),
  * and the expiry monitor keeps warning as before.
+ *
+ * A certificate that is NOT YET valid by this clock is reissued too, whatever
+ * its end date (review 2026-12-03): a server clock pushed forward (spoofed NTP)
+ * made a renewal back-dated only by `CLOCK_SKEW_MS`, phones refused it once the
+ * clock was right again, and every later run said "not due" until someone
+ * renewed it by hand. Now the first run after the clock is corrected repairs it.
  */
 class ConfigApiCertAutoRenew(
     private val planner: CertChangePlanner,
@@ -63,7 +69,8 @@ class ConfigApiCertAutoRenew(
         // proxy, which renews it. Nothing to say on every start.
         val served = serverTlsPins.served() ?: return Result.Skipped("no_keystore")
         val validUntil = served.notAfter.toInstant()
-        if (validUntil.isAfter(clock().plus(renewWithin))) return Result.NotDue(validUntil)
+        val notYetValid = served.notBefore.toInstant().isAfter(clock())
+        if (!notYetValid && validUntil.isAfter(clock().plus(renewWithin))) return Result.NotDue(validUntil)
 
         val plan = try {
             planner.check(CertChangePlanner.Kind.BOOTSTRAP_RENEW, "", null)
@@ -75,17 +82,20 @@ class ConfigApiCertAutoRenew(
         serverTlsPins.apply(plan)
         lastSkipped = null
         val renewedUntil = Instant.parse(plan.notAfter)
-        println("Config API certificate renewed over the same key: valid until $renewedUntil (was $validUntil)")
+        val why = if (notYetValid) " — it was not valid yet by this server's clock (valid from ${served.notBefore.toInstant()})" else ""
+        println("Config API certificate renewed over the same key: valid until $renewedUntil (was $validUntil)$why")
         // Recorded before the listeners restart: the renewal is installed now, and a
         // slow or failing restart (mTLS listeners and mock hosts go through one
         // coalesced restart) must not leave it unaudited.
         audit?.record(
             "bootstrap_cert_auto_renewed",
             "Config API TLS certificate renewed automatically over the same key: valid until ${plan.notAfter.take(10)} " +
-                "(was ${validUntil.toString().take(10)}); bootstrap pins unchanged",
+                "(was ${validUntil.toString().take(10)}); bootstrap pins unchanged" +
+                (if (notYetValid) "; the old one was not valid yet by this server's clock" else ""),
             detail = buildJsonObject {
                 put("certificate", plan.publicJson())
                 put("previousValidUntil", validUntil.toString())
+                if (notYetValid) put("previousValidFrom", served.notBefore.toInstant().toString())
             },
             actor = ACTOR, ip = ""
         )

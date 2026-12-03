@@ -208,6 +208,15 @@ class CertChangePlanner(
         val offline = offlineBootstrapPins()
         val nextOffline = if (kind == Kind.BOOTSTRAP_OFFLINE_ADD) {
             if (value in all) throw PlanRefused(HttpStatusCode.Conflict, reason("pin_already_listed", "This pin is already among the bootstrap pins."))
+            // An offline backup is a KEY the operator holds, never a CA's: apps
+            // match bootstrap pins along the served chain (ChainPinMatcher), so a
+            // CA's pin here would accept every certificate that CA issues for the
+            // Config API's address (review 2026-12-03, as `backup_is_ca` for hosts).
+            try {
+                DeclaredBackups.checkNotAKnownCa(listOf(value), certService.knownCaPins(), BOOTSTRAP_HOST)
+            } catch (e: FetchChoiceRefused) {
+                throw fetchRefusal(e)
+            }
             offline + value
         } else {
             if (value !in offline) throw PlanRefused(HttpStatusCode.NotFound, reason("not_an_offline_pin", "This pin is not one of the offline backup pins."))

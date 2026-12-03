@@ -298,6 +298,9 @@ private fun startServer() {
     // own certificate, the client and server CAs, host client certificates
     // and vault files with an expiry.
     val expirySources = mutableListOf<() -> List<com.example.pinvault.server.service.ExpiryCandidate>>()
+    // The certificate MANAGEMENT_HTTPS_PORT loaded at start: Netty keeps it until
+    // the process restarts, so a renewal of the keystore does not reach it.
+    val managementHttpsCert = java.util.concurrent.atomic.AtomicReference<java.security.cert.X509Certificate?>(null)
     val certExpiryMonitor = com.example.pinvault.server.service.CertExpiryMonitor(hostStore, sources = expirySources)
     val httpPort = com.example.pinvault.server.service.ServerEnv.get("PORT")?.toIntOrNull() ?: 8080
     val httpsPort = com.example.pinvault.server.service.ServerEnv.get("HTTPS_PORT")?.toIntOrNull() ?: (httpPort + 1)
@@ -603,6 +606,22 @@ private fun startServer() {
                 m.KIND_CONFIG_API, "Config API TLS (${com.example.pinvault.server.service.CertChangePlanner.BOOTSTRAP_HOST})", "*",
                 java.time.Instant.parse(certService.readCertInfo(serverKeystorePath.absolutePath, emptyList()).validUntil)
             ))
+        }
+        // The management HTTPS listener while it still serves a certificate the
+        // keystore no longer holds (renewed since the start): it runs out on its
+        // own date until the process restarts (review 2026-12-03).
+        expirySources += {
+            val loaded = managementHttpsCert.get()
+            val current = runCatching {
+                com.example.pinvault.server.service.ServerKeyStores.load(serverKeystorePath, CertificateService.KEYSTORE_PASSWORD.toCharArray())
+                    .getCertificate("server")
+            }.getOrNull()
+            listOfNotNull(loaded?.takeIf { current != null && it != current }?.let {
+                com.example.pinvault.server.service.ExpiryCandidate(
+                    m.KIND_CONFIG_API, "Management HTTPS listener (restart the server to serve the renewed certificate)", "*",
+                    it.notAfter.toInstant()
+                )
+            })
         }
         expirySources += {
             listOf(com.example.pinvault.server.service.ExpiryCandidate(m.KIND_CLIENT_CA, "Client CA", "*", certService.clientCaCertificate().notAfter.toInstant()))
@@ -1105,6 +1124,18 @@ private fun startServer() {
         val autoRenew = com.example.pinvault.server.service.ConfigApiCertAutoRenew(
             certPlanner, serverTlsPins, java.time.Duration.ofDays(days), auditLog,
             reload = {
+                // The management HTTPS listener loaded the keystore at start and
+                // cannot be restarted on its own: say so where operators look.
+                if (managementHttpsCert.get() != null) {
+                    val until = managementHttpsCert.get()?.notAfter?.toInstant()
+                    println("MANAGEMENT_HTTPS_PORT still serves the previous certificate (valid until $until): restart the server")
+                    auditLog.record(
+                        "bootstrap_cert_restart_required",
+                        "The Config API certificate was renewed; MANAGEMENT_HTTPS_PORT keeps serving the previous one (valid until " +
+                            "${until?.toString()?.take(10)}) until the server restarts",
+                        actor = "system", ip = ""
+                    )
+                }
                 val keystore = serverKeystorePath.absolutePath
                 configApiManager.getAll().filter { it.keystorePath == keystore }.forEach { api ->
                     if (api.mode == "mtls") {
@@ -1215,6 +1246,7 @@ private fun startServer() {
         if (!bindsEverywhere && !bindsLoopback) connector { host = "127.0.0.1"; port = httpPort }
         if (managementHttpsPort != null) {
             val keyStore = com.example.pinvault.server.service.ServerKeyStores.load(serverKeystorePath, CertificateService.KEYSTORE_PASSWORD.toCharArray())
+            managementHttpsCert.set(keyStore.getCertificate("server") as? java.security.cert.X509Certificate)
             sslConnector(
                 keyStore = keyStore,
                 keyAlias = "server",
@@ -1289,7 +1321,7 @@ private fun startServer() {
             // Attestation policies, devices, stats and the PinVault-Token secrets (ATTESTATION.md §6).
             attestationAdminRoutes(attestationService, attestationPolicyStore, attestedDeviceStore, attestationTokenSecretStore, auditLog)
             // Settings export / import (a dry-run preview, then a gated write).
-            settingsTransferRoutes(settingsTransfer)
+            settingsTransferRoutes(settingsTransfer, adminUploadMaxBytes)
 
             // /api/v1/config/{configApiId}[/update], /api/v1/management/hosts/{configApiId}/generate-cert
             managementConfigRoutes(pinConfigStore, historyStore, hostStore, certService, liveGate, auditLog, certPlanner)

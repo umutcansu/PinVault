@@ -335,4 +335,121 @@ class SettingsTransferTest {
             assertEquals(listOf(servedPin, pinsA[0]), h.pinsOf("api.example.com"))
         }
     }
+
+    // ── Review 2026-12-03 ──────────────────────────────────────────────
+
+    private fun pin(i: Int): String = java.util.Base64.getEncoder()
+        .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest("pin-$i".toByteArray()))
+
+    @Test
+    fun `the card and the audit entry show every value in full, however long`() {
+        harness("dst").use { h ->
+            val names = (1..12).map { "service-number-$it.internal.long-department-name.example.com" } + "zz-last.example.net"
+            val pins = (1..20).map(::pin)
+            val body = """{"format":"pinvault-settings","formatVersion":1,"configApis":[{"id":"${h.scope}","port":8091,"mode":"tls",
+                "pins":[{"hostname":"api.example.com","sha256":[${pins.joinToString(",") { "\"$it\"" }}]}],
+                "defaultHostAcl":[${names.joinToString(",") { "\"$it\"" }}],
+                "deviceHostAcl":{"phone-1":[${names.joinToString(",") { "\"$it\"" }}]}}]}"""
+            val pending = h.call("POST", "/api/v1/settings/import", ALICE, body)
+            assertEquals(202, pending.status, pending.body)
+            val card = h.detail(pending.changeRequestId)["changes"]!!.toString()
+            assertTrue(card.contains("zz-last.example.net"), "the last name of a long list is on the card")
+            pins.forEach { assertTrue(card.contains(it), "every pin in full: $it") }
+            assertFalse(card.contains("…"), card)
+
+            assertEquals(200, h.approve(pending.changeRequestId).status)
+            val imported = h.auditStore.page(50, 0).first { it.action == "settings_imported" }
+            assertTrue(imported.detail.toString().contains("zz-last.example.net"), "and in the audit entry")
+            // Each write has the event its own route writes.
+            val acl = h.auditStore.page(100, 0).filter { it.action == "host_acl_changed" }
+            assertEquals(setOf("default", "phone-1"), acl.map { it.target }.toSet())
+            assertTrue(acl.all { it.detail.toString().contains("zz-last.example.net") })
+        }
+    }
+
+    @Test
+    fun `a live check override is on the card and in the audit log`() {
+        val ca = TestPki.ca("CN=Import CA")
+        val served = TestPki.leaf(ca, "CN=api.example.com").second
+        val gate = com.example.pinvault.server.service.LiveCertificateGate(
+            com.example.pinvault.server.service.LiveCertificateGate.Mode.ENFORCE, probe = { _, _, _, _ -> listOf(served) })
+        val body = """{"format":"pinvault-settings","formatVersion":1,"configApis":[{"id":"default-tls","port":8091,"mode":"tls",
+               "pins":[{"hostname":"api.example.com","sha256":["${pinsA[0]}","${pinsA[1]}"]}]}]}"""
+        GovernanceHarness(dir, liveGate = gate).use { h ->
+            val pending = h.call("POST", "/api/v1/settings/import?liveCheckOverride=planned%20switch", ALICE, body)
+            assertEquals(202, pending.status, pending.body)
+            val live = h.detail(pending.changeRequestId)["liveChecks"]!!.jsonObject["default-tls"]!!.jsonObject
+            assertEquals("false", live["passed"]!!.jsonPrimitive.content, live.toString())
+            assertEquals(200, h.approve(pending.changeRequestId).status)
+            assertEquals(pinsA, h.pinsOf("api.example.com"))
+            val overridden = h.auditStore.page(50, 0).first { it.action == "live_check_overridden" }
+            assertTrue(overridden.summary.contains("planned switch"), overridden.summary)
+        }
+    }
+
+    private fun GovernanceHarness.directTransfer() = com.example.pinvault.server.service.SettingsTransfer(
+        pins, history, settings, registry,
+        configApis = { listOf(com.example.pinvault.server.service.SettingsTransfer.ApiInfo(scope, 8091, "tls", true)) },
+        addStopped = { _, _, _ -> }, hostAcl = hostAcl, vaultFiles = vaultFiles,
+        attestation = attestation, attestationPolicies = attestationPolicies, audit = audit,
+        lockedByEnvironment = { false }
+    )
+
+    @Test
+    fun `settings, an attestation policy or a vault file that moved after the plan stop the import before anything is written`() {
+        harness("dst", required = 1).use { h ->
+            h.vaultFiles.put(h.scope, "model.bin", secretBytes, accessPolicy = "token", encryption = "plain")
+            val transfer = h.directTransfer()
+            val body = """{"format":"pinvault-settings","formatVersion":1,
+                "serverSettings":{"values":{"CONFIG_TTL_SECONDS":"7200"}},
+                "configApis":[{"id":"${h.scope}","port":8091,"mode":"tls",
+                  "pins":[{"hostname":"api.example.com","sha256":["${pinsA[0]}","${pinsA[1]}"]}],
+                  "defaultHostAcl":["api.example.com"],
+                  "vaultFiles":[{"key":"model.bin","accessPolicy":"api_key","encryption":"plain"}],
+                  "attestationPolicy":{"tokenTtlSeconds":900}},
+                 {"id":"staging","port":9191,"mode":"tls"}]}""".toByteArray()
+            fun assertNothingWritten() {
+                assertNull(h.pinsOf("api.example.com"))
+                assertTrue(h.hostAcl.listDefault(h.scope).isEmpty())
+                assertTrue(h.vaultFiles.meta(h.scope, "model.bin")?.accessPolicy != "api_key", "no vault policy written")
+                assertTrue(h.registry.rows().none { it.id == "staging" }, "no Config API created")
+            }
+            fun stale(moved: () -> Unit) {
+                val plan = transfer.plan(body)
+                moved()
+                val e = kotlin.test.assertFailsWith<com.example.pinvault.server.service.SettingsTransfer.Refused> { transfer.apply(plan, approvedReplay = false) }
+                assertEquals(409, e.status.value, e.message)
+                assertEquals("stale_import", e.error)
+                assertNothingWritten()
+            }
+            // Another admin saves a setting the file does not even mention while the plan waits on the live probes.
+            stale { h.settings.save(mapOf("PIN_LIVE_CHECK" to "enforce")) }
+            assertEquals(mapOf("PIN_LIVE_CHECK" to "enforce"), h.settings.values(), "the other admin's setting is not reverted")
+            stale { h.attestationPolicies.put(h.scope, h.attestation.policyFor(h.scope).copy(attestIntervalSeconds = 1800), "bob") }
+            assertEquals(1800, h.attestation.policyFor(h.scope).attestIntervalSeconds)
+            stale { h.vaultFiles.updatePolicy(h.scope, "model.bin", "token", "plain"); h.vaultFiles.delete(h.scope, "model.bin") }
+            assertTrue(h.actions().none { it == "settings_imported" })
+
+            // Nothing moved: it is written, with each route's own event.
+            h.vaultFiles.put(h.scope, "model.bin", secretBytes, accessPolicy = "token", encryption = "plain")
+            transfer.apply(transfer.plan(body), approvedReplay = false)
+            assertEquals(pinsA, h.pinsOf("api.example.com"))
+            assertEquals("7200", h.settings.values()["CONFIG_TTL_SECONDS"])
+            assertEquals("enforce", h.settings.values()["PIN_LIVE_CHECK"])
+            assertEquals(900, h.attestation.policyFor(h.scope).tokenTtlSeconds)
+            assertTrue(h.actions().containsAll(listOf("settings_imported", "vault_policy_changed", "attestation_policy_updated", "host_acl_changed")), h.actions().toString())
+        }
+    }
+
+    @Test
+    fun `a file larger than the device body cap is read up to the admin cap`() {
+        harness("dst").use { h ->
+            val hosts = (1..700).joinToString(",") { """{"hostname":"host-$it.example.com","sha256":["${pin(2 * it)}","${pin(2 * it + 1)}"]}""" }
+            val body = """{"format":"pinvault-settings","formatVersion":1,"configApis":[{"id":"${h.scope}","port":8091,"mode":"tls","pins":[$hosts]}]}"""
+            assertTrue(body.length > 64 * 1024, "${body.length}")
+            val preview = h.call("POST", "/api/v1/settings/import/preview", ALICE, body)
+            assertEquals(200, preview.status, preview.body.take(300))
+            assertEquals(700, preview.json["changes"]!!.jsonArray.size)
+        }
+    }
 }

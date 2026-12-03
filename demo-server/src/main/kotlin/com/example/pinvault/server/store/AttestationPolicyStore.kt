@@ -18,9 +18,18 @@ class AttestationPolicyStore(private val db: DatabaseManager) {
     /** [get], or [defaults] (version 0). */
     fun effective(configApiId: String, defaults: AttestationPolicy): AttestationPolicy = get(configApiId, defaults) ?: defaults
 
-    /** Replaces the policy of [configApiId]; the version becomes the stored one + 1 (1 for the first). */
+    /** The stored policy is no longer the version a write was planned from; nothing was written. */
+    class VersionMoved(val configApiId: String, val expected: Int, val found: Int) :
+        IllegalStateException("The attestation policy of $configApiId is v$found now, not v$expected: nothing was written.")
+
+    /**
+     * Replaces the policy of [configApiId]; the version becomes the stored one + 1 (1 for the first).
+     * [expectedVersion] (0 = none stored) makes it conditional: [VersionMoved] when another write came first.
+     */
     // IMMEDIATE: reads the version, then writes version + 1 (the busy timeout must apply).
-    fun put(configApiId: String, policy: AttestationPolicy, updatedBy: String, now: Instant = Instant.now()): AttestationPolicy = db.immediateConnection().use { conn ->
+    fun put(
+        configApiId: String, policy: AttestationPolicy, updatedBy: String, now: Instant = Instant.now(), expectedVersion: Int? = null
+    ): AttestationPolicy = db.immediateConnection().use { conn ->
         conn.autoCommit = false
         try {
             val current = conn.prepareStatement("SELECT version FROM attestation_policies WHERE config_api_id = ?").use { stmt ->
@@ -28,6 +37,7 @@ class AttestationPolicyStore(private val db: DatabaseManager) {
                 val rs = stmt.executeQuery()
                 if (rs.next()) rs.getInt(1) else 0
             }
+            if (expectedVersion != null && current != expectedVersion) throw VersionMoved(configApiId, expectedVersion, current)
             val next = policy.copy(version = current + 1)
             conn.prepareStatement(
                 """INSERT INTO attestation_policies (config_api_id, version, policy_json, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)

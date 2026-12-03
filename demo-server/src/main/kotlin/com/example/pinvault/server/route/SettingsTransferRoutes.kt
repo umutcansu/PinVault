@@ -39,7 +39,11 @@ import java.time.format.DateTimeFormatter
  *
  * `?liveCheckOverride=<reason>` is read as on a pin write.
  */
-fun Route.settingsTransferRoutes(transfer: SettingsTransfer) {
+fun Route.settingsTransferRoutes(
+    transfer: SettingsTransfer,
+    /** `ADMIN_UPLOAD_MAX_BYTES`: the cap the approval gate stores the body under (not the 64 KB device cap). */
+    maxBodyBytes: Long = 1L shl 20
+) {
     get("/api/v1/settings/export") {
         val now = Instant.now()
         val file = transfer.export(now)
@@ -51,13 +55,13 @@ fun Route.settingsTransferRoutes(transfer: SettingsTransfer) {
     }
 
     post("/api/v1/settings/import/preview") {
-        val body = call.receiveLimitedBytes() ?: return@post
+        val body = call.receiveLimitedBytes(maxBodyBytes) ?: return@post
         val plan = call.planOrAnswer(transfer, body) ?: return@post
         call.respondText(plan.toJson().toString(), ContentType.Application.Json)
     }
 
     post("/api/v1/settings/import") {
-        val body = call.receiveLimitedBytes() ?: return@post
+        val body = call.receiveLimitedBytes(maxBodyBytes) ?: return@post
         val plan = call.planOrAnswer(transfer, body) ?: return@post
         try {
             val result = transfer.apply(plan, approvedReplay = call.attributes.contains(ApprovedReplayKey))
@@ -67,7 +71,7 @@ fun Route.settingsTransferRoutes(transfer: SettingsTransfer) {
         } catch (e: StaleConfigException) {
             call.respondText(buildJsonObject {
                 put("error", "stale_config")
-                put("message", "The pins of ${e.configApiId} changed while the import was being written; nothing of the pins was saved. Preview the file again.")
+                put("message", "The pins of ${e.configApiId} changed while the import was being prepared; nothing was written. Preview the file again.")
             }.toString(), ContentType.Application.Json, HttpStatusCode.Conflict)
         }
     }

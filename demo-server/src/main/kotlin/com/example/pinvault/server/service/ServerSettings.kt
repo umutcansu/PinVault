@@ -241,6 +241,14 @@ class ServerSettingsStore(private val file: File) {
     @Synchronized
     fun save(values: Map<String, String>) = write(read().copy(values = values))
 
+    /** [save] of [next] only while [values] still reads [expected] (a plan made from them); false = they moved, nothing written. */
+    @Synchronized
+    fun saveIfUnchanged(expected: Map<String, String>, next: Map<String, String>): Boolean {
+        if (values() != expected) return false
+        save(next)
+        return true
+    }
+
     /** The saved values stopped the server from starting: keep them as [Content.rejected], apply none. */
     @Synchronized
     fun reject(reason: String, now: Long = System.currentTimeMillis()) {

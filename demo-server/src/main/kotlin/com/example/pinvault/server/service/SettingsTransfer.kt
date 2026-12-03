@@ -111,7 +111,13 @@ class SettingsTransfer(
     /** One thing of the file that is not written, and why. */
     data class Skip(val section: String, val scope: String, val item: String, val reason: String)
 
-    class VaultChange(val scope: String, val key: String, val accessPolicy: String, val encryption: String, val expiresAt: String?, val expiryChanges: Boolean)
+    /** [before] = the file's policy when planned: the write is refused once it moved. */
+    class VaultChange(
+        val scope: String, val key: String, val accessPolicy: String, val encryption: String, val expiresAt: String?, val expiryChanges: Boolean,
+        val before: Before
+    ) {
+        data class Before(val accessPolicy: String, val encryption: String, val expiresAt: String?)
+    }
 
     class Plan internal constructor(
         val exportedAt: String,
@@ -134,7 +140,11 @@ class SettingsTransfer(
         /** What stops the plan from being written; empty when it can be. */
         val problems: List<String>,
         /** The live certificate check per scope whose pins change (null when it is off). */
-        internal val liveChecks: Map<String, LiveGateDecision>
+        internal val liveChecks: Map<String, LiveGateDecision>,
+        /** The saved settings [settingsChange] was planned from: the write is refused once they moved. */
+        internal val settingsBase: Map<String, String>? = null,
+        /** Per scope in [attestationChanges]: the stored policy version it was planned from (0 = none stored). */
+        internal val attestationBase: Map<String, Int> = emptyMap()
     ) {
         val isEmpty: Boolean get() = changes.isEmpty()
         val floorLowered: Map<String, List<String>> get() = attestationChanges.mapValues { it.value.second }.filterValues { it.isNotEmpty() }
@@ -195,14 +205,31 @@ class SettingsTransfer(
             }
         }
 
-        /** `{"name", "before", "after"}` rows: the table the dashboard draws on an approval card. */
+        /**
+         * `{"name", "before", "after"}` rows: the table the dashboard draws on an
+         * approval card, and the `settings_imported` audit detail. Values are
+         * NEVER cut: a second admin approves every host name, pin and setting
+         * value in full (a row cut at 200 characters let names past the cut be
+         * approved unseen — review 2026-12-03). Control characters are blanked.
+         */
         fun cardRows(): JsonArray = buildJsonArray {
             changes.forEach { c ->
                 add(buildJsonObject {
-                    put("name", ApprovalService.plainText("${c.scope.ifEmpty { "server" }} · ${c.section} · ${c.item}", 200))
-                    put("before", c.before?.let { ApprovalService.plainText(it, 200) })
-                    put("after", c.after?.let { ApprovalService.plainText(it, 200) })
+                    put("name", ApprovalService.plainText("${c.scope.ifEmpty { "server" }} · ${c.section} · ${c.item}", Int.MAX_VALUE))
+                    put("before", c.before?.let { ApprovalService.plainText(it, Int.MAX_VALUE) })
+                    put("after", c.after?.let { ApprovalService.plainText(it, Int.MAX_VALUE) })
                 })
+            }
+        }
+
+        /**
+         * The live certificate check per scope whose pins change, for the card
+         * (the shape the pin editor's card stores as `liveCheck`): a warning or
+         * an override is shown to the approver, not only a refusal.
+         */
+        fun liveCheckDetail(): JsonObject = buildJsonObject {
+            liveChecks.forEach { (scope, d) ->
+                d.result?.let { put(scope, Json.encodeToJsonElement(LiveCertificateGate.Result.serializer(), it)) }
             }
         }
     }
@@ -336,6 +363,7 @@ class SettingsTransfer(
 
         // Server settings ───────────────────────────────────────────────
         var settingsChange: ServerSettingsChange? = null
+        var settingsBase: Map<String, String>? = null
         when (val section = root["serverSettings"]) {
             null, is JsonNull -> Unit
             !is JsonObject -> errors += "serverSettings must be an object"
@@ -356,11 +384,13 @@ class SettingsTransfer(
                         }
                     }
                     if (kept.isNotEmpty()) {
-                        val change = ServerSettingsChange.plan(settings.values(), JsonObject(kept), env())
+                        val base = settings.values()
+                        val change = ServerSettingsChange.plan(base, JsonObject(kept), env())
                         errors += change.errors.map { "serverSettings.$it" }
                         problems += change.startProblems.map { "The server would not start with these settings: $it" }
                         if (change.errors.isEmpty()) {
                             settingsChange = change
+                            settingsBase = base
                             change.changed.forEach { (key, v) -> changes += Change(SETTINGS, "", key, v.first, v.second) }
                         }
                     }
@@ -377,6 +407,7 @@ class SettingsTransfer(
         val deviceAclAdds = linkedMapOf<Pair<String, String>, List<String>>()
         val vaultChanges = mutableListOf<VaultChange>()
         val attestationChanges = linkedMapOf<String, Pair<AttestationPolicy, List<String>>>()
+        val attestationBase = linkedMapOf<String, Int>()
         val liveChecks = linkedMapOf<String, LiveGateDecision>()
         val seen = HashSet<String>()
 
@@ -427,7 +458,7 @@ class SettingsTransfer(
             }
             planAcl(id, api, errors, changes, defaultAclAdds, deviceAclAdds)
             planVault(id, here == null, api, errors, changes, skipped, vaultChanges)
-            planAttestation(id, api, errors, changes, skipped, attestationChanges)
+            planAttestation(id, api, errors, changes, skipped, attestationChanges, attestationBase)
         }
 
         if (errors.isNotEmpty()) {
@@ -439,14 +470,14 @@ class SettingsTransfer(
             changes = changes, skipped = skipped, newApis = newApis, pinChanges = pinChanges,
             vaultEnabled = vaultEnabled, defaultAclAdds = defaultAclAdds, deviceAclAdds = deviceAclAdds,
             vaultChanges = vaultChanges, attestationChanges = attestationChanges, settingsChange = settingsChange,
-            problems = problems, liveChecks = liveChecks
+            problems = problems, liveChecks = liveChecks, settingsBase = settingsBase, attestationBase = attestationBase
         )
     }
 
     private fun onOff(value: Boolean) = if (value) "on" else "off"
 
     private fun pinText(pin: HostPin): String =
-        pin.sha256.joinToString(", ") { it.take(12) + "…" } +
+        pin.sha256.joinToString(", ") +
             (if (pin.mtls) ", mTLS" else "") + (if (pin.forceUpdate) ", force update" else "")
 
     private fun strings(element: JsonElement?, what: String, errors: MutableList<String>): List<String>? = when (element) {
@@ -503,7 +534,7 @@ class SettingsTransfer(
             }
         }
         val newRoots = roots.filter { it !in current.trustRoots }.distinct()
-        newRoots.forEach { changes += Change(TRUST_ROOTS, id, it.take(12) + "…", null, "added") }
+        newRoots.forEach { changes += Change(TRUST_ROOTS, id, it, null, "added") }
         if (replaced.isEmpty() && newRoots.isEmpty()) {
             (PinConfigRules.errors(sent) + PinConfigRules.trustRootErrors(roots)).forEach { errors += "$id: $it" }
             return null
@@ -585,7 +616,7 @@ class SettingsTransfer(
             // An absent or null expiry keeps the file's own (an import never clears one).
             val expiryMoves = expiry != null && expiry != here.expiresAt
             if (!policyMoves && !expiryMoves) continue
-            out += VaultChange(id, key, policy, encryption, expiry, expiryMoves)
+            out += VaultChange(id, key, policy, encryption, expiry, expiryMoves, VaultChange.Before(here.accessPolicy, here.encryption, here.expiresAt))
             changes += Change(VAULT, id, key,
                 "${here.accessPolicy}, ${here.encryption}" + (here.expiresAt?.let { ", until ${it.take(10)}" } ?: ""),
                 "$policy, $encryption" + ((if (expiryMoves) expiry else here.expiresAt)?.let { ", until ${it.take(10)}" } ?: "") +
@@ -595,7 +626,8 @@ class SettingsTransfer(
 
     private fun planAttestation(
         id: String, api: JsonObject, errors: MutableList<String>, changes: MutableList<Change>,
-        skipped: MutableList<Skip>, out: MutableMap<String, Pair<AttestationPolicy, List<String>>>
+        skipped: MutableList<Skip>, out: MutableMap<String, Pair<AttestationPolicy, List<String>>>,
+        base: MutableMap<String, Int>
     ) {
         val element = api["attestationPolicy"]?.takeUnless { it is JsonNull } ?: return
         val body = element as? JsonObject ?: run { errors += "$id.attestationPolicy must be an object"; return }
@@ -627,6 +659,7 @@ class SettingsTransfer(
         val newlyLowered = lowered - current.approvedRelaxations.toSet()
         val stored = if (floor.isEmpty()) requested else requested.copy(approvedRelaxations = lowered)
         out[id] = stored to newlyLowered
+        base[id] = current.version
         rows.forEach { (name, before, after) -> changes += Change(ATTESTATION, id, name, before, after) }
     }
 
@@ -652,46 +685,45 @@ class SettingsTransfer(
         }
         val actor = AuditContext.actor()
 
-        // 1. Config APIs the file names and this server lacks: registered, not started.
-        plan.newApis.forEach { api ->
-            registry.registerStopped(api.id, api.port, api.mode)
-            pins.ensureConfigExists(api.id)
-            addStopped(api.id, api.port, api.mode)
-            audit?.record("config_api_created_stopped", "Config API ${api.id} (port ${api.port}, ${api.mode}) created by a settings import; it is stopped until an admin starts it",
-                api.id, actor = actor)
-        }
-
-        // 2. Pins: every scope's lock held, each still what the plan read, then saved.
+        // Everything the plan read is checked BEFORE anything is written
+        // (review 2026-12-03: a Config API used to be created and then the
+        // pins refused as stale, and settings / attestation were written from
+        // a snapshot taken before the live probes, reverting a change made in
+        // between). Pins: every touched scope's lock is held from the check to
+        // the save. Settings: the store's monitor is held from the check to the
+        // conditional save. Attestation: a conditional put on the version read.
         val scopes = plan.pinChanges.keys.sorted()
-        fun saveAll(i: Int): Map<String, PinConfig> {
-            if (i == scopes.size) {
-                return scopes.associateWith { s ->
-                    val (current, planned) = plan.pinChanges.getValue(s)
-                    pins.save(s, planned, expected = current)
-                }
-            }
+        fun underPinLocks(i: Int, body: () -> Map<String, PinConfig>): Map<String, PinConfig> {
+            if (i == scopes.size) return body()
             return pins.locked(scopes[i]) {
                 val (current, _) = plan.pinChanges.getValue(scopes[i])
                 if (pins.load(scopes[i]) != current) throw com.example.pinvault.server.store.StaleConfigException(scopes[i])
-                saveAll(i + 1)
+                underPinLocks(i + 1, body)
             }
         }
-        val saved = saveAll(0)
-        val now = Instant.now().toString()
-        saved.forEach { (scope, after) -> recordHistory(scope, plan.pinChanges.getValue(scope).first, after, now) }
-
-        // 3. The rest: vault switch, host lists, vault policies, attestation, settings.
-        plan.vaultEnabled.forEach { (scope, enabled) ->
-            registry.setVaultEnabled(scope, enabled)
+        val done = mutableListOf<String>()
+        try {
+            underPinLocks(0) {
+                val settingsStore = settings
+                if (settingsStore == null) checkedAndWritten(plan, actor, done, null)
+                else synchronized(settingsStore) { checkedAndWritten(plan, actor, done, settingsStore) }
+            }
+        } catch (e: Exception) {
+            // Something was already written: the audit log says what, the answer says why.
+            if (done.isNotEmpty()) {
+                audit?.record(
+                    "settings_import_failed",
+                    "Settings import stopped after ${done.size} step(s): ${ApprovalService.plainText(e.message ?: e.javaClass.simpleName, 300)}",
+                    target = plan.exportedBy.take(64),
+                    detail = buildJsonObject {
+                        putJsonArray("done") { done.forEach { add(it) } }
+                        put("changes", plan.cardRows())
+                    },
+                    actor = actor
+                )
+            }
+            throw e
         }
-        plan.defaultAclAdds.forEach { (scope, names) -> names.forEach { hostAcl.addDefault(scope, it) } }
-        plan.deviceAclAdds.forEach { (key, names) -> names.forEach { hostAcl.grant(key.first, key.second, it, now) } }
-        plan.vaultChanges.forEach { v ->
-            vaultFiles.updatePolicy(v.scope, v.key, v.accessPolicy, v.encryption)
-            if (v.expiryChanges) vaultFiles.setExpiry(v.scope, v.key, v.expiresAt)
-        }
-        plan.attestationChanges.forEach { (scope, change) -> attestationPolicies?.put(scope, change.first, actor) }
-        plan.settingsChange?.let { change -> if (change.changed.isNotEmpty()) settings?.save(change.saved) }
 
         audit?.record(
             "settings_imported",
@@ -702,6 +734,7 @@ class SettingsTransfer(
                 put("skipped", plan.skipped.size)
                 putJsonArray("newConfigApis") { plan.newApis.forEach { add(it.id) } }
                 put("settingsPendingRestart", plan.settingsChange?.changed?.isNotEmpty() == true)
+                plan.liveCheckDetail().takeIf { it.isNotEmpty() }?.let { put("liveCheck", it) }
             },
             actor = actor
         )
@@ -712,6 +745,125 @@ class SettingsTransfer(
     }
 
     /** The pin history the pin editor writes, for the hosts and roots the import moved. */
+    private fun stale(what: String): Nothing = throw Refused(
+        HttpStatusCode.Conflict, "stale_import",
+        "$what changed while the import was being prepared; nothing was written. Preview the file again."
+    )
+
+    /**
+     * Called with every touched scope's pin lock held (and the settings store's
+     * monitor, when there is one): checks what the plan read that the locks do
+     * not cover, then writes. [done] grows with each step written, for the
+     * audit entry of an import that stops half-way.
+     */
+    private fun checkedAndWritten(plan: Plan, actor: String, done: MutableList<String>, settingsStore: ServerSettingsStore?): Map<String, PinConfig> {
+        // Checks: nothing is written when any fails.
+        plan.settingsChange?.takeIf { it.changed.isNotEmpty() }?.let {
+            if (settingsStore != null && settingsStore.values() != plan.settingsBase) stale("The saved server settings")
+        }
+        plan.attestationChanges.keys.forEach { scope ->
+            val now = attestation?.policyFor(scope)?.version
+            if (now != null && now != plan.attestationBase[scope]) stale("The attestation policy of $scope")
+        }
+        plan.vaultChanges.forEach { v ->
+            val here = vaultFiles.meta(v.scope, v.key) ?: stale("Vault file ${v.scope}/${v.key} (it is gone)")
+            if (here.accessPolicy != v.before.accessPolicy || here.encryption != v.before.encryption || here.expiresAt != v.before.expiresAt) {
+                stale("The policy of vault file ${v.scope}/${v.key}")
+            }
+        }
+        plan.newApis.forEach { api ->
+            if (knownApis().any { it.id == api.id }) stale("Config API ${api.id} (it exists now)")
+        }
+
+        // 1. Config APIs the file names and this server lacks: registered, not started.
+        plan.newApis.forEach { api ->
+            registry.registerStopped(api.id, api.port, api.mode)
+            pins.ensureConfigExists(api.id)
+            addStopped(api.id, api.port, api.mode)
+            done += "config_api ${api.id}"
+            audit?.record("config_api_created_stopped", "Config API ${api.id} (port ${api.port}, ${api.mode}) created by a settings import; it is stopped until an admin starts it",
+                api.id, actor = actor)
+        }
+
+        // 2. Pins (the locks are held; each scope was compared to the plan).
+        val savedPins = plan.pinChanges.keys.sorted().associateWith { s ->
+            val (current, planned) = plan.pinChanges.getValue(s)
+            pins.save(s, planned, expected = current).also { done += "pins $s" }
+        }
+        val now = Instant.now().toString()
+        savedPins.forEach { (scope, after) -> recordHistory(scope, plan.pinChanges.getValue(scope).first, after, now) }
+        plan.liveChecks.forEach { (scope, d) -> auditLiveCheck(scope, d, actor) }
+
+        // 3. The rest, each with the audit event its own route writes.
+        plan.vaultEnabled.forEach { (scope, enabled) ->
+            registry.setVaultEnabled(scope, enabled)
+            done += "vault switch $scope"
+        }
+        plan.defaultAclAdds.forEach { (scope, names) ->
+            names.forEach { hostAcl.addDefault(scope, it) }
+            done += "default host list $scope"
+            audit?.record("host_acl_changed", "Default hosts every device may reach: +${names.size} −0 (settings import)",
+                scope, "default", detail = buildJsonObject { putJsonArray("added") { names.forEach { add(it) } }; putJsonArray("removed") {} }, actor = actor)
+        }
+        plan.deviceAclAdds.forEach { (key, names) ->
+            names.forEach { hostAcl.grant(key.first, key.second, it, now) }
+            done += "host list ${key.first}/${key.second}"
+            audit?.record("host_acl_changed", "Hosts device ${key.second} may reach: +${names.size} −0 (settings import)",
+                key.first, key.second, detail = buildJsonObject { putJsonArray("added") { names.forEach { add(it) } }; putJsonArray("removed") {} }, actor = actor)
+        }
+        plan.vaultChanges.forEach { v ->
+            if (!vaultFiles.updatePolicy(v.scope, v.key, v.accessPolicy, v.encryption)) stale("Vault file ${v.scope}/${v.key} (it is gone)")
+            if (v.expiryChanges) vaultFiles.setExpiry(v.scope, v.key, v.expiresAt)
+            done += "vault policy ${v.scope}/${v.key}"
+            audit?.record(
+                "vault_policy_changed",
+                "Vault file ${v.key}: access ${v.before.accessPolicy} → ${v.accessPolicy}, encryption ${v.before.encryption} → ${v.encryption}" +
+                    (if (v.expiryChanges) ", valid until ${v.expiresAt?.take(10) ?: "(no expiry)"}" else "") + " (settings import)",
+                v.scope, v.key,
+                detail = buildJsonObject {
+                    put("accessPolicy", v.accessPolicy); put("encryption", v.encryption)
+                    put("previousAccessPolicy", v.before.accessPolicy); put("previousEncryption", v.before.encryption)
+                    if (v.expiryChanges) { put("expiresAt", v.expiresAt ?: ""); put("previousExpiresAt", v.before.expiresAt ?: "") }
+                },
+                actor = actor
+            )
+        }
+        plan.attestationChanges.forEach { (scope, change) ->
+            val store = attestationPolicies ?: return@forEach
+            val stored = try {
+                store.put(scope, change.first, actor, expectedVersion = plan.attestationBase[scope] ?: 0)
+            } catch (e: AttestationPolicyStore.VersionMoved) {
+                stale("The attestation policy of $scope")
+            }
+            done += "attestation policy $scope"
+            audit?.record("attestation_policy_updated", "Attestation policy of $scope is now v${stored.version} (settings import)",
+                scope, "policy", detail = Json.parseToJsonElement(stored.toJson()), actor = actor)
+        }
+        plan.settingsChange?.let { change ->
+            if (change.changed.isNotEmpty()) {
+                val store = settingsStore ?: return@let
+                if (!store.saveIfUnchanged(plan.settingsBase ?: emptyMap(), change.saved)) stale("The saved server settings")
+                done += "server settings"
+            }
+        }
+        return savedPins
+    }
+
+    /** What the pin editor records for a live check that did not pass (`passesLiveGate`); a refusal never gets here. */
+    private fun auditLiveCheck(scope: String, decision: LiveGateDecision, actor: String) {
+        val result = decision.result ?: return
+        if (result.passed) return
+        val detail = Json.encodeToJsonElement(LiveCertificateGate.Result.serializer(), result)
+        val hosts = result.failures().joinToString(",") { it.hostname }
+        when (decision.outcome) {
+            "warn" -> audit?.record("live_check_warning", result.describe() + " (settings import)", scope, hosts, detail, actor = actor)
+            "overridden" -> audit?.record(
+                "live_check_overridden",
+                "Override \"${decision.overrideReason.orEmpty().take(200)}\": ${result.describe()} (settings import)", scope, hosts, detail, actor = actor
+            )
+        }
+    }
+
     private fun recordHistory(scope: String, before: PinConfig, after: PinConfig, now: String) {
         val old = before.pins.associateBy { it.hostname }
         after.pins.forEach { pin ->

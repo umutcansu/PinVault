@@ -700,6 +700,22 @@ class CertificateService(
         }.getOrDefault(emptyMap())
     }
 
+    /**
+     * SPKI pin → subject of every certificate authority this server knows: the
+     * public ones ([publicCaPins]) and its own server CA (active + backup) and
+     * client CA. A pin among them is never a site's (or the Config API's) own
+     * backup key: `backup_is_ca`. The own CAs are read each time (they are
+     * created on first use and can be regenerated).
+     */
+    fun knownCaPins(): Map<String, String> {
+        val own = buildMap {
+            listOf(serverCaFile to SERVER_CA_ALIAS, serverCaBackupFile to SERVER_CA_ALIAS, clientCaFile to CLIENT_CA_ALIAS).forEach { (file, alias) ->
+                runCatching { loadCa(file, alias)?.second }.getOrNull()?.let { put(PinChain.spkiPin(it), it.subjectX500Principal.name) }
+            }
+        }
+        return publicCaPins + own
+    }
+
     /** Whether [chain] validates against [publicTrustAnchors] (default: the JVM's trust store). Never throws. */
     private fun publiclyTrusted(chain: Array<X509Certificate>): Boolean = try {
         val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())

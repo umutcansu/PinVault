@@ -418,6 +418,12 @@ function renderChangeDetail(cr, d) {
     out.push(`<div class="muted small">${t('diffNoChange')}</div>`);
   }
   if (d.liveCheck) out.push(renderStoredLiveCheck(d.liveCheck, cr));
+  // A settings import: one live check per Config API whose pins change.
+  if (d.liveChecks && typeof d.liveChecks === 'object') {
+    Object.entries(d.liveChecks).forEach(([scope, lc]) => {
+      out.push(`<div class="muted small">${esc(scope)}</div>` + renderStoredLiveCheck(lc, cr));
+    });
+  }
   if (cr.resultBody) {
     const parsed = parseJsonText(cr.resultBody);
     out.push(`<div class="diff-section-title">${t('crResultBody')} (HTTP ${esc(cr.resultStatus ?? '?')})</div>

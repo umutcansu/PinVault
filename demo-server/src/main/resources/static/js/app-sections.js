@@ -394,6 +394,8 @@ async function addOfflinePin(e) {
     });
     if (res.status === 202) return; // waits for a second admin; apiFetch said so
     const data = await res.json().catch(() => null);
+    // A CA's pin: the host dialog's text ("choose the CA option") does not fit here.
+    if (!res.ok && data && data.reason === 'backup_is_ca') { toast(t('offlinePinIsCa', data.caSubject || ''), 'error'); return; }
     if (!res.ok) { toast(reasonError(data), 'error'); return; }
     toast(t('offlineAdded'), 'success');
     renderBootstrapSection();

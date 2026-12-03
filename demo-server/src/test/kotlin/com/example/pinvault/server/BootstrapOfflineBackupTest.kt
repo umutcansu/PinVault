@@ -74,6 +74,31 @@ class BootstrapOfflineBackupTest {
         certService.spkiSha256(certService.servedCertificate("demo-server")!!.publicKey)
 
     @Test
+    fun `a certificate authority's key is never an offline backup, and the card shows the pin in full`() {
+        GovernanceHarness(tmp.root).use { h ->
+            h.regenerate()
+            // The server's own client CA and a CA of the JVM trust store: apps match
+            // bootstrap pins along the served chain, so either would trust what it signs.
+            val clientCa = h.certService.spkiSha256(h.certService.clientCaCertificate().publicKey)
+            val publicCa = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+                .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+                .acceptedIssuers.first().let { h.certService.spkiSha256(it.publicKey) }
+            for (pin in listOf(clientCa, publicCa)) {
+                val refused = h.addOffline(pin)
+                assertEquals(422, refused.status, refused.body)
+                assertEquals("backup_is_ca", refused.json["reason"]!!.jsonPrimitive.content, refused.body)
+            }
+            assertTrue(h.changeRequests.list(null).none { it.status == "pending" }, "nobody is asked to approve a CA's pin")
+            assertTrue(h.serverPins.offline.isEmpty())
+
+            val key = OfflineKey.make()
+            val add = h.addOffline(key.pin)
+            assertEquals(202, add.status, add.body)
+            assertTrue(h.changeRequest(add.changeRequestId).summary.contains(key.pin), h.changeRequest(add.changeRequestId).summary)
+        }
+    }
+
+    @Test
     fun `offline pins join the bootstrap pins and survive every other change`() {
         GovernanceHarness(tmp.root).use { h ->
             h.regenerate()

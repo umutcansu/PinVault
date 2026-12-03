@@ -480,7 +480,10 @@ class ChangeDescriber(
             "",
             plan.summary(),
             JsonObject(detail + mapOf(
+                // Every value in full (cardRows never cuts) and the live check of
+                // every scope whose pins change, warn and override included.
                 "changes" to plan.cardRows(),
+                "liveChecks" to plan.liveCheckDetail(),
                 "skipped" to buildJsonArray { plan.skipped.forEach { s -> add(ApprovalService.plainText("${s.scope.ifEmpty { "server" }} · ${s.section} · ${s.item}: ${s.reason}", 300)) } }
             ) + (plan.floorLowered.takeIf { it.isNotEmpty() }?.let { f ->
                 mapOf("floorLowered" to JsonArray(f.flatMap { (s, flags) -> flags.map { JsonPrimitive("$s: $it") } }))
@@ -668,8 +671,9 @@ class ChangeDescriber(
             val offlineNext = plan.offlinePins ?: offlineNow
             fun short(pin: String) = pin.take(12) + "…"
             val what = when (plan.source) {
-                "offline_pin_added" -> "Config API offline backup pin added: ${(offlineNext - offlineNow.toSet()).joinToString { short(it) }}"
-                "offline_pin_removed" -> "Config API offline backup pin removed: ${(offlineNow - offlineNext.toSet()).joinToString { short(it) }}"
+                // In full: the approver compares it with the key the operator holds.
+                "offline_pin_added" -> "Config API offline backup pin added: ${(offlineNext - offlineNow.toSet()).joinToString()}"
+                "offline_pin_removed" -> "Config API offline backup pin removed: ${(offlineNow - offlineNext.toSet()).joinToString()}"
                 "offline_promoted" -> "Config API TLS certificate moved onto offline backup key ${short(plan.pins.first())} (a new stored backup is made) → $certificate"
                 else -> "Config API TLS certificate → $certificate"
             }

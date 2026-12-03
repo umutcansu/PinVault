@@ -665,10 +665,18 @@ paths:
         floor holds needs that approval (`403 two_person_approval_required`
         otherwise). `422 import_refused` when the server would not start with
         the settings or the live certificate check fails
-        (`?liveCheckOverride=<reason>` as on a pin write); `409 stale_config`
-        when a scope's pins moved while it was being written (nothing of the
-        pins saved). Audited as `settings_imported`, plus the usual pin,
-        trust-root and Config API entries.
+        (`?liveCheckOverride=<reason>` as on a pin write; a warning or an
+        override is shown on the card and audited as `live_check_warning` /
+        `live_check_overridden`). Everything the plan read is checked before
+        anything is written: `409 stale_config` when a scope's pins moved,
+        `409 stale_import` when the saved settings, an attestation policy, a
+        vault file's policy or the Config API list moved in between — nothing
+        written in either case. The card and the audit entry carry every value
+        in full. Audited as `settings_imported`, plus the event each part's own
+        route writes (`host_acl_changed`, `vault_policy_changed`,
+        `attestation_policy_updated`, pin, trust-root and Config API entries);
+        `settings_import_failed` lists what was written when a write stops
+        half-way. The body may be up to `ADMIN_UPLOAD_MAX_BYTES`.
 
         Registered on: **management** only.
       security:
@@ -1712,6 +1720,9 @@ paths:
         certificate (renew, switch to the stored backup, regenerate, upload). Body:
         `{"pin": "<Base64 SHA-256 of the key>"}`. The list changes; no key or certificate does.
         A `bootstrap_pins` change under two-person approval; stale when the bootstrap pins moved.
+        The pin of a certificate authority this server knows (the JVM trust store, its own server
+        and client CAs) is refused with `422 backup_is_ca`: apps match bootstrap pins along the
+        served chain, so it would accept every certificate that CA issues for the address.
 
         Registered on: **management** only.
       security:

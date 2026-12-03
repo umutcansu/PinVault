@@ -72,6 +72,25 @@ class ConfigApiCertAutoRenewTest {
     }
 
     @Test
+    fun `a certificate not yet valid by this clock is renewed, whatever its end date`() {
+        GovernanceHarness(tmp.root).use { h ->
+            h.regenerate()
+            val before = h.certService.servedCertificate("demo-server")!!
+            val reloads = mutableListOf<String>()
+            // The certificate was made while the clock ran ahead: by the (corrected)
+            // clock it starts in two days, so phones refuse it although it ends in a year.
+            val result = h.renewer({ before.notBefore.toInstant().minus(Duration.ofDays(2)) }, reloads).runOnce()
+            assertIs<Result.Renewed>(result)
+            val after = h.certService.servedCertificate("demo-server")!!
+            assertTrue(before.publicKey.encoded.contentEquals(after.publicKey.encoded), "same key")
+            assertTrue(after.serialNumber != before.serialNumber)
+            assertEquals(listOf("reload"), reloads)
+            val entry = h.auditStore.page(50, 0).first { it.action == "bootstrap_cert_auto_renewed" }
+            assertTrue(entry.summary.contains("not valid yet"), entry.summary)
+        }
+    }
+
+    @Test
     fun `a certificate that already ran out is renewed too`() {
         GovernanceHarness(tmp.root).use { h ->
             h.regenerate()

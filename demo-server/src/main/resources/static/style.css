@@ -453,6 +453,8 @@ body.pv-loading { cursor: progress; }
   border-bottom: 1px solid var(--border-strong);
 }
 .data-table td { padding: 11px 14px 11px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+/* Approval-card facts: values are shown in full (pins, host lists), so long ones wrap. */
+.plan-facts td:last-child { overflow-wrap: anywhere; }
 .data-table tbody tr { transition: background 0.12s ease; }
 .data-table tbody tr:hover td { background: rgba(28, 41, 64, 0.4); }
 .data-table tbody tr:last-child td { border-bottom: none; }
