@@ -89,7 +89,6 @@ class GovernanceHarness(
     val serverPins = ServerTlsPins(certService, File(dir, "server.pins"), "demo-server", emptyList())
     val planner = CertChangePlanner(certService, pins, hosts, "demo-server", { serverPins.pins }, { serverPins.offline })
     val trustRefreshes = mutableListOf<String>()
-    val port: Int = java.net.ServerSocket(0).use { it.localPort }
 
     // Main's own fingerprint: pins, flags and managed trust roots.
     private fun stateOf(scope: String): String = com.example.pinvault.server.service.PinDiff.stateHash(pins.load(scope))
@@ -120,14 +119,18 @@ class GovernanceHarness(
         deviceKeyOf = { s, device, userAuth -> (if (userAuth) deviceKeys.userAuthKeys() else deviceKeys).get(device, s)?.publicKeyPem },
         settingsTransfer = transfer)
     val approvals = ApprovalService(
-        store = changeRequests, audit = audit, required = required, managementPort = port,
-        describe = describer::describe, stateHash = ::stateOf, exempt = exempt, stateOf = describer::stateOf
+        // The port is not known yet: the server below binds a free one itself, and an approved
+        // request is replayed to wherever it bound ([port], read when a replay happens).
+        store = changeRequests, audit = audit, required = required, managementPort = 0,
+        describe = describer::describe, stateHash = ::stateOf, exempt = exempt, stateOf = describer::stateOf,
+        replay = { cr, body, token -> ApprovalService.loopbackReplay(port, cr, body, token) }
     )
 
     private val signing = ConfigSigningService(File(dir, "k.pem"))
-    // A lambda in an initializer, not a member function: it uses constructor parameters.
-    private val newServer = {
-      embeddedServer(Netty, port = port, host = "127.0.0.1") {
+    // Port 0: Netty binds a free port itself. Picking a number first (open a socket, close it,
+    // bind that number) lost the port to another process now and then, and trying the same
+    // number again did not help when the other holder kept it.
+    private val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true }) }
         install(ApiKeyAuth) { registry = admins(); allowAnonymous = false }
         installAdminBodyLimit(adminBodyMax, vaultMax)
@@ -153,29 +156,10 @@ class GovernanceHarness(
             attestationAdminRoutes(attestation, attestationPolicies, attestedDevices, attestationSecrets, audit)
             settingsTransferRoutes(transfer)
         }
-      }
-    }
+    }.start(wait = false)
 
-    /**
-     * [port] was picked by opening and closing a socket (the approval gate needs the
-     * number before the server exists), so another process can take it before Netty
-     * binds: a BindException now and then when the machine is busy. Such a holder is
-     * almost always a short-lived outbound connection, so the start is tried again for
-     * a few seconds instead of failing the test.
-     */
-    private val server = run {
-        var last: Exception? = null
-        repeat(20) {
-            try {
-                return@run newServer().start(wait = false)
-            } catch (e: Exception) {
-                if (generateSequence<Throwable>(e) { it.cause }.none { it is java.net.BindException }) throw e
-                last = e
-                Thread.sleep(250)
-            }
-        }
-        throw last!!
-    }
+    /** The port the server bound (see above). */
+    val port: Int = kotlinx.coroutines.runBlocking { server.engine.resolvedConnectors().first().port }
 
     override fun close() {
         server.stop(100, 1000)
