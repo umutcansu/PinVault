@@ -194,6 +194,15 @@ async function isHealthy() {
   }
 }
 
+/** Whether this run's own container (not just something on its port) is up. */
+function containerRunning() {
+  try {
+    return execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', CONTAINER], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+  } catch {
+    return false;
+  }
+}
+
 async function waitHealthy(timeoutMs = 180_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -263,7 +272,18 @@ function provision() {
 /** Hiç kurulmamışsa kurar, duruyorsa başlatır; kanıt üretmez (K01 üretir). */
 async function ensure() {
   const { assertDeleteJournal } = require('./journalGuard');
-  if (await isHealthy()) return assertDeleteJournal(env.FRESH_CONTAINER);
+  if (await isHealthy()) {
+    // A healthy answer on the port is not yet OUR host: another project's server on the
+    // same port would be taken for it, and the scenarios would then run against that
+    // server (seen on a machine where port 6750 belonged to another stack).
+    if (!containerRunning()) {
+      throw new Error(
+        `${WEB_URL} yanıt veriyor ama bu koşunun geçici test sunucusu (container ${CONTAINER}) çalışmıyor: ` +
+          'port başka bir sunucunun. E2E_FRESH_PORT_BASE ile boş bir port tabanı ver (ör. 6950).',
+      );
+    }
+    return assertDeleteJournal(env.FRESH_CONTAINER);
+  }
   if (!exists()) {
     copyTree();
     run('./scripts/setup.sh', []);

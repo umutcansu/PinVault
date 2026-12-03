@@ -1,0 +1,160 @@
+> import io.github.umutcansu.pinvault.model.ConfigApiBlock
+<     /** `android.pinGlobalNetworking` (default true). */
+<     val pinGlobalNetworking: Boolean,
+<     /** RN's networking options of `android` and `requirePinnedReactNativeNetworking`. */
+<     val networking: NetworkingOptions = NetworkingOptions(),
+< /** How React Native's own networking is pinned (see [PinVaultNetworking]). */
+< internal data class NetworkingOptions(
+<     /** `requirePinnedReactNativeNetworking`: start fails when RN's hooks are not PinVault's. */
+<     val requirePinned: Boolean = false,
+<     /** `android.keepReactNativeHttpCache`: RN's 10 MiB disk HTTP cache for fetch / XHR (default off). */
+<     val keepHttpCache: Boolean = false,
+<     /** `android.keepReactNativeCookies`: RN's persistent cookie jar for fetch / XHR (default off). */
+<     val keepCookies: Boolean = false,
+< )
+< 
+<         // B1): the first block registered is the library's default one — `applyTo`, RN's own
+<         // networking and `PinVault.fetch` use it — so a bundle sending `[B, A]` must not make B the
+<         // default. Blocks the file does not declare (none get past SecurityPolicy) follow in HOST order.
+>         // B1): the first block registered is the library's default one — `applyTo` and
+>         // `PinVault.fetch` use it — so HOST code sending `[B, A]` must not make B the default.
+>         // Blocks the file does not declare (none get past SecurityPolicy) follow in HOST order.
+<         val jsTrustRoots = root.bool("managedTrustRoots") == true
+<         if (release && jsTrustRoots && !nativeRequire.managedTrustRoots) {
+>         val dartTrustRoots = root.bool("managedTrustRoots") == true
+>         if (release && dartTrustRoots && !nativeRequire.managedTrustRoots) {
+<         if (jsTrustRoots || nativeRequire.managedTrustRoots) builder.managedTrustRoots()
+>         if (dartTrustRoots || nativeRequire.managedTrustRoots) builder.managedTrustRoots()
+<             guardTimeout = g.long("timeoutMs", JsEnvironmentGuard.MIN_TIMEOUT_MS, JsEnvironmentGuard.MAX_TIMEOUT_MS)
+<                 ?: JsEnvironmentGuard.DEFAULT_TIMEOUT_MS
+>             guardTimeout = g.long("timeoutMs", DartEnvironmentGuard.MIN_TIMEOUT_MS, DartEnvironmentGuard.MAX_TIMEOUT_MS)
+>                 ?: DartEnvironmentGuard.DEFAULT_TIMEOUT_MS
+<         var pinGlobal = true
+<         var keepCache = false
+<         var keepCookies = false
+<             pinGlobal = a.bool("pinGlobalNetworking") ?: true
+<             keepCache = a.bool("keepReactNativeHttpCache") == true
+<             keepCookies = a.bool("keepReactNativeCookies") == true
+<         }
+<         // On by default in a release build: RN's https must go through PinVault there.
+<         // The native security file can pin this on (RN-3): HOST may turn it on, never off.
+<         val jsRequirePinned = root.bool("requirePinnedReactNativeNetworking")
+<         // A release build leaves RN's own networking unpinned only where the file says so
+<         // (review 2026-11-12): an edited bundle must not take fetch / XHR / WebSocket out of pinning.
+<         if (release && !nativeRequire.allowUnpinnedReactNativeNetworking && (!pinGlobal || jsRequirePinned == false)) {
+<             throw BridgeInputException(
+<                 "config.${if (!pinGlobal) "android.pinGlobalNetworking" else "requirePinnedReactNativeNetworking"}: refused from HOST; " +
+<                     "a release build leaves React Native's networking unpinned only where the app's native security file says " +
+<                     "require.allowUnpinnedReactNativeNetworking: true"
+<             )
+<         val requirePinned = (jsRequirePinned ?: (release && pinGlobal)) ||
+<             nativeRequire.requirePinnedReactNativeNetworking
+<         if (requirePinned && !pinGlobal) {
+<             throw BridgeInputException("config.requirePinnedReactNativeNetworking: contradicts android.pinGlobalNetworking: false")
+<         }
+<             builder.build(), guardTimeout, pinGlobal,
+<             NetworkingOptions(requirePinned, keepCache, keepCookies),
+>             builder.build(), guardTimeout,
+<      * request past the pinned host (`@Url`/`URL(string:relativeTo:)` honour it),
+<      * so it is refused (RN-2). A `..` segment (plain or `%2e`) is refused too, in
+<      * every build: the endpoint is resolved against the block's URL, and `..`
+<      * would climb out of the path the app declared for that Config API (same
+<      * host, another path — review 2026-11-14; only the vault endpoint was held
+<      * to it before). Returns null when the optional field is absent.
+>      * request past the pinned host, so it is refused. A `..` segment (plain or
+>      * `%2e`) is refused too, in every build: the endpoint is resolved against the
+>      * block's URL, and `..` would climb out of the path the app declared for that
+>      * Config API (same host, another path — review 2026-11-14; only the vault
+>      * endpoint was held to it before). Returns null when the optional field is absent.
+<         val jsId = b.requireString("id", 128)
+>         val dartId = b.requireString("id", 128)
+<         val id = native?.blocks?.keys?.firstOrNull { it == jsId } ?: jsId
+>         val id = native?.blocks?.keys?.firstOrNull { it == dartId } ?: dartId
+<         val jsAttestation = b.bool("attestation")
+>         val dartAttestation = b.bool("attestation")
+<         val jsTokenHosts = b.stringList("tokenHosts", 64, 255)
+<         val jsProof = b.bool("proofOfPossession")
+>         val dartTokenHosts = b.stringList("tokenHosts", 64, 255)
+>         val dartProof = b.bool("proofOfPossession")
+<         val lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?: io.github.umutcansu.pinvault.model.ConfigApiBlock.DEFAULT_MAX_CLIENT_CERT_LIFETIME_DAYS
+>         val lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?: ConfigApiBlock.DEFAULT_MAX_CLIENT_CERT_LIFETIME_DAYS
+<         if (nativeBlock?.attestation == true && jsAttestation == false) {
+>         if (nativeBlock?.attestation == true && dartAttestation == false) {
+<         val attestation = jsAttestation == true || nativeBlock?.attestation == true
+<         if (nativeBlock?.proofOfPossession == true && jsProof == false) {
+>         val attestation = dartAttestation == true || nativeBlock?.attestation == true
+>         if (nativeBlock?.proofOfPossession == true && dartProof == false) {
+<         val proof = jsProof == true || nativeBlock?.proofOfPossession == true
+>         val proof = dartProof == true || nativeBlock?.proofOfPossession == true
+<         if (release && nativeBlock != null && nativeBlock.tokenHosts == null && jsTokenHosts != null) {
+>         if (release && nativeBlock != null && nativeBlock.tokenHosts == null && dartTokenHosts != null) {
+<             if (jsTokenHosts != null && !NativeSecurity.sameHosts(jsTokenHosts, n)) fixed("tokenHosts")
+<         } ?: jsTokenHosts
+>             if (dartTokenHosts != null && !NativeSecurity.sameHosts(dartTokenHosts, n)) fixed("tokenHosts")
+>         } ?: dartTokenHosts
+<         val jsKey = f.requireString("key", 128)
+>         val dartKey = f.requireString("key", 128)
+<         val key = native?.vaultFiles?.keys?.firstOrNull { it == jsKey } ?: jsKey
+>         val key = native?.vaultFiles?.keys?.firstOrNull { it == dartKey } ?: dartKey
+<         val jsEndpoint = relEndpoint(f, "endpoint", 512)
+<         val jsSignatureKey = f.string("signaturePublicKey", KEY_LENGTH, multiline = true)
+>         val dartEndpoint = relEndpoint(f, "endpoint", 512)
+>         val dartSignatureKey = f.string("signaturePublicKey", KEY_LENGTH, multiline = true)
+<         val jsConfigApi = f.string("configApi", 128)
+<         val jsPolicy = f.enum("accessPolicy", VaultFileAccessPolicy.values())
+<         val jsEncryption = f.enum("encryption", VaultFileEncryption.values())
+<         val jsUserAuth = f.enum("userAuth", UserAuth.values())
+>         val dartConfigApi = f.string("configApi", 128)
+>         val dartPolicy = f.enum("accessPolicy", VaultFileAccessPolicy.values())
+>         val dartEncryption = f.enum("encryption", VaultFileEncryption.values())
+>         val dartUserAuth = f.enum("userAuth", UserAuth.values())
+<         fun <T : Any> fromEntry(field: String, entryValue: T?, jsValue: T?, same: (T, T) -> Boolean = { a, b -> a == b }): T? {
+>         fun <T : Any> fromEntry(field: String, entryValue: T?, dartValue: T?, same: (T, T) -> Boolean = { a, b -> a == b }): T? {
+<                 if (jsValue != null && !same(jsValue, entryValue)) fixed(field)
+>                 if (dartValue != null && !same(dartValue, entryValue)) fixed(field)
+<             if (entryOnly && jsValue != null) {
+>             if (entryOnly && dartValue != null) {
+<             return jsValue
+>             return dartValue
+<         val signatureKey = fromEntry("signaturePublicKey", declared?.signaturePublicKey, jsSignatureKey) { a, b ->
+>         val signatureKey = fromEntry("signaturePublicKey", declared?.signaturePublicKey, dartSignatureKey) { a, b ->
+<         val encryption = fromEntry("encryption", declared?.encryption, jsEncryption)
+<         val userAuth = fromEntry("userAuth", declared?.userAuth, jsUserAuth)
+<         // Its path on the Config API and how the device shows it may download it: fixed where the
+<         // entry gives them, the config's otherwise.
+<         fun <T : Any> fixedByEntry(field: String, entryValue: T?, jsValue: T?): T? {
+<             if (entryValue != null && jsValue != null && jsValue != entryValue) fixed(field)
+<             return entryValue ?: jsValue
+>         val encryption = fromEntry("encryption", declared?.encryption, dartEncryption)
+>         val userAuth = fromEntry("userAuth", declared?.userAuth, dartUserAuth)
+>         // Which Config API serves the file, its path there and how the device shows it may download
+>         // it: fixed where the entry gives them, the config's otherwise (configApi: see below).
+>         fun <T : Any> fixedByEntry(field: String, entryValue: T?, dartValue: T?): T? {
+>             if (entryValue != null && dartValue != null && dartValue != entryValue) fixed(field)
+>             return entryValue ?: dartValue
+<         val endpoint = fixedByEntry("endpoint", declared?.endpoint, jsEndpoint) ?: throw BridgeInputException("${f.path}.endpoint: required")
+<         // Which Config API serves the file: fixed where the entry gives it. A file without its own
+<         // signaturePublicKey is checked with the signing keys of that block, so in a release build
+<         // with a native file HOST may name it only where it cannot pick another block than an absent
+<         // value would (the library's ConfigApiBlock.DEFAULT_ID): the file declares at most one
+<         // block, or HOST names the default one (review 2026-11-17).
+<         if (entryOnly && declared?.configApi == null && jsConfigApi != null &&
+<             native!!.blocks.size > 1 && jsConfigApi != io.github.umutcansu.pinvault.model.ConfigApiBlock.DEFAULT_ID
+>         val endpoint = fixedByEntry("endpoint", declared?.endpoint, dartEndpoint) ?: throw BridgeInputException("${f.path}.endpoint: required")
+>         // The block that serves the file also vouches for it (a file without its own signature key is
+>         // checked with that block's signing keys). In a release build with a native file, an entry
+>         // without configApi means the library's default block (ConfigApiBlock.DEFAULT_ID, what an
+>         // absent value resolves to); HOST may repeat that, or name the only block the file declares,
+>         // but never pick another one (review 2026-11-17).
+>         if (entryOnly && declared?.configApi == null && dartConfigApi != null &&
+>             native!!.blocks.size > 1 && dartConfigApi != ConfigApiBlock.DEFAULT_ID
+<             throw BridgeInputException("${f.path}.configApi: the app's native security file (${native.source}) declares more than one " +
+<                 "Config API and does not give configApi for vault file '$key', and a release build takes it only from there " +
+<                 "(the block named also vouches for the file); declare it in that file's vaultFiles entry")
+>             throw BridgeInputException("${f.path}.configApi: the app's native security file (${native.source}) does not give configApi for " +
+>                 "vault file '$key' and declares more than one Config API, and a release build takes it only from there " +
+>                 "(absent = '${ConfigApiBlock.DEFAULT_ID}'); declare it in that file's vaultFiles entry")
+<         val configApi = fixedByEntry("configApi", declared?.configApi, jsConfigApi)
+<         val policy = fixedByEntry("accessPolicy", declared?.accessPolicy, jsPolicy)
+>         val configApi = fixedByEntry("configApi", declared?.configApi, dartConfigApi)
+>         val policy = fixedByEntry("accessPolicy", declared?.accessPolicy, dartPolicy)

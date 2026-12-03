@@ -284,6 +284,10 @@ class GatedTrustAndVaultTest {
             assertEquals("dev-42", h.enrollmentTokens.validate(token))
             assertEquals("no-store", run.headers.firstValue("Cache-Control").orElse(""))
 
+            // The run is recorded after the answer went out (the gate's ResponseSent hook).
+            h.eventually("the run of #$id is recorded and audited") {
+                h.changeRequest(id).status == "applied" && h.actions().contains("change_applied")
+            }
             val done = h.changeRequest(id)
             assertEquals("applied", done.status)
             assertEquals(200, done.resultStatus)

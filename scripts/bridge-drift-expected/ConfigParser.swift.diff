@@ -1,0 +1,113 @@
+<     /// `requirePinnedReactNativeNetworking`: start fails when RN's https does not go through PinVault.
+<     public var requirePinnedReactNativeNetworking = false
+<     /// `ios.reactNativeMaxResponseBytes`: the bound of a React Native https answer (default 50 MiB).
+<     public var reactNativeMaxResponseBytes = ReactNetworking.defaultMaxResponseBytes
+<     ///     refused from HOST; `expiredConfigGrace` is capped. The release rules of every key are
+<     ///     listed in ``ConfigFieldPolicy`` (the header of NativeSecurity.swift describes them).
+>     ///     refused from HOST; `expiredConfigGrace` is capped. With a native file a release build also
+>     ///     takes the fields ``ConfigFieldPolicy`` marks NATIVE from it (review 2026-11-12).
+<         noFileAllowed: Bool = false,
+<         reactNetworkingEnabled: Bool = true
+>         noFileAllowed: Bool = false
+<         // The library's default block is the first one registered (applyTo, PinVault.fetch and
+<         // React Native's networking use it). With a native file the blocks go in the FILE's order,
+<         // so HOST cannot choose it by sending [B, A] (review 2026-12-02); blocks the file does not
+<         // declare (a debug build only) follow in HOST's order.
+>         // The library's default block is the first one registered (applyTo, PinVault.fetch use it).
+>         // With a native file the blocks go in the FILE's order, so HOST cannot choose it by sending
+>         // [B, A] (review 2026-12-02); blocks the file does not declare (a debug build only) follow
+>         // in HOST's order.
+<         let jsTrustRoots = try root.bool("managedTrustRoots") == true
+<         if release && jsTrustRoots && !require.managedTrustRoots {
+>         let dartTrustRoots = try root.bool("managedTrustRoots") == true
+>         if release && dartTrustRoots && !require.managedTrustRoots {
+<         if jsTrustRoots || require.managedTrustRoots { builder.managedTrustRoots() }
+>         if dartTrustRoots || require.managedTrustRoots { builder.managedTrustRoots() }
+<             let timeout = try g.int64("timeoutMs", min: JSEnvironmentGuard.minTimeoutMs, max: JSEnvironmentGuard.maxTimeoutMs)
+<                 ?? JSEnvironmentGuard.defaultTimeoutMs
+>             let timeout = try g.int64("timeoutMs", min: DartEnvironmentGuard.minTimeoutMs, max: DartEnvironmentGuard.maxTimeoutMs)
+>                 ?? DartEnvironmentGuard.defaultTimeoutMs
+<         // On by default in a release build — unless the app opted out of pinning RN's
+<         // networking natively (Info.plist PinVaultPinReactNativeNetworking = NO).
+<         // The native security file can pin this on (RN-3): HOST may turn it on, never off.
+<         // Whether RN's https / wss is pinned is native here (the handler and the Info.plist
+<         // switch); HOST's `false` only lets start go on when the check finds it unpinned (another
+<         // RCTURLRequestHandler took https, SocketRocket is not PinVault's). A release build
+<         // accepts that only where the file says so (review 2026-11-12) — or where the Info.plist
+<         // already opted out natively, which makes false the default anyway.
+<         let jsRequirePinned = try root.bool("requirePinnedReactNativeNetworking")
+<         if release && jsRequirePinned == false && reactNetworkingEnabled && !require.allowUnpinnedReactNativeNetworking {
+<             throw BridgeInputError(
+<                 "config.requirePinnedReactNativeNetworking: refused from HOST; a release build leaves React Native's networking "
+<                     + "unpinned only where the app's native security file says require.allowUnpinnedReactNativeNetworking: true"
+<             )
+<         }
+<         let requirePinned = (jsRequirePinned ?? (release && reactNetworkingEnabled))
+<             || require.requirePinnedReactNativeNetworking
+<         var maxRN = ReactNetworking.defaultMaxResponseBytes
+<             if let v = try ios.int64("reactNativeMaxResponseBytes", min: 1, max: ReactNetworking.maxResponseBytesLimit) { maxRN = v }
+<         // where the device refuses the flag unless the file allows that fallback (review 2026-11-12).
+>         // where the flag cannot be had unless the file allows that fallback (review 2026-11-12).
+<         parsed.requirePinnedReactNativeNetworking = requirePinned
+<         parsed.reactNativeMaxResponseBytes = maxRN
+<     /// is refused (RN-2). A `..` segment (plain
+>     /// is refused. A `..` segment (plain
+<         // The health check decides whether a new config stays: an answer that is not "ok"
+<         // rolls it back. A release build takes the path from the file (or the default).
+<         if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
+<             throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
+<                 + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
+<         }
+<         var fixedHealthEndpoint = healthEndpoint
+<         if let n = nativeBlock?.healthEndpoint {
+<             if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
+<             fixedHealthEndpoint = n
+<         }
+<         // The longest identity the block accepts: HOST may lower it, a release build never raises it
+<         // past the file's value (or the library's default, 825 days).
+<         let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
+<         if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
+<             throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
+<                 + "(the app's native security file, \(native?.source ?? ""), may raise it)")
+<         }
+<         let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
+>         }
+>         // The health check decides whether a new config stays: an answer that is not "ok"
+>         // rolls it back. A release build takes the path from the file (or the default).
+>         if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
+>             throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
+>                 + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
+>         }
+>         var fixedHealthEndpoint = healthEndpoint
+>         if let n = nativeBlock?.healthEndpoint {
+>             if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
+>             fixedHealthEndpoint = n
+>         }
+>         // The longest identity the block accepts: HOST may lower it, a release build never raises it
+>         // past the file's value (or the library's default, 825 days).
+>         let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
+>         if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
+>             throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
+>                 + "(the app's native security file, \(native?.source ?? ""), may raise it)")
+>         let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
+>     /// `release` has no default on purpose: a caller that forgets it must not get the debug rules.
+<         // Its path on the Config API and how the device shows it may download it: fixed where the
+<         // entry gives them, the config's otherwise.
+>         // Which Config API serves the file, its path there and how the device shows it may download
+>         // it: fixed where the entry gives them, the config's otherwise (configApi: see below).
+<         // Which Config API serves the file: fixed where the entry gives it. A file without its own
+<         // signaturePublicKey is checked with the signing keys of that block, so in a release build
+<         // with a native file HOST may name it only where it cannot pick another block than an absent
+<         // value would (the library's ConfigApiBlock.defaultId): the file declares at most one
+<         // block, or HOST names the default one (review 2026-11-17).
+>         // The block that serves the file also vouches for it (a file without its own signature key is
+>         // checked with that block's signing keys). In a release build with a native file, an entry
+>         // without configApi means the library's default block (ConfigApiBlock.defaultId, what an
+>         // absent value resolves to); HOST may repeat that, or name the only block the file declares,
+>         // but never pick another one (review 2026-11-17).
+<             throw BridgeInputError("\(f.path).configApi: the app's native security file (\(native.source)) declares more than one "
+<                 + "Config API and does not give configApi for vault file '\(key)', and a release build takes it only from there "
+<                 + "(the block named also vouches for the file); declare it in that file's vaultFiles entry")
+>             throw BridgeInputError("\(f.path).configApi: the app's native security file (\(native.source)) does not give configApi for "
+>                 + "vault file '\(key)' and declares more than one Config API, and a release build takes it only from there "
+>                 + "(absent = '\(ConfigApiBlock.defaultId)'); declare it in that file's vaultFiles entry")

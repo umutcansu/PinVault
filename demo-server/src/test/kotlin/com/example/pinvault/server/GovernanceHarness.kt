@@ -125,7 +125,9 @@ class GovernanceHarness(
     )
 
     private val signing = ConfigSigningService(File(dir, "k.pem"))
-    private val server = embeddedServer(Netty, port = port, host = "127.0.0.1") {
+    // A lambda in an initializer, not a member function: it uses constructor parameters.
+    private val newServer = {
+      embeddedServer(Netty, port = port, host = "127.0.0.1") {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; encodeDefaults = true }) }
         install(ApiKeyAuth) { registry = admins(); allowAnonymous = false }
         installAdminBodyLimit(adminBodyMax, vaultMax)
@@ -151,7 +153,29 @@ class GovernanceHarness(
             attestationAdminRoutes(attestation, attestationPolicies, attestedDevices, attestationSecrets, audit)
             settingsTransferRoutes(transfer)
         }
-    }.start(wait = false)
+      }
+    }
+
+    /**
+     * [port] was picked by opening and closing a socket (the approval gate needs the
+     * number before the server exists), so another process can take it before Netty
+     * binds: a BindException now and then when the machine is busy. Such a holder is
+     * almost always a short-lived outbound connection, so the start is tried again for
+     * a few seconds instead of failing the test.
+     */
+    private val server = run {
+        var last: Exception? = null
+        repeat(20) {
+            try {
+                return@run newServer().start(wait = false)
+            } catch (e: Exception) {
+                if (generateSequence<Throwable>(e) { it.cause }.none { it is java.net.BindException }) throw e
+                last = e
+                Thread.sleep(250)
+            }
+        }
+        throw last!!
+    }
 
     override fun close() {
         server.stop(100, 1000)
@@ -183,6 +207,20 @@ class GovernanceHarness(
     fun approve(id: Long, key: String = BOB): Answer = call("POST", "/api/v1/change-requests/$id/approve", key)
 
     fun changeRequest(id: Long): ChangeRequest = changeRequests.get(id)!!
+
+    /**
+     * Waits (up to 3 s) for something the server does AFTER it answered: a
+     * requester-run change is marked and audited in the gate's ResponseSent
+     * hook (`ApprovalService.finishRun`), so a test that reads it right after
+     * the answer raced the hook and failed now and then.
+     */
+    fun eventually(what: String, check: () -> Boolean) {
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (!check()) {
+            if (System.nanoTime() > deadline) error("not within 3 s: $what")
+            Thread.sleep(20)
+        }
+    }
 
     fun detail(id: Long): JsonObject = Json.parseToJsonElement(changeRequest(id).detail).jsonObject
 

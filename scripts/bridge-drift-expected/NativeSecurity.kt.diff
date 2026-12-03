@@ -1,0 +1,70 @@
+<  * `start(config)` declared outside the HOST bundle, which an OTA update
+<  * (CodePush, Expo Updates) or an edited bundle can change. The file ships in
+<  * the APK (`src/main/assets/pinvault_security.json`, or a build type's own
+>  * `start(config)` declared outside the HOST bundle, which an OTA update or an
+>  * edited bundle can change. The file ships in the APK
+>  * (`src/main/assets/pinvault_security.json`, or a build type's own
+<  *     "requireUnlockedDevice": true, "requireUnlockedDeviceAllowFallback": false, "requireHardwareBackedKeys": true,
+<  *     "requirePinnedReactNativeNetworking": true, "allowUnpinnedReactNativeNetworking": false, "managedTrustRoots": true,
+<  *     "wipeVaultFilesOnRevocation": true, "requireCaTrust": ["api.example.com"],
+<  *     "expectedSignerSha256": ["…"], "expiredConfigGraceSeconds": 0, "vaultFileMaxOfflineAgeSeconds": 604800
+>  *     "requireUnlockedDevice": true, "requireUnlockedDeviceAllowFallback": false,
+>  *     "requireHardwareBackedKeys": true,
+>  *     "managedTrustRoots": true, "wipeVaultFilesOnRevocation": true,
+>  *     "requireCaTrust": ["api.example.com"], "expectedSignerSha256": ["…"],
+>  *     "expiredConfigGraceSeconds": 0, "vaultFileMaxOfflineAgeSeconds": 604800
+>  * - a block's `healthEndpoint` (an unhealthy answer rolls every new config
+>  *   back) is the file's in a release build: HOST may only repeat it, and the
+>  *   file's value (or the default) applies when HOST gives none;
+>  * - a block's `maxClientCertLifetimeDays` is the most HOST may ask for in a
+>  *   release build (the library's 825 days when the file names none);
+<  *   fixed, and `expiredConfigGraceSeconds` is the most HOST may ask for;
+>  *   fixed, and `expiredConfigGraceSeconds` is the most HOST may ask for (in a
+>  *   release build 0 when the file names none); with `requireUnlockedDevice`,
+>  *   HOST's `android.requireUnlockedDeviceAllowFallback` is refused (in any
+>  *   build) unless `requireUnlockedDeviceAllowFallback` is true here;
+<  *   `wipeWhenStale: true` stays on, `maxOfflineAgeSeconds` is the cap); a HOST
+<  *   vault file it does not name is refused (in a release build also when the
+<  *   file has no `vaultFiles` section). In a release build an entry that leaves
+<  *   out `signaturePublicKey`, `encryption` or `userAuth` means the library's
+<  *   default for it (the block's signing keys, `PLAIN`, `NONE`) and a HOST value
+<  *   for it is refused (review 2026-11-14: a bare `{"key": …}` entry handed all
+<  *   three to the bundle);
+>  *   `wipeWhenStale: true` stays on, `maxOfflineAgeSeconds` is the cap); with
+>  *   the section present — and in a release build even without it — a HOST
+>  *   vault file it does not name is refused. In a release build an entry that
+>  *   leaves out `signaturePublicKey`, `encryption` or `userAuth` means the
+>  *   library's default for it (the block's signing keys, `PLAIN`, `NONE`) and a
+>  *   HOST value for it is refused (review 2026-11-14: a bare `{"key": …}` entry
+>  *   handed all three to the bundle);
+<  * - in a release build (2.10.0): a block's `healthEndpoint` is the file's (or
+<  *   the default), `maxClientCertLifetimeDays` from HOST may only be lower than
+<  *   the file's (825 days when it names none), `expiredConfigGrace` is at most
+<  *   the file's `expiredConfigGraceSeconds` (0 when it names none),
+<  *   `managedTrustRoots` (it widens trust) comes from the file only, and React
+<  *   Native's own networking stays pinned unless `require.allowUnpinnedReactNativeNetworking`;
+<  *   in any build, `requireUnlockedDeviceAllowFallback` from HOST needs the file's
+<  *   consent when the file requires an unlocked device. Every key HOST may send is
+<  *   classified in [ConfigFieldPolicy].
+>  * `managedTrustRoots: true` widens trust (hosts without a pin entry are
+>  * accepted through the signed config's roots): a release build refuses it from
+>  * HOST unless `require.managedTrustRoots` is true here, with or without a file.
+>  *
+<         /** Pins `requirePinnedReactNativeNetworking`: HOST cannot set it false (RN-3). */
+<         val requirePinnedReactNativeNetworking: Boolean = false,
+<         /**
+<          * A release build lets HOST leave React Native's own networking unpinned
+<          * (`android.pinGlobalNetworking: false`, `requirePinnedReactNativeNetworking: false`)
+<          * only where the file says so (review 2026-11-12).
+<          */
+<         val allowUnpinnedReactNativeNetworking: Boolean = false,
+<                         requirePinnedReactNativeNetworking = r.bool("requirePinnedReactNativeNetworking") == true,
+<                         allowUnpinnedReactNativeNetworking = r.bool("allowUnpinnedReactNativeNetworking") == true,
+>                         // React Native's networking (one file for every bridge): read for the shape, as the
+>                         // libraries do — refusing them refused a file every other reader accepts (B10).
+>                         r.bool("requirePinnedReactNativeNetworking")
+>                         r.bool("allowUnpinnedReactNativeNetworking")
+<         // the bundle could add and drop again would reset them at will (a default — 1,
+>         // HOST could add and drop again would reset them at will (a default — 1,
+<         // namespace, which starts with no watermarks at all — a bundle that sets one
+>         // namespace, which starts with no watermarks at all — HOST code that sets one

@@ -1,0 +1,62 @@
+< // What a release build lets HOST decide, for every key `ConfigParser.parse` reads
+< // (the Swift twin of ConfigFieldPolicy.kt, review 2026-11-12). A key the parser
+< // reads must be listed here (`ConfigFieldPolicyTests` fails otherwise), so adding
+< // one forces the decision instead of leaving the new field HOST's by default.
+> // What a release build lets HOST decide, for every key `ConfigParser.parse`
+> // reads (review 2026-11-12; the Swift twin of the RN Android bridge's
+> // ConfigFieldPolicy.kt). A key the parser reads must be listed here
+> // (`ConfigFieldPolicyTests` fails otherwise), so adding one forces the
+> // decision instead of leaving the new field HOST's by default.
+< // The paths follow the Android table; where the platforms read different keys:
+< // - `config.android` is a container only here (its keys are the Android side's;
+< //   `android.pinGlobalNetworking` / `android.requireUnlockedDeviceAllowFallback`
+< //   are not read on iOS);
+< // - `config.ios.*` holds the iOS keys: `requireUnlockedDeviceAllowFallback` (the
+< //   twin of Android's), `resolve`, `expectedBundleIds`, `expectedTeamIds`,
+< //   `userAuthStrength`, `reactNativeMaxResponseBytes`;
+< // - `config.expectedSignerSha256` is Android's signer digests: the iOS library
+< //   keeps it for parity and never checks it, so it is FREE here (NATIVE on Android).
+> // The paths differ from Android's where the platforms do: no React Native
+> // networking keys, and the iOS-only settings live under `config.ios`
+> // (`config.android` is read only as a container here).
+<         /// A protection: HOST may only make it stricter; the file's value is the floor (or the cap, or fixed).
+>         /// A protection: HOST may only make it stricter; the file's value is the floor (or the cap).
+<         var m: [String: Policy] = [:]
+<         func put(_ p: Policy, _ keys: String...) {
+>         var map: [String: Policy] = [:]
+>         func put(_ policy: Policy, _ keys: String...) {
+<                 precondition(m[k] == nil, "\(k) classified twice")
+<                 m[k] = p
+>                 precondition(map[k] == nil, "ConfigFieldPolicy: '\(k)' classified twice")
+>                 map[k] = policy
+<         // a release build with a native file declaring more than one block takes from HOST only when
+<         // it names the default block (the one an absent value resolves to): the block named also
+<         // vouches for a file without its own signaturePublicKey.
+>         // picks the block that vouches for the file: where the entry leaves it out and the file
+>         // declares more than one block, HOST may only name the default block ("default", what an
+>         // absent value resolves to); any other value is refused.
+<             // Start going on although RN's own networking is not pinned, and a weaker key where the device refuses the flag.
+<             "config.requirePinnedReactNativeNetworking",
+<             "config.ios.requireUnlockedDeviceAllowFallback",
+<             "config.ios.resolve")
+>             "config.ios.resolve",
+>             // A weaker key where the unlocked-only flag cannot be had.
+>             "config.ios.requireUnlockedDeviceAllowFallback")
+<             // Checks the device adds (app_integrity) and the screen-lock strength (default the weakest):
+<             // HOST can only add them; fixed where the file names them.
+<             "config.ios.expectedBundleIds", "config.ios.expectedTeamIds", "config.ios.userAuthStrength")
+>             // Expectations the attestation checks against; fixed where the file names them.
+>             "config.ios.expectedBundleIds", "config.ios.expectedTeamIds",
+>             // DEVICE_OWNER (the default) or the stricter BIOMETRIC_CURRENT_SET; fixed where the file names it.
+>             "config.ios.userAuthStrength",
+>             // Android's signer digests (fixed from the file there); the iOS library reports none,
+>             // so here it only adds an expectation.
+>             "config.expectedSignerSha256")
+<             "config.environmentGuard.timeoutMs",
+<             // Android's signer digests: kept for parity by the iOS library, never checked here.
+<             "config.expectedSignerSha256",
+<             // The bound of a React Native https answer kept in memory: not trust.
+<             "config.ios.reactNativeMaxResponseBytes")
+<         return m
+>             "config.environmentGuard.timeoutMs")
+>         return map

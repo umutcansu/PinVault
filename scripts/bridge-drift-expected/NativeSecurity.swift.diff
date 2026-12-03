@@ -1,0 +1,75 @@
+< // bundle, which an OTA update (CodePush, Expo Updates) or an edited bundle can
+< // change. The file is a resource of the app bundle (`pinvault_security.json`),
+< // which the code signature seals. Same JSON shape as a HOST config subset:
+> // bundle, which an OTA update or an edited bundle can change. The file is a
+> // resource of the app bundle (`pinvault_security.json`), which the code
+> // signature seals. Same JSON shape as a HOST config subset:
+< //     "require": { "requireUnlockedDevice", "requireUnlockedDeviceAllowFallback", "requireHardwareBackedKeys",
+< //                  "requirePinnedReactNativeNetworking", "allowUnpinnedReactNativeNetworking", "managedTrustRoots",
+> //     "require": { "requireUnlockedDevice", "requireHardwareBackedKeys",
+> //                  "managedTrustRoots", "requireUnlockedDeviceAllowFallback",
+> //                  "requirePinnedReactNativeNetworking", "allowUnpinnedReactNativeNetworking" (React Native's, read for the shape),
+< // connections go, and which health answer rolls a new config back, is the file's
+< // call); a release build never takes a `maxClientCertLifetimeDays` above the
+< // block's (default 825 days); `require` only tightens (its
+< // protections stay on, its `requireCaTrust` hosts are added to HOST's, its
+< // expected ids are fixed, its grace is the most HOST may ask for — none in a
+< // release build when it names none); `ios.requireUnlockedDeviceAllowFallback` is
+< // refused in any build while the file requires an unlocked device without
+< // `requireUnlockedDeviceAllowFallback`; `vaultFiles` fixes those files' signature
+< // key, encryption and lock (`wipeWhenStale: true` forces it on), and a HOST vault
+< // file it does not name is refused — in a release build also when the file has
+< // no `vaultFiles` section.
+< //
+< // In a release build `managedTrustRoots: true` (it widens trust to hosts without
+< // a pin entry) comes only from the file's `require.managedTrustRoots`, with or
+< // without a file, and `requirePinnedReactNativeNetworking: false` from HOST is refused
+< // unless the file says `require.allowUnpinnedReactNativeNetworking: true` (or the
+< // Info.plist opted out natively with `PinVaultPinReactNativeNetworking` = NO).
+< // What each HOST key may decide is listed in ``ConfigFieldPolicy``.
+> // connections go, and which health check may roll a new config back, is the
+> // file's call); a release build never raises `maxClientCertLifetimeDays` past
+> // the block's value in the file (or the library's 825 days); `require` only
+> // tightens (its protections stay on, its `requireCaTrust` hosts are added to
+> // HOST's, its expected ids are fixed, its grace is the most HOST may ask for —
+> // in a release build none when it names none; with its `requireUnlockedDevice`
+> // HOST may ask for `ios.requireUnlockedDeviceAllowFallback` only where
+> // `require.requireUnlockedDeviceAllowFallback` allows it, in any build);
+> // `managedTrustRoots` widens trust, so a release build takes it from `require`
+> // only; `vaultFiles` fixes those files' signature key, encryption and lock (and
+> // `wipeWhenStale: true` turns that on), and a HOST vault file it does not name
+> // is refused — in a release build also when the file has no `vaultFiles` section.
+> // Every key the parser reads has a release policy in ``ConfigFieldPolicy``.
+< // relaxations stay refused from HOST then. A release build caps
+< // `expiredConfigGrace` at 7 days whatever the file says.
+> // relaxations and `managedTrustRoots` stay refused from HOST then. A release
+> // build caps `expiredConfigGrace` at 7 days whatever the file says.
+<         /// The post-update health check's path. An unhealthy answer rolls every
+<         /// new config back, so in a release build HOST may not point it elsewhere
+<         /// (a pin removed for a leaked key would stay until the old config expires).
+>         /// The post-update health check's path. An unhealthy answer rolls every new
+>         /// config back, so in a release build HOST may not point it elsewhere (a pin
+>         /// removed for a leaked key would stay until the old config expires).
+<         /// Pins `requirePinnedReactNativeNetworking`: HOST cannot set it false (RN-3).
+<         var requirePinnedReactNativeNetworking = false
+<         /// With `requireUnlockedDevice`: a key without the unlocked-only protection is
+<         /// accepted where the device refuses it. HOST asks for that (`ios.requireUnlockedDeviceAllowFallback`)
+<         /// only where the file allows it (review 2026-11-12) — it turns "fail" into a weaker key.
+>         /// With ``requireUnlockedDevice``: a key without the unlocked-only flag is accepted
+>         /// where it cannot be made that way. HOST asks for that (`ios.requireUnlockedDeviceAllowFallback`)
+>         /// only where the file allows it (review 2026-11-12): it turns "fail" into a weaker key.
+<         /// A release build lets HOST say `requirePinnedReactNativeNetworking: false` (start goes on
+<         /// although React Native's own https / wss is not pinned) only where the file says so.
+<         var allowUnpinnedReactNativeNetworking = false
+<     /// The bridge target's build kind and the library's: a release build when either says so
+>     /// The plugin target's build kind and the library's: a release build when either says so
+<                 require.requirePinnedReactNativeNetworking = try r.bool("requirePinnedReactNativeNetworking") == true
+<                 require.allowUnpinnedReactNativeNetworking = try r.bool("allowUnpinnedReactNativeNetworking") == true
+>                 // React Native's networking switches: read for the shape, as the libraries do (one
+>                 // file serves every kind of app; this reader refused what the others accept).
+>                 _ = try r.bool("requirePinnedReactNativeNetworking")
+>                 _ = try r.bool("allowUnpinnedReactNativeNetworking")
+<         // the bundle could add and drop again would reset them at will (a default — 1,
+>         // HOST could add and drop again would reset them at will (a default — 1,
+<         // namespace, which starts with no watermarks at all — a bundle that sets one
+>         // namespace, which starts with no watermarks at all — HOST code that sets one
