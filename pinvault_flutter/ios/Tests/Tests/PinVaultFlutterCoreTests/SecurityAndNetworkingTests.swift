@@ -19,9 +19,12 @@ final class SecurityAndNetworkingTests: XCTestCase {
           "serverScope":"default-tls","clientCaPins":["\(pinA)"]}]}
         """, source: "pinvault_security.json")
 
-    func parse(_ json: String, native: NativeSecurity?, release: Bool = true, noFileAllowed: Bool = false) throws -> ParsedConfig {
+    func parse(_ json: String, native: NativeSecurity?, release: Bool = true, noFileAllowed: Bool = false,
+               acknowledged: Any? = nil) throws -> ParsedConfig {
         try ConfigParser.parse(json, tokens: tokens, guardFactory: { _ in ClosureEnvironmentGuard { _ in true } },
-                               listener: nil, native: native, release: release, noFileAllowed: noFileAllowed)
+                               listener: nil, native: native, release: release,
+                               acceptedRelaxations: acknowledged,
+                               noFileAllowed: noFileAllowed)
     }
 
     func assertRefused(_ json: String, native: NativeSecurity?, release: Bool = true, noFileAllowed: Bool = false, _ fragments: String...,
@@ -134,7 +137,7 @@ final class SecurityAndNetworkingTests: XCTestCase {
               "bootstrapPins":[{"hostname":"h","sha256":["\(pinA)","\(pinB)"]}]}]}
             """, source: "f")
         let p = try parse(#"{"configApis":[{\#(base),"bootstrapPins":[{"hostname":"h","sha256":["\#(pinA)","\#(pinB)"]}],"signaturePublicKey":"\#(key)"}]}"#,
-                          native: allowing)
+                          native: allowing, acknowledged: ["default:allowServerGeneratedKey"])
         XCTAssertEqual(p.config.configApis["default"]?.allowServerGeneratedKey, true)
     }
 
@@ -147,8 +150,10 @@ final class SecurityAndNetworkingTests: XCTestCase {
         assertRefused(#"{"configApis":[{\#(anchored)}]}"#, native: keyless, "signaturePublicKeys", "declare signaturePublicKeys")
         // The relaxations stand in for the anchor they relax; a debug build takes the bare block.
         let relaxed = try NativeSecurity.parse(#"{"configApis":[{"id":"default","url":"https://h.example:8081/","allowUnpinnedConfigApi":true,"allowUnsigned":true}]}"#, source: "f")
-        // The file allowed them: the library keeps them in a release build too (allowRelaxationsInRelease).
-        XCTAssertEqual(try parse(#"{"configApis":[{\#(base)}]}"#, native: relaxed).config.configApis["default"]?.relaxationsInRelease, true)
+        // The file allowed them and the Info.plist acknowledged them: the library keeps them in a
+        // release build too (allowRelaxationsInRelease).
+        XCTAssertEqual(try parse(#"{"configApis":[{\#(base)}]}"#, native: relaxed,
+                                 acknowledged: "default:allowUnpinnedConfigApi default:allowUnsigned").config.configApis["default"]?.relaxationsInRelease, true)
         XCTAssertEqual(try parse(#"{"configApis":[{\#(anchored)}]}"#, native: bare, release: false).config.configApis["default"]?.relaxationsInRelease, false)
         // Who gets the identity: from Dart only where the file names the hosts, or in a debug build.
         assertRefused(#"{"configApis":[{\#(base),"clientCertHosts":["cdn.example:443"]}]}"#, native: file, "clientCertHosts", "declare clientCertHosts")

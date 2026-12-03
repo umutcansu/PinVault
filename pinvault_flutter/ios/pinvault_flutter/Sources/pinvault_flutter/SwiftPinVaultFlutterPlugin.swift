@@ -460,7 +460,10 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                     // Judged by the library first (Core/NativeSecurity.swift); its source and SHA-256
                     // are logged so a build pipeline can pin the file the app shipped.
                     let native = try NativeSecurity.load()
-                    if let native { NSLog("PinVault: %@", native.startLogLine) }
+                    // The relaxations of the file the app acknowledges natively (Info.plist
+                    // PinVaultAcceptFileRelaxations), judged against the file in ConfigParser.parse.
+                    let acknowledged = FileRelaxations.raw()
+                    if let native { NSLog("PinVault: %@", native.startLogLine(acknowledged: acknowledged)) }
                     parsed = try ConfigParser.parse(
                         json, tokens: Self.tokens,
                         guardFactory: { timeout in
@@ -476,10 +479,13 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                         },
                         native: native,
                         release: release,
+                        acceptedRelaxations: acknowledged,
                         noFileAllowed: NativeSecurity.noFileAllowed()
                     )
                 } catch let e as BridgeInputError {
                     // The guard of the running config stays: a refused config changes nothing.
+                    // Apps often swallow the rejected start: the relaxation refusal also goes to the log.
+                    if BridgeText.hasPrefix(e.message, FileRelaxations.refusalPrefix) { NSLog("PinVault: %@", e.message) }
                     result(FlutterError(code: "E_INVALID_CONFIG", message: Self.tokens.redact(e.message) ?? "", details: nil))
                     return
                 } catch {
@@ -487,6 +493,8 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                     result(FlutterError(code: "E_INVALID_CONFIG", message: Self.tokens.redact(message) ?? "", details: nil))
                     return
                 }
+                // Debug build: what a release build would refuse about the file's relaxations, once per start.
+                if let warning = parsed.relaxationWarning { NSLog("PinVault: %@", warning) }
                 Self.locked { Self.dartGuard = newGuard }
                 // A second start applies the new config: the library keeps the
                 // first one otherwise (the samples restart the same way).

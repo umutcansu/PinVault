@@ -199,6 +199,15 @@ public struct NativeSecurity {
         "native security file \(source)\(path.isEmpty ? "" : " at \(path)"), SHA-256 \(sha256Hex)"
     }
 
+    /// ``startLogLine`` plus the relaxations the app acknowledges (``FileRelaxations``), so the
+    /// log shows which relaxed blocks this build accepts: `none`, or `(not text)` for a value of
+    /// the wrong type.
+    public func startLogLine(acknowledged raw: Any?) -> String {
+        let entries = FileRelaxations.entries(raw)
+        let listed = entries.map { $0.isEmpty ? "none" : $0.joined(separator: ", ") } ?? "(not text)"
+        return startLogLine + ", acknowledged relaxations: " + listed
+    }
+
     /// The plugin target's build kind and the library's: a release build when either says so
     /// (the stricter of the two; a target compiled without DEBUG over a debug library, or the
     /// other way round, still runs the release rules).
@@ -488,5 +497,129 @@ enum SecurityPolicy {
             throw BridgeInputError("\(path): differs from the app's native security file (\(native.source)); the native value is fixed")
         }
         return n
+    }
+}
+
+// MARK: relaxations the file states need a native acknowledgement (2.14.0)
+
+/// A development file shipped by mistake (`allowUnsigned`, `allowUnpinnedConfigApi`,
+/// `allowServerGeneratedKey` on a block) used to start a release app unverified, unpinned or
+/// with a server-made key, silently. The native libraries' file mode wants a code-side
+/// acknowledgement; here the code side is Dart, which can change after signing, so the
+/// acknowledgement is an Info.plist value (``infoKey``), sealed like the file. Each entry names
+/// the block AND the relaxation (`<blockId>:<relaxation>`): development and production files
+/// share block ids, and an entry for one relaxation must not let another one through.
+/// The Swift twin of `FileRelaxations` in NativeSecurity.kt.
+public enum FileRelaxations {
+    /// The Info.plist key with which the app acknowledges the relaxations its native security file states.
+    public static let infoKey = "PinVaultAcceptFileRelaxations"
+    /// The relaxations a file block can state, spelled exactly as in the file.
+    static let names = ["allowUnsigned", "allowUnpinnedConfigApi", "allowServerGeneratedKey"]
+    /// Every release refusal starts with this (the entry point also writes it to the native log:
+    /// apps often swallow the rejected start).
+    public static let refusalPrefix = "config: the native security file's relaxations and the app's native acknowledgement "
+        + "(Info.plist \(infoKey)) do not agree: "
+
+    /// The raw Info.plist value (nil = not declared).
+    public static func raw(_ bundle: Bundle = .main) -> Any? {
+        bundle.object(forInfoDictionaryKey: infoKey)
+    }
+
+    /// The entries of the raw value, in order; nil when it is not text. An array of strings, or one
+    /// string (a build setting such as `$(PINVAULT_ACCEPT_FILE_RELAXATIONS)` arrives as one); absent
+    /// or empty (an unset build setting) = none. Split by bytes on ',', space, TAB, CR and LF:
+    /// Swift's whitespace sets are wider than ASCII.
+    public static func entries(_ raw: Any?) -> [String]? {
+        guard let raw else { return [] }
+        if let text = raw as? String { return split(text) }
+        guard let list = raw as? [Any] else { return nil }
+        var entries: [String] = []
+        for item in list {
+            guard let text = item as? String else { return nil }
+            entries += split(text)
+        }
+        return entries
+    }
+
+    static func split(_ text: String) -> [String] {
+        let separators: Set<UInt8> = [0x2C, 0x20, 0x09, 0x0D, 0x0A]
+        return Array(text.utf8).split(whereSeparator: { separators.contains($0) }).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Every problem between the file's relaxations and the acknowledgement, one sentence each;
+    /// empty = none. A pure function of sealed inputs (the file and the Info.plist value), never of
+    /// what Dart sends, and not of the no-file opt-out (entries without a file are a problem either
+    /// way): every block the file declares counts, started or not, optional or not. Ids and
+    /// relaxation names are compared byte for byte; an entry's id is everything before its LAST colon.
+    public static func problems(native: NativeSecurity?, raw: Any?) -> [String] {
+        var problems: [String] = []
+        guard let entries = entries(raw) else {
+            return ["Info.plist \(infoKey) must be text of the form id:relaxation (an array of strings, or one string)."]
+        }
+        guard let native else {
+            if !entries.isEmpty {
+                problems.append("Info.plist \(infoKey) acknowledges relaxations of a native security file, but none is shipped "
+                    + "(\(NativeSecurity.resourceName).json fell out of the build?).")
+            }
+            return problems
+        }
+        // What the file states, in its order.
+        var needed: [(id: String, relaxation: String)] = []
+        for id in native.blockIds {
+            guard let block = native.declared(id)?.block else { continue }
+            let on = [block.allowUnsigned, block.allowUnpinnedConfigApi, block.allowServerGeneratedKey]
+            for (name, isOn) in zip(names, on) where isOn { needed.append((id, name)) }
+        }
+        var covered: [(id: String, relaxation: String)] = []
+        for entry in entries {
+            let bytes = Array(entry.utf8)
+            guard let colon = bytes.lastIndex(of: 0x3A) else {
+                problems.append("Info.plist \(infoKey): '\(entry)' is not of the form id:relaxation.")
+                continue
+            }
+            let id = String(decoding: bytes[..<colon], as: UTF8.self)
+            let relaxation = String(decoding: bytes[bytes.index(after: colon)...], as: UTF8.self)
+            if id.utf8.isEmpty {
+                problems.append("Info.plist \(infoKey): '\(entry)' names no Config API before the colon.")
+            } else if !names.contains(where: { BridgeText.same($0, relaxation) }) {
+                problems.append("Info.plist \(infoKey): '\(entry)' names an unknown relaxation '\(relaxation)' "
+                    + "(allowUnsigned, allowUnpinnedConfigApi or allowServerGeneratedKey).")
+            } else if native.declared(id) == nil {
+                problems.append("Info.plist \(infoKey): '\(entry)' names Config API '\(id)', which the native security file does not declare.")
+            } else if !needed.contains(where: { BridgeText.same($0.id, id) && BridgeText.same($0.relaxation, relaxation) }) {
+                problems.append("Info.plist \(infoKey): '\(entry)' acknowledges \(relaxation) for Config API '\(id)', "
+                    + "which the native security file does not set for it.")
+            } else {
+                covered.append((id, relaxation))
+            }
+        }
+        let missing = needed.filter { n in !covered.contains(where: { BridgeText.same($0.id, n.id) && BridgeText.same($0.relaxation, n.relaxation) }) }
+        for m in missing {
+            problems.append("The native security file sets \(m.relaxation) on Config API '\(m.id)', and the app does not acknowledge it.")
+        }
+        if !missing.isEmpty {
+            // Every entry the file needs, not only the missing ones: the snippet replaces the value.
+            let strings = needed.map { "<string>\($0.id):\($0.relaxation)</string>" }.joined()
+            problems.append("Add to Info.plist: <key>\(infoKey)</key><array>\(strings)</array>")
+        }
+        return problems
+    }
+
+    /// The verdict of one start: a release build is refused (``refusal``), a debug build goes on
+    /// with one warning line (``debugWarning``) saying what a release build would refuse.
+    public struct Verdict {
+        public let problems: [String]
+        public let refusal: String?
+        public let debugWarning: String?
+    }
+
+    public static func judge(native: NativeSecurity?, raw: Any?, release: Bool) -> Verdict {
+        let problems = problems(native: native, raw: raw)
+        let text = problems.joined(separator: " ")
+        return Verdict(
+            problems: problems,
+            refusal: release && !problems.isEmpty ? refusalPrefix + text : nil,
+            debugWarning: !release && !problems.isEmpty ? "PinVault: a release build of this app would refuse to start: " + text : nil
+        )
     }
 }

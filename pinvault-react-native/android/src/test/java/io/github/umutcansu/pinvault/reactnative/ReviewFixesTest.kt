@@ -176,6 +176,6 @@ class ReviewFixesTest {
     @Test fun `the start log line carries the source and the SHA-256 of the file's bytes`() {
         val n = NativeSecurity.parse(twoBlocks, source)
         assertEquals(BridgeSecurityFile.fileDigest(twoBlocks.toByteArray()), n.sha256)
-        assertEquals("PinVault: native security file $source, SHA-256 ${n.sha256}", n.startLogLine())
+        assertEquals("PinVault: native security file $source, SHA-256 ${n.sha256}, acknowledged relaxations: none", n.startLogLine())
     }
 }

@@ -95,6 +95,7 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
             startLock.withLock {
                 var newGuard: JsEnvironmentGuard? = null
                 val parsed = try {
+                    val acknowledged = NativeSecurity.acceptedRelaxations(app)
                     ConfigParser.parse(
                         configJson, tokens,
                         guardFactory = { timeout ->
@@ -103,13 +104,21 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
                         listener = connectionListener,
                         // Logged once per start with its digest (review 2026-12-02, R9): an AAR can ship the
                         // asset when the app does not, and the digest is how a build pipeline checks it.
-                        native = NativeSecurity.load(app)?.also { android.util.Log.i("PinVault", it.startLogLine()) },
+                        native = NativeSecurity.load(app)?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
                         release = NativeSecurity.isReleaseBuild(app),
                         noFileAllowed = NativeSecurity.noFileAllowed(app),
-                    )
+                        acknowledged = acknowledged,
+                    ).also { p -> p.relaxationWarning?.let { android.util.Log.w("PinVault", it) } }
                 } catch (e: IllegalArgumentException) {
+                    var message = e.message
+                    if (message?.contains(NativeSecurity.ACCEPT_RELAXATIONS_META_DATA) == true) {
+                        // Expo apps write the meta-data through the config plugin; logged natively because
+                        // apps often swallow the rejected promise, and this refusal stops every start.
+                        message += " (Expo: the config plugin option acceptFileRelaxations writes this meta-data.)"
+                        android.util.Log.e("PinVault", message)
+                    }
                     // The guard of the running config stays: a refused config changes nothing.
-                    promise.reject(E_INVALID_CONFIG, tokens.redact(e.message))
+                    promise.reject(E_INVALID_CONFIG, tokens.redact(message))
                     return@launch
                 }
                 try {

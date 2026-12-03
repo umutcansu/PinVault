@@ -21,6 +21,8 @@ internal class ParsedConfig(
     val guardTimeoutMs: Long?,
     /** True when a native security file was applied. */
     val nativeSecurityApplied: Boolean = false,
+    /** A debug build's one warning line: what a release build would refuse ([FileRelaxations]); null when nothing. */
+    val relaxationWarning: String? = null,
 )
 
 /**
@@ -52,6 +54,9 @@ internal object ConfigParser {
      *   from Dart; `expiredConfigGrace` is capped.
      * @param noFileAllowed the app's manifest accepts a release start without
      *   a native security file ([NativeSecurity.NO_FILE_META_DATA]).
+     * @param acknowledged the raw value of the app's native acknowledgement of
+     *   the file's relaxations ([NativeSecurity.ACCEPT_RELAXATIONS_META_DATA]);
+     *   judged with the file before the config is read ([FileRelaxations]).
      */
     fun parse(
         json: String,
@@ -61,7 +66,11 @@ internal object ConfigParser {
         native: NativeSecurity? = null,
         release: Boolean = false,
         noFileAllowed: Boolean = false,
+        acknowledged: Any? = null,
     ): ParsedConfig {
+        // Sealed inputs only (the file and the manifest), judged before anything the config says.
+        val relaxations = FileRelaxations.judge(native, acknowledged, release)
+        relaxations.refusal?.let { throw BridgeInputException(it) }
         val root = StrictJson.parseObject(json, "config")
         val builder = PinVaultConfig.Builder()
         val nativeRequire = native?.require ?: NativeSecurity.Require()
@@ -191,6 +200,7 @@ internal object ConfigParser {
         return ParsedConfig(
             builder.build(), guardTimeout,
             nativeSecurityApplied = native != null,
+            relaxationWarning = relaxations.debugWarning,
         )
     }
 
@@ -413,7 +423,8 @@ internal object ConfigParser {
             if (sec.allowUnsigned) this.allowUnsigned()
             sec.serverScope?.let { this.serverScope(it) }
             if (sec.allowUnpinned) this.allowUnpinnedConfigApi()
-            // The native security file allowed them for this block: the library keeps them in a release build too.
+            // The native security file allowed them for this block and the app acknowledged that natively
+            // (FileRelaxations, checked in parse): the library keeps them in a release build too.
             if (native != null && (sec.allowUnsigned || sec.allowUnpinned)) this.allowRelaxationsInRelease()
             if (sec.allowServerKey) this.allowServerGeneratedKey()
             sec.clientCaPins?.let { this.clientCaPins(it) }

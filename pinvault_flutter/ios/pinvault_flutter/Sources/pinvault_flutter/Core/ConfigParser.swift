@@ -15,6 +15,9 @@ public struct ParsedConfig {
     public let guardTimeoutMs: Int64?
     /// True when a native security file was applied.
     public var nativeSecurityApplied = false
+    /// Debug build only: what a release build of this app would refuse about the relaxations the
+    /// native security file states (``FileRelaxations/judge(native:raw:release:)``); nil = nothing.
+    public var relaxationWarning: String? = nil
 }
 
 public enum ConfigParser {
@@ -30,6 +33,8 @@ public enum ConfigParser {
     ///     pins is refused (unless `noFileAllowed`) and the relaxations (`allowUnsigned`, …) are
     ///     refused from Dart; `expiredConfigGrace` is capped. With a native file a release build also
     ///     takes the fields ``ConfigFieldPolicy`` marks NATIVE from it (review 2026-11-12).
+    ///   - acceptedRelaxations: the raw Info.plist value acknowledging the native file's relaxations
+    ///     (``FileRelaxations/infoKey``; nil = not declared); a release build refuses any mismatch, before reading the config.
     ///   - noFileAllowed: the app's Info.plist accepts a release start without the file (``NativeSecurity/noFileInfoKey``).
     public static func parse(
         _ json: String,
@@ -38,8 +43,13 @@ public enum ConfigParser {
         listener: PinVaultConnectionListener?,
         native: NativeSecurity? = nil,
         release: Bool = false,
+        acceptedRelaxations: Any? = nil,
         noFileAllowed: Bool = false
     ) throws -> ParsedConfig {
+        // Judged on sealed inputs only (the file, the Info.plist), so first: nothing the config
+        // says can change the verdict.
+        let relaxations = FileRelaxations.judge(native: native, raw: acceptedRelaxations, release: release)
+        if let refusal = relaxations.refusal { throw BridgeInputError(refusal) }
         let root = try StrictJSON.parseObject(json, path: "config")
         let builder = PinVaultConfig.Builder()
         let require = native?.require ?? NativeSecurity.Require()
@@ -199,6 +209,7 @@ public enum ConfigParser {
         if let listener { builder.onConnectionEvent(listener) }
         var parsed = ParsedConfig(config: try builder.build(), guardTimeoutMs: guardTimeout)
         parsed.nativeSecurityApplied = native != nil
+        parsed.relaxationWarning = relaxations.debugWarning
         return parsed
     }
 
@@ -543,7 +554,9 @@ public enum ConfigParser {
             if sec.allowUnsigned { api.allowUnsigned() }
             if let v = sec.serverScope { api.serverScope(v) }
             if sec.allowUnpinned { api.allowUnpinnedConfigApi() }
-            // The native security file allowed them for this block: the library keeps them in a release build too.
+            // The native security file allowed them for this block and, in a release build, the app's
+            // Info.plist acknowledged them (checked at the top of parse): the library keeps them in a
+            // release build too. allowServerGeneratedKey needs no call: that check alone guards it.
             if native != nil, sec.allowUnsigned || sec.allowUnpinned { api.allowRelaxationsInRelease() }
             if sec.allowServerKey { api.allowServerGeneratedKey() }
             if let v = sec.clientCaPins { api.clientCaPins(v) }

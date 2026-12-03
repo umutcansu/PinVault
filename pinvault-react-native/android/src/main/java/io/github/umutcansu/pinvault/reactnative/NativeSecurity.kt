@@ -120,8 +120,14 @@ internal class NativeSecurity(
     val sha256: String? = null,
 ) {
 
-    /** The one info line a start with this file logs: which file, by digest, so a build pipeline can pin it. */
-    fun startLogLine(): String = "PinVault: native security file $source, SHA-256 $sha256"
+    /**
+     * The one info line a start with this file logs: which file, by digest, so a build pipeline can pin it,
+     * and the relaxations the app acknowledges natively ([FileRelaxations]; [acknowledged] is the raw
+     * manifest value), so the same pipeline sees a development acknowledgement left in a release build.
+     */
+    fun startLogLine(acknowledged: Any? = null): String =
+        "PinVault: native security file $source, SHA-256 $sha256, acknowledged relaxations: " +
+            FileRelaxations.entries(acknowledged).joinToString().ifEmpty { if (acknowledged == null || acknowledged is String) "none" else "(not text)" }
 
     /** The `require` section: protections JS cannot switch off. */
     class Require(
@@ -211,6 +217,8 @@ internal class NativeSecurity(
     companion object {
         const val ASSET_NAME = "pinvault_security.json"
         const val NO_FILE_META_DATA = "io.github.umutcansu.pinvault.ALLOW_NO_NATIVE_SECURITY_FILE"
+        /** The app's native acknowledgement of the relaxations its file states ([FileRelaxations]). */
+        const val ACCEPT_RELAXATIONS_META_DATA = "io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS"
         /** The longest `expiredConfigGrace` a release build takes: an expired pin set must not live on for months. */
         const val MAX_RELEASE_GRACE_MS = 7L * 24 * 3600 * 1000
         private const val MAX_OFFLINE_AGE_S = 10L * 365 * 24 * 3600
@@ -251,6 +259,20 @@ internal class NativeSecurity(
                 .metaData?.getBoolean(NO_FILE_META_DATA, false) == true
         } catch (_: Exception) {
             false
+        }
+
+        /**
+         * The raw value of the app's [ACCEPT_RELAXATIONS_META_DATA] meta-data; null when it has none.
+         * Raw on purpose: the build tools type `android:value="1"` or `"true"` as a number or a boolean,
+         * for which `getString` answers null — read that way, a mistyped value would silently
+         * acknowledge nothing instead of being named ([FileRelaxations.problems]).
+         */
+        fun acceptedRelaxations(context: Context): Any? = try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+                .metaData?.get(ACCEPT_RELAXATIONS_META_DATA)
+        } catch (_: Exception) {
+            null
         }
 
         /** True for a release build of the app (not `android:debuggable`). */
@@ -529,5 +551,103 @@ internal object SecurityPolicy {
             throw BridgeInputException("$path: differs from the app's native security file (${native.source}); the native value is fixed")
         }
         return n
+    }
+}
+
+/**
+ * A relaxation the native security file states needs a native acknowledgement (2.14.0).
+ *
+ * A block's `allowUnsigned`, `allowUnpinnedConfigApi` or `allowServerGeneratedKey`
+ * in the file used to count on its own: a development file shipped by mistake
+ * started a release app unverified, unpinned or with a server-made key, silently.
+ * The libraries' own file mode needs a code-side acknowledgement for that, but in
+ * a bridge the code side is the host language, which can change after signing; so
+ * the acknowledgement is native too, sealed by the same signature as the file: the
+ * manifest meta-data [NativeSecurity.ACCEPT_RELAXATIONS_META_DATA], entries
+ * `<blockId>:<relaxation>` separated by commas and/or ASCII whitespace (the id is
+ * everything before the LAST colon). The relaxation is named, not only the block:
+ * development and production files share block ids, so acknowledging a block for
+ * one relaxation must not let another one through.
+ *
+ * The verdict depends only on the file and the acknowledgement, never on the
+ * config: every relaxation of every block the file declares (started or not,
+ * `optional` or not) needs its entry, an entry that matches nothing is refused
+ * (stale: it would acknowledge whatever a later file turns on), and entries
+ * without a file are refused (the file fell out of the build). A release build
+ * refuses the start on any problem; a debug build only warns
+ * ([ConfigParser.parse]). Shared cases: `parity/bridge-relaxations.json`.
+ */
+internal object FileRelaxations {
+
+    val NAMES = listOf("allowUnsigned", "allowUnpinnedConfigApi", "allowServerGeneratedKey")
+
+    private val SEPARATORS = Regex("[, \t\r\n]+")
+
+    /** What [judge] decided: the release refusal, or the debug warning line; both null when nothing is wrong. */
+    class Verdict(val problems: List<String>, val refusal: String?, val debugWarning: String?)
+
+    /** The entries of a text value, in order, without repeats; none for an absent or non-text value. */
+    fun entries(acknowledged: Any?): List<String> =
+        (acknowledged as? String)?.split(SEPARATORS)?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+
+    private fun NativeSecurity.Block.relaxations(): List<String> = listOfNotNull(
+        "allowUnsigned".takeIf { allowUnsigned },
+        "allowUnpinnedConfigApi".takeIf { allowUnpinnedConfigApi },
+        "allowServerGeneratedKey".takeIf { allowServerGeneratedKey },
+    )
+
+    /** Every problem of [native] (null = no file shipped) against [acknowledged] (the raw meta-data value), one sentence each. */
+    fun problems(native: NativeSecurity?, acknowledged: Any?): List<String> {
+        val key = NativeSecurity.ACCEPT_RELAXATIONS_META_DATA
+        val problems = mutableListOf<String>()
+        if (acknowledged != null && acknowledged !is String) {
+            problems += "meta-data $key: the value must be text of the form id:relaxation (entries separated by commas), " +
+                "not the ${acknowledged.javaClass.simpleName} $acknowledged (the build tools type a value such as \"1\" or \"true\" as a number or a boolean)."
+        }
+        val entries = entries(acknowledged)
+        val accepted = LinkedHashSet<String>()
+        for (entry in entries) {
+            val colon = entry.lastIndexOf(':')
+            val id = if (colon < 0) "" else entry.substring(0, colon)
+            val name = entry.substring(colon + 1)
+            val block = native?.blocks?.get(id)
+            when {
+                colon < 0 || id.isEmpty() -> problems += "meta-data $key: entry '$entry' is not of the form id:relaxation."
+                name !in NAMES -> problems += "meta-data $key: entry '$entry' names '$name', which is not one of ${NAMES.joinToString()}."
+                native == null -> {}
+                block == null -> problems += "meta-data $key: entry '$entry' names Config API '$id', which the native security file (${native.source}) does not declare."
+                name !in block.relaxations() -> problems += "meta-data $key: entry '$entry' acknowledges $name, which Config API '$id' of the native security file (${native.source}) does not turn on."
+                else -> accepted += entry
+            }
+        }
+        if (native == null) {
+            if (entries.isNotEmpty()) {
+                problems += "meta-data $key acknowledges relaxations of a native security file, but none is shipped " +
+                    "(assets/${NativeSecurity.ASSET_NAME}): the file fell out of the build."
+            }
+            return problems
+        }
+        val needed = native.blocks.flatMap { (id, block) -> block.relaxations().map { "$id:$it" } }
+        val missing = needed.filter { it !in accepted }
+        if (missing.isNotEmpty()) {
+            problems += "the native security file (${native.source}) turns on " +
+                missing.joinToString { "${it.substringAfterLast(':')} for Config API '${it.substringBeforeLast(':')}'" } +
+                ", which the app does not acknowledge natively; add to the <application> element of AndroidManifest.xml: " +
+                "<meta-data android:name=\"$key\" android:value=\"${needed.joinToString()}\"/>"
+        }
+        return problems
+    }
+
+    /** [problems], turned into a release refusal or a debug warning line. */
+    fun judge(native: NativeSecurity?, acknowledged: Any?, release: Boolean): Verdict {
+        val problems = problems(native, acknowledged)
+        if (problems.isEmpty()) return Verdict(problems, null, null)
+        val text = problems.joinToString(" ")
+        return if (release) {
+            Verdict(problems, "config: the native security file's relaxations and the app's native acknowledgement " +
+                "(meta-data ${NativeSecurity.ACCEPT_RELAXATIONS_META_DATA}) do not agree: $text", null)
+        } else {
+            Verdict(problems, null, "PinVault: a release build of this app would refuse to start: $text")
+        }
     }
 }

@@ -131,7 +131,10 @@ public final class PinVaultBridge: NSObject {
                     // Judged by the library first (Core/NativeSecurity.swift); its source and SHA-256
                     // are logged so a build pipeline can pin the file the app shipped.
                     let native = try NativeSecurity.load()
-                    if let native { NSLog("PinVault: %@", native.startLogLine) }
+                    // The relaxations of the file the app acknowledges natively (Info.plist
+                    // PinVaultAcceptFileRelaxations), judged against the file in ConfigParser.parse.
+                    let acknowledged = FileRelaxations.raw()
+                    if let native { NSLog("PinVault: %@", native.startLogLine(acknowledged: acknowledged)) }
                     parsed = try ConfigParser.parse(
                         json, tokens: Self.tokens,
                         guardFactory: { timeout in
@@ -149,18 +152,28 @@ public final class PinVaultBridge: NSObject {
                         },
                         native: native,
                         release: release,
+                        acceptedRelaxations: acknowledged,
                         noFileAllowed: NativeSecurity.noFileAllowed(),
                         reactNetworkingEnabled: PinVaultReactNetworking.enabled
                     )
                 } catch let e as BridgeInputError {
                     // The guard of the running config stays: a refused config changes nothing.
-                    reject("E_INVALID_CONFIG", Self.tokens.redact(e.message) ?? "", nil)
+                    // Apps often swallow the rejected start: the relaxation refusal also goes to the log.
+                    // An Expo app writes the Info.plist value through the config plugin: say so where the
+                    // message names the key (kept out of Core, which is the same in the Flutter plugin).
+                    let text = BridgeText.contains(e.message, FileRelaxations.infoKey)
+                        ? e.message + " (Expo: the config plugin option acceptFileRelaxations writes this Info.plist value.)"
+                        : e.message
+                    if BridgeText.hasPrefix(text, FileRelaxations.refusalPrefix) { NSLog("PinVault: %@", text) }
+                    reject("E_INVALID_CONFIG", Self.tokens.redact(text) ?? "", nil)
                     return
                 } catch {
                     let message = (error as? PinVaultError)?.message ?? "\(error)"
                     reject("E_INVALID_CONFIG", Self.tokens.redact(message) ?? "", nil)
                     return
                 }
+                // Debug build: what a release build would refuse about the file's relaxations, once per start.
+                if let warning = parsed.relaxationWarning { NSLog("PinVault: %@", warning) }
                 let pinned = self.reactNetworkingIsPinned?()?.boolValue
                 let socketPinned = self.reactWebSocketIsPinned?() ?? false
                 if pinned != true || !socketPinned {

@@ -25,8 +25,8 @@ class NativeSecurityTest {
           "serverScope":"default-tls","clientCaPins":["$pinA"]}]}
     """.trimIndent(), "assets/pinvault_security.json")
 
-    private fun parse(json: String, native: NativeSecurity? = file, release: Boolean = true, noFileAllowed: Boolean = false) =
-        ConfigParser.parse(json, tokens, noGuard, null, native, release, noFileAllowed)
+    private fun parse(json: String, native: NativeSecurity? = file, release: Boolean = true, noFileAllowed: Boolean = false, acknowledged: Any? = null) =
+        ConfigParser.parse(json, tokens, noGuard, null, native, release, noFileAllowed, acknowledged)
 
     private fun refused(json: String, native: NativeSecurity? = file, release: Boolean = true, vararg fragments: String, noFileAllowed: Boolean = false) {
         try {
@@ -138,9 +138,10 @@ class NativeSecurityTest {
         refused("""{"configApis":[{$base,"allowServerGeneratedKey":true}]}""", release = false, fragments = arrayOf("does not allow"))
         val allowing = NativeSecurity.parse("""{"configApis":[{"id":"default","url":"https://h.example:8081/","allowServerGeneratedKey":true,"signaturePublicKeys":["$key"],
             "bootstrapPins":[{"hostname":"h.example","sha256":["$pinA","$pinB"]}]}]}""", "f")
-        // Allowed by the file: from JS or not, it applies.
-        assertTrue(parse("""{"configApis":[{$base}]}""", allowing).config.configApis.getValue("default").allowServerGeneratedKey)
-        assertTrue(parse("""{"configApis":[{$base,"allowServerGeneratedKey":true}]}""", allowing).config.configApis.getValue("default").allowServerGeneratedKey)
+        // Allowed by the file (and, in a release build, acknowledged natively: FileRelaxations): from JS or not, it applies.
+        val ack = "default:allowServerGeneratedKey"
+        assertTrue(parse("""{"configApis":[{$base}]}""", allowing, acknowledged = ack).config.configApis.getValue("default").allowServerGeneratedKey)
+        assertTrue(parse("""{"configApis":[{$base,"allowServerGeneratedKey":true}]}""", allowing, acknowledged = ack).config.configApis.getValue("default").allowServerGeneratedKey)
     }
 
     @Test fun `a release build needs the anchors in the file, and the identity hosts are its call`() {
@@ -153,8 +154,10 @@ class NativeSecurityTest {
         refused("""{"configApis":[{$anchored}]}""", native = keyless, fragments = arrayOf("signaturePublicKeys", "declare signaturePublicKeys"))
         // The relaxations stand in for the anchor they relax; a debug build takes the bare block.
         val relaxed = NativeSecurity.parse("""{"configApis":[{"id":"default","url":"https://h.example:8081/","allowUnpinnedConfigApi":true,"allowUnsigned":true}]}""", "f")
-        // The file allowed them: the library keeps them in a release build too (allowRelaxationsInRelease).
-        assertTrue(parse("""{"configApis":[{$base}]}""", native = relaxed).config.configApis.getValue("default").relaxationsInRelease)
+        // The file allowed them and the app acknowledged that natively (FileRelaxations): the library keeps
+        // them in a release build too (allowRelaxationsInRelease).
+        assertTrue(parse("""{"configApis":[{$base}]}""", native = relaxed, acknowledged = "default:allowUnpinnedConfigApi default:allowUnsigned")
+            .config.configApis.getValue("default").relaxationsInRelease)
         assertFalse(parse("""{"configApis":[{$anchored}]}""", native = bare, release = false).config.configApis.getValue("default").relaxationsInRelease)
         // Without a file a debug build takes JS's relaxations, and the library its own debug rule.
         assertFalse(parse("""{"configApis":[{"id":"a","url":"https://h/","allowUnsigned":true,"allowUnpinnedConfigApi":true}]}""", native = null, release = false)

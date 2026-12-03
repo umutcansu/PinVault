@@ -1,0 +1,746 @@
+{
+  "_about": "Bridges (React Native, Flutter; Android and iOS): the native acknowledgement of relaxations the native security file states (2.14.0). A file block's `allowUnsigned`, `allowUnpinnedConfigApi` or `allowServerGeneratedKey` counts in a RELEASE build only when the app acknowledges it natively: Android manifest meta-data `io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`, iOS Info.plist `PinVaultAcceptFileRelaxations`. Entries are `<blockId>:<relaxation>`, separated by commas and/or ASCII whitespace; the id is everything before the LAST colon. The verdict depends only on sealed inputs (the file and the acknowledgement), never on what JS / Dart sends: every relaxation of every declared block needs its entry (optional blocks too), an entry that matches nothing is refused, and entries without a file are refused. Each case: `file` (the native security file as an object, or null = none shipped), `acknowledged` (the raw native value: text, a list of texts (iOS array; the Android test joins it with ', '), a number or boolean (what a mistyped Android value arrives as), or null = not declared), `release` (false = debug build), optional `noFileAllowed` (the app's opt-out of the native file). `expect.refused`: whether a release start is refused; `errorContains`: substrings of the refusal. In a debug build nothing is refused; `expect.debugWarningContains` lists substrings of the one warning line (an empty list = no warning). The key name in messages is the platform's own; `ACCEPT_FILE_RELAXATIONS` in `errorContains` stands for it (iOS tests look for `PinVaultAcceptFileRelaxations` instead).",
+  "cases": [
+    {
+      "name": "a file without relaxations needs no acknowledgement",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "acknowledged": null,
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "allowUnsigned without an acknowledgement is refused, naming block, relaxation and the entry to add",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": null,
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "default-tls",
+          "allowUnsigned",
+          "default-tls:allowUnsigned"
+        ]
+      }
+    },
+    {
+      "name": "allowUnsigned acknowledged",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "the acknowledgement names the relaxation: another one on the same block is still refused",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true,
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "default-tls",
+          "allowServerGeneratedKey"
+        ]
+      }
+    },
+    {
+      "name": "both relaxations acknowledged, separated by a comma and spaces",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true,
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned, default-tls:allowServerGeneratedKey",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "entries may be separated by whitespace or new lines",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true,
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned\n  default-tls:allowServerGeneratedKey",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "a list of entries (iOS array; Android joins it)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true,
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": [
+        "default-tls:allowUnsigned",
+        "default-tls:allowServerGeneratedKey"
+      ],
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "allowServerGeneratedKey alone is a relaxation too",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": null,
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "allowServerGeneratedKey"
+        ]
+      }
+    },
+    {
+      "name": "an optional block the config may never start is judged too",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "demo",
+            "url": "https://demo.example.com/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "demo",
+            "allowUnsigned": true,
+            "optional": true
+          }
+        ]
+      },
+      "acknowledged": null,
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "demo",
+          "allowUnsigned"
+        ]
+      }
+    },
+    {
+      "name": "an optional block, acknowledged",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          },
+          {
+            "id": "demo",
+            "url": "https://demo.example.com/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "demo",
+            "allowUnsigned": true,
+            "optional": true
+          }
+        ]
+      },
+      "acknowledged": "demo:allowUnsigned",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "an entry for a block the file does not declare",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned, elsewhere:allowUnsigned",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "elsewhere"
+        ]
+      }
+    },
+    {
+      "name": "an entry for a relaxation the block does not have",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned, default-tls:allowUnpinnedConfigApi",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "allowUnpinnedConfigApi"
+        ]
+      }
+    },
+    {
+      "name": "an entry that is only a block id",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "an entry with an unknown relaxation name",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowEverything",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "allowEverything"
+        ]
+      }
+    },
+    {
+      "name": "a block id that is a number: the entry is still text",
+      "file": {
+        "configApis": [
+          {
+            "id": "1",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "1",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "1:allowUnsigned",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "a value that is not text (Android types android:value=\"1\" as a number)",
+      "file": {
+        "configApis": [
+          {
+            "id": "1",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "1",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": 1,
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "ACCEPT_FILE_RELAXATIONS"
+        ]
+      }
+    },
+    {
+      "name": "a boolean value",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": true,
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "ACCEPT_FILE_RELAXATIONS"
+        ]
+      }
+    },
+    {
+      "name": "an empty value (an unset build placeholder) acknowledges nothing",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "acknowledged": "",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "an empty value does not cover a relaxation",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "",
+      "release": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "default-tls:allowUnsigned"
+        ]
+      }
+    },
+    {
+      "name": "the id is split from the relaxation at the LAST colon",
+      "file": {
+        "configApis": [
+          {
+            "id": "a:b",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "a:b",
+            "allowServerGeneratedKey": true
+          }
+        ]
+      },
+      "acknowledged": "a:b:allowServerGeneratedKey",
+      "release": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "no native file, the app opted out, nothing acknowledged",
+      "file": null,
+      "acknowledged": null,
+      "release": true,
+      "noFileAllowed": true,
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "no native file but relaxations are acknowledged: the file fell out of the build",
+      "file": null,
+      "acknowledged": "default-tls:allowUnsigned",
+      "release": true,
+      "noFileAllowed": true,
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "native security file"
+        ]
+      }
+    },
+    {
+      "name": "debug build: nothing is refused, the warning says what a release build would refuse",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": null,
+      "release": false,
+      "expect": {
+        "refused": false,
+        "debugWarningContains": [
+          "default-tls:allowUnsigned"
+        ]
+      }
+    },
+    {
+      "name": "debug build: a stale entry is a warning",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned, elsewhere:allowUnsigned",
+      "release": false,
+      "expect": {
+        "refused": false,
+        "debugWarningContains": [
+          "elsewhere"
+        ]
+      }
+    },
+    {
+      "name": "debug build with everything acknowledged: no warning",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "serverScope": "default-tls",
+            "allowUnsigned": true
+          }
+        ]
+      },
+      "acknowledged": "default-tls:allowUnsigned",
+      "release": false,
+      "expect": {
+        "refused": false,
+        "debugWarningContains": []
+      }
+    }
+  ]
+}

@@ -324,6 +324,7 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             startLock.withLock {
                 var newGuard: DartEnvironmentGuard? = null
                 val parsed = try {
+                    val acknowledged = NativeSecurity.acceptedRelaxations(context)
                     ConfigParser.parse(
                         configJson, tokens,
                         guardFactory = { timeout ->
@@ -334,11 +335,14 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                         listener = connectionListener,
                         // Logged once per start with its digest (review 2026-12-02, R9): an AAR can ship the
                         // asset when the app does not, and the digest is how a build pipeline checks it.
-                        native = NativeSecurity.load(context)?.also { android.util.Log.i("PinVault", it.startLogLine()) },
+                        native = NativeSecurity.load(context)?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
                         release = NativeSecurity.isReleaseBuild(context),
                         noFileAllowed = NativeSecurity.noFileAllowed(context),
-                    )
+                        acknowledged = acknowledged,
+                    ).also { p -> p.relaxationWarning?.let { android.util.Log.w("PinVault", it) } }
                 } catch (e: IllegalArgumentException) {
+                    // Logged natively too: apps often swallow the failed start, and this refusal stops every start.
+                    if (e.message?.contains(NativeSecurity.ACCEPT_RELAXATIONS_META_DATA) == true) android.util.Log.e("PinVault", e.message!!)
                     // The guard of the running config stays: a refused config changes nothing.
                     postToMain { result.error(E_INVALID_CONFIG, tokens.redact(e.message), null) }
                     return@withLock
