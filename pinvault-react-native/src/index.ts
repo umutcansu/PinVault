@@ -275,7 +275,14 @@ export async function fetch(url: string, init: PinVaultRequestInit = {}): Promis
 /** The device id PinVault sends (`ANDROID_ID` / `identifierForVendor`, lowercased). */
 export const deviceId = (): Promise<string | null> => call(NativePinVault.deviceId());
 
-/** Token or enrollment-code enrollment. The token goes to native memory for this call only. */
+/**
+ * Token or enrollment-code enrollment. The token goes to native memory for this call only.
+ *
+ * `label` (here and in the functions below): 1–128 printable ASCII characters, never
+ * starting with `host_`. In a release build with a native security file it is left out or
+ * is the label of a block that file declares (its `clientCertLabel`, else `default`);
+ * another label is refused.
+ */
 export const enrollForResult = (token: string, label?: string): Promise<ClientCertEnrollmentResult> =>
   call(NativePinVault.enrollForResult(token, label ?? null));
 export const autoEnrollForResult = (): Promise<ClientCertEnrollmentResult> =>

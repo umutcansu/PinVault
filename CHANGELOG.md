@@ -1,5 +1,83 @@
 # Changelog
 
+## 2.14.0 — unreleased — the bridges take relaxations and five block values only from the native security file
+
+**Breaking for React Native / Flutter release builds that ship a native security
+file** (see [MIGRATION.md](MIGRATION.md#upgrading-from-2130-to-2140)). Native
+apps, debug builds and bridge apps without a native file are not affected.
+
+### Bridges (React Native, Flutter; Android and iOS)
+
+- **A relaxation the native file states needs a native acknowledgement.** A
+  block's `allowUnsigned`, `allowUnpinnedConfigApi` or `allowServerGeneratedKey`
+  in `pinvault_security.json` used to start a release app unverified, unpinned
+  or with a server-made key without any word from the app (the bridge added
+  `allowRelaxationsInRelease()` itself), so a development file shipped by
+  mistake went unnoticed. The app now names each one natively, where JS / Dart
+  cannot change it: Android application meta-data
+  `io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`, iOS Info.plist
+  `PinVaultAcceptFileRelaxations` (an array of strings, or one string), entries
+  `<blockId>:<relaxation>` separated by commas and/or whitespace. The verdict
+  depends only on the file and the acknowledgement: every relaxation of every
+  block the file declares needs its entry (optional blocks too), an entry that
+  matches nothing is refused, an acknowledgement without a file is refused, and
+  an Android value the build tools typed as a number or a boolean is refused
+  instead of being ignored. A release build is refused with the exact line to
+  add (also written to the native log, since apps often swallow the rejected
+  start); a debug build starts and logs one warning line saying what a release
+  build would refuse. The start log line with the file's SHA-256 also lists the
+  acknowledged entries. Fixture `Fixtures/parity/bridge-relaxations.json`.
+- **Five block values come from the native file:** `configEndpoint`,
+  `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint` (a changed
+  bundle could move, on the block's own host, where the config is fetched and the
+  enrollment token posted) and `clientCertLabel` (which stored identity a block
+  presents: a changed bundle could make one block present another's identity).
+  The effective value is the file's, else the library default; JS / Dart may
+  repeat it byte for byte, any other value is refused. A value the file gives is
+  fixed in every build; where the file is silent only a release build refuses
+  another JS / Dart value (a debug build takes it and warns). The refusal for a
+  custom `clientCertLabel` says to copy it into the file, not to delete it.
+  `healthEndpoint` follows the same shape: an explicit value equal to the
+  default `health` is now accepted.
+- **Vault files:** in a release build with a native file, a `vaultFiles` entry
+  must give `endpoint` (it decides which server file is stored under the entry's
+  signature key, encryption and screen lock).
+- **The `label` argument of the enrollment methods** (`enrollForResult`,
+  `isEnrolled`, `isEnrollmentPending`, `enrollmentVerificationCode`,
+  `enrolledClientCN`, `enrolledClientNotAfter`, `unenroll`,
+  `identityKeySecurityLevel`) went to the library unchecked. In every build it is
+  now 1–128 printable ASCII and does not start with `host_` (host identities are
+  stored under that prefix); in a release build with a native file it is absent
+  or the label of a block the file declares (its `clientCertLabel`, else
+  `default`). Refused → `E_INVALID_ARGUMENT`.
+- `ConfigFieldPolicy`: the five keys are NATIVE. Fixture
+  `Fixtures/parity/bridge-file-values.json` (53 cases).
+- **Expo config plugin:** option `acceptFileRelaxations: ["<blockId>:<relaxation>", …]`
+  writes the Android meta-data and the Info.plist key. Without it the plugin
+  writes a `tools:node="remove"` line, so an acknowledgement a dependency's
+  manifest brings is taken out. At prebuild an entry that matches nothing in
+  `nativeSecurityFile`, or the option without `nativeSecurityFile`, stops
+  prebuild; a relaxation without an entry is a warning.
+- Known limits: `enrollForResult(token, "<block B's label>")` still enrolls
+  through the default block's enrollment endpoint and CA pins; an app that
+  writes no acknowledgement can still receive one from a dependency's manifest
+  (the start log line lists the acknowledged entries; the Expo plugin removes
+  such a line). An endpoint with a query string cannot be written in the file.
+
+### Security file (Android and iOS libraries)
+
+- A block may give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+  `vaultReportEndpoint` and `clientCertLabel`, and both libraries apply them when
+  an app starts from the file, so a native app in file mode can use a backend
+  with its own paths and its own label. Endpoints are paths under the block's
+  `url`: not empty, no leading `/`, only `A-Z a-z 0-9 . _ ~ - /` (no scheme,
+  query, fragment or percent escape), no `.`, `..` or empty segment; one
+  trailing `/` is fine. This is stricter than `healthEndpoint`, which keeps its
+  rule. `clientCertLabel` is 1–128 printable ASCII and does not start with
+  `host_`; two blocks may share a label. Readers of 2.13.0 and older refuse a
+  file that uses these keys (unknown key). `Fixtures/parity/security-file.json`
+  has 17 new cases. Code mode is unchanged.
+
 ## 2.13.0 — 2026-12-03 — start from a security file; security review of the file reader, the server's backup pins and the bridges
 
 ### Start from a security file (Android and iOS libraries, sample apps)

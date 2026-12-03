@@ -334,7 +334,11 @@ iOS: compiled without `DEBUG`). `init` / `start` and enrollment with that
 config fail before anything is sent, naming the block. A release app that
 really talks to an unsigned or unpinned Config API says so on the block with
 `allowRelaxationsInRelease()`. React Native and Flutter do that only where the
-app's native security file allows the relaxation.
+app's native security file allows the relaxation and, from 2.14.0, the app
+acknowledges it natively (Android meta-data
+`io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`, iOS Info.plist
+`PinVaultAcceptFileRelaxations`, entries `<blockId>:<relaxation>`; see the
+bridges' READMEs).
 
 ### Multi-Config-API
 
@@ -415,6 +419,16 @@ PinVaultConfig.Builder()
     }
     .build()
 ```
+
+An app that starts from a security file (2.14.0) gives the same values as
+optional block keys: `configEndpoint`, `healthEndpoint`, `enrollmentEndpoint`,
+`clientCertEndpoint`, `vaultReportEndpoint`, and `clientCertLabel` for the
+identity's label. The four new endpoint keys are stricter than the builder: a
+path under the block's `url` with no leading `/`, only `A-Z a-z 0-9 . _ ~ - /`
+and no `.`, `..` or empty segment, so a query string cannot be written there.
+`clientCertLabel` is 1–128 printable ASCII and does not start with `host_`.
+In React Native and Flutter release builds these values come only from the
+native security file.
 
 ### Custom `CertificateConfigApi` (bring your own backend)
 

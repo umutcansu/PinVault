@@ -78,6 +78,9 @@ Dart OTA update or an edited bundle must not be able to change them. Ship
     "attestation": true, "proofOfPossession": true,
     "tokenHosts": ["api.example.com"], "clientCertHosts": ["api.example.com:443"],
     "healthEndpoint": "health", "maxClientCertLifetimeDays": 90,
+    "configEndpoint": "api/v1/certificate-config", "enrollmentEndpoint": "api/v1/client-certs/enroll",
+    "clientCertEndpoint": "api/v1/client-certs", "vaultReportEndpoint": "api/v1/vault/report",
+    "clientCertLabel": "default",
     "wantPinsFor": ["api.example.com", "cdn.example.com"], "optional": false
   }],
   "ios": { "resolve": { "api.example.com": "10.0.0.12" } },
@@ -107,12 +110,79 @@ from Dart must be ASCII, except `deviceAlias`, the unlock prompt's texts and a
 fetch body (percent-encode a fetch URL that holds other characters). Each start
 logs the file's SHA-256.
 
+**2.14.0: five more block values come from the file.** `configEndpoint`,
+`enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint` decide where,
+on the block's own host, the config is fetched and the enrollment token is
+posted; `clientCertLabel` decides which stored identity the block presents.
+They are optional keys of a `configApis[]` block (the values in the example
+above are the library defaults). The four endpoints are paths under the block's
+`url`: not empty, no leading `/`, only `A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or
+empty segment (one trailing `/` is fine) — so no query string, fragment or
+percent escape (`pins?tenant=acme` has no form in the file). `clientCertLabel`
+is 1–128 printable ASCII and does not start with `host_`. The effective value
+is the file's, else the library default; Dart may leave the field out or repeat
+the effective value, any other value fails `start` with `E_INVALID_CONFIG`
+naming the key and the block. A value the file gives is fixed in every build;
+where the file is silent, only a release build refuses another Dart value (a
+debug build takes it and warns). `healthEndpoint` works the same way. **If the
+Dart config has a custom `clientCertLabel`, copy it into the file's block — do
+not just delete it from Dart:** without it the block moves to the `default`
+label, and an enrolled device looks unenrolled (its key and certificate stay
+under the old label). A file with any of these keys is refused by 2.13.0 and
+older.
+
+**Relaxations in the file need a native acknowledgement (2.14.0).** A release
+build starts with a file block's `allowUnsigned`, `allowUnpinnedConfigApi` or
+`allowServerGeneratedKey` only when the app acknowledges it natively — Dart can
+change after signing, so it cannot be the one that agrees. Each entry names
+the block and the relaxation, `<blockId>:<relaxation>`; entries are separated
+by commas and/or whitespace. Android, in the `<application>` element of
+`android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS"
+           android:value="default-tls:allowUnsigned, demo:allowServerGeneratedKey"/>
+```
+
+iOS, in `ios/Runner/Info.plist` — an array of strings, or one string in the
+same form (for example `$(PINVAULT_ACCEPT_FILE_RELAXATIONS)` from a build
+setting):
+
+```xml
+<key>PinVaultAcceptFileRelaxations</key>
+<array>
+  <string>default-tls:allowUnsigned</string>
+  <string>demo:allowServerGeneratedKey</string>
+</array>
+```
+
+The check reads only the file and the acknowledgement, never the Dart config:
+every relaxation of every block the file declares needs its entry (optional
+blocks and blocks Dart does not start included); an entry that names a block
+the file does not declare, or a relaxation that block does not have, is
+refused, and so is a malformed entry or an acknowledgement with no native file
+shipped; on Android a value the build tools read as a number or a boolean is
+refused, not ignored. A release build fails `start` with `E_INVALID_CONFIG`;
+the message lists every problem and, for a missing entry, the exact line to add
+with all the entries the file needs (also written to the native log). A debug
+build refuses nothing and logs one warning line per start,
+`PinVault: a release build of this app would refuse to start: …`, which also
+names the Dart values a release build would refuse (a custom endpoint or label
+the file does not give, a vault file whose entry has no `endpoint`): run the
+debug build once before shipping. The start log line that names the file and
+its SHA-256 also lists the acknowledged entries. A dependency's manifest could
+add an acknowledgement the app never wrote; the log line shows it, and
+`<meta-data android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS" tools:node="remove"/>`
+in the app's manifest (with `xmlns:tools="http://schemas.android.com/tools"` on
+`<manifest>`) takes it out when the app wants none.
+
 An app that deliberately accepts Dart-only anchors opts out natively — Android
 `<meta-data android:name="io.github.umutcansu.pinvault.ALLOW_NO_NATIVE_SECURITY_FILE" android:value="true"/>`
 in the manifest, iOS `PinVaultAllowNoNativeSecurityFile` = `YES` in `Info.plist`.
 The relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`,
 `allowServerGeneratedKey`) are still refused from Dart in release builds; a
-relaxation the native file sets for a block stays on in release builds too.
+relaxation the native file sets for a block stays on in release builds when the
+app acknowledges it natively (above).
 Where the block talks to and who gets the device's token and identity is the
 file's call. In a release build a declared block names its `url` in the file,
 and Dart may give `enrollmentUrl`, `renewalUrl`, `tokenHosts` and
@@ -148,9 +218,12 @@ bundle). **`configApi` too, when the file declares more than one Config
 API:** a file without its own `signaturePublicKey` is checked with the signing
 keys of the block `configApi` names, so a release build takes a Dart value
 only if it is `default` (what an absent value means) — name the block in the
-entry. Dart still decides `storage` and `updateWithPins`, and `endpoint`,
-`accessPolicy` (and `configApi` within those limits) unless the entry gives
-them; it can shorten `maxOfflineAge` and turn `wipeWhenStale` on.
+entry. **`endpoint` too (2.14.0):** in a release build the entry must give it
+(it decides which server file is stored under the entry's key, encryption and
+screen lock); an entry without one is refused when Dart sends that file. Dart
+still decides `storage` and `updateWithPins`, and `accessPolicy` (and
+`configApi` within those limits) unless the entry gives them, and in a debug
+build `endpoint` too; it can shorten `maxOfflineAge` and turn `wipeWhenStale` on.
 
 **`wantPinsFor`** (the hosts whose pins a block asks for) is fixed where the
 file's block gives it. Where the file says `require.managedTrustRoots: true`, a
@@ -172,7 +245,8 @@ files need not all be sent.
 **Endpoints** (`configEndpoint`, `healthEndpoint`, `enrollmentEndpoint`,
 `clientCertEndpoint`, `vaultReportEndpoint`, a vault file's `endpoint`) are
 paths relative to the block's `url`: an absolute value in any spelling and a
-`..` segment (also written `%2e%2e`) are refused in every build.
+`..` segment (also written `%2e%2e`) are refused in every build. With a native
+file they, and `clientCertLabel`, come from the file (above).
 
 **Platform sections.** In the Dart config, `android: AndroidSettings(…)` holds
 `requireUnlockedDeviceAllowFallback`; `ios: IosSettings(…)` holds
@@ -238,7 +312,15 @@ report (`hooking_framework`, `tls-unverified:<host>`).
 `PinVault.` — enrollment: `deviceId`, `enrollForResult`, `autoEnrollForResult`,
 `checkPendingEnrollment`, `isEnrolled`, `isEnrollmentPending`,
 `enrollmentVerificationCode`, `enrolledClientCN`, `enrolledClientNotAfter`,
-`unenroll`, `identityKeySecurityLevel`.
+`unenroll`, `identityKeySecurityLevel`. Their optional `label` picks the stored
+identity the call reads, enrolls or deletes (2.14.0): in every build it is
+1–128 printable ASCII and does not start with `host_` (host identities are
+stored under that prefix); in a release build with a native security file it is
+left out (the default block's) or the label of a block the file declares — its
+`clientCertLabel`, else `default`. Another label is refused with
+`E_INVALID_ARGUMENT`. `enrollForResult(token, label)` with another block's
+label stores the identity under that label but still enrolls through the
+default block's enrollment endpoint and CA pins (the library's behaviour).
 
 `PinVault.` — vault files: `setVaultToken`, `clearVaultTokens`, `fetchFile`,
 `loadFile`, `fileStatus`, `unlockFile`, `isFileLocked`, `hasFile`,

@@ -526,7 +526,8 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
                     return
                 }
                 // Debug build: what a release build would refuse about the file's relaxations, once per start.
-                if let warning = parsed.relaxationWarning { NSLog("PinVault: %@", warning) }
+                // The text names PinVault itself.
+                if let warning = parsed.relaxationWarning { NSLog("%@", warning) }
                 Self.locked { Self.dartGuard = newGuard }
                 // A second start applies the new config: the library keeps the
                 // first one otherwise (the samples restart the same way).

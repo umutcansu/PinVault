@@ -1,5 +1,54 @@
 # Changelog
 
+## 2.14.0 — unreleased
+
+Needs the 2.14.0 core. **Breaking for release builds that ship a native
+security file**; debug builds and apps without the file are not affected. What
+to change: MIGRATION.md, "Upgrading from 2.13.0 to 2.14.0".
+
+- **Breaking: a relaxation the native file states needs a native
+  acknowledgement.** A block's `allowUnsigned`, `allowUnpinnedConfigApi` or
+  `allowServerGeneratedKey` in the file used to start a release build without
+  any word from the app, so a development file shipped by mistake went
+  unnoticed. Name each one natively: Android application meta-data
+  `io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`, iOS Info.plist
+  `PinVaultAcceptFileRelaxations` (an array of strings, or one string), entries
+  `<blockId>:<relaxation>` separated by commas and/or whitespace. Every
+  relaxation of every block the file declares needs its entry (optional blocks
+  too); an entry that matches nothing, or an acknowledgement without a file, is
+  refused. A release start is refused with `E_INVALID_CONFIG` and the exact line
+  to add (also in the native log); a debug build starts and logs one line,
+  `PinVault: a release build of this app would refuse to start: …`. The start
+  log line also lists the acknowledged entries. The verdict never depends on
+  what JS sends.
+- **Breaking: `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+  `vaultReportEndpoint` and `clientCertLabel` come from the native file.** The
+  effective value is the file's, else the library default; JS may repeat it,
+  any other value is refused. A value the file gives is fixed in every build;
+  where the file is silent only a release build refuses another JS value. A
+  custom `clientCertLabel` must be COPIED into the file's block, never just
+  deleted from JS: without it the block moves to the `default` label and an
+  enrolled device looks unenrolled. `healthEndpoint` follows the same shape (an
+  explicit `health` is now accepted).
+- **Breaking: a vault entry of the native file must give `endpoint`** in a
+  release build.
+- **Breaking: the `label` argument** of `enrollForResult`, `isEnrolled`,
+  `isEnrollmentPending`, `enrollmentVerificationCode`, `enrolledClientCN`,
+  `enrolledClientNotAfter`, `unenroll` and `identityKeySecurityLevel` is 1–128
+  printable ASCII and does not start with `host_`, in every build; in a release
+  build with a native file it is absent or the label of a block the file
+  declares. Refused → `E_INVALID_ARGUMENT`.
+- **Expo config plugin: `acceptFileRelaxations: ["<blockId>:<relaxation>", …]`**
+  writes the meta-data and the Info.plist key. Without the option the plugin
+  writes a `tools:node="remove"` line, so a dependency's manifest cannot bring
+  an acknowledgement the app never wrote. At prebuild an entry that matches
+  nothing in `nativeSecurityFile` (or the option without `nativeSecurityFile`)
+  stops prebuild; a relaxation without an entry is a warning.
+- Limits: an endpoint with a query string (`pins?tenant=acme`) cannot be
+  written in the file; `enrollForResult(token, <another block's label>)` still
+  goes through the default block's enrollment endpoint and CA pins.
+- A file with any of the five new keys is refused by 2.13.0 and older.
+
 ## 2.13.0 — 2026-12-03
 
 Security review 2026-12-02. Needs the 2.13.0 core (`BridgeSecurityFile`).

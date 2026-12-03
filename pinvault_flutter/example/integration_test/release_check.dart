@@ -8,14 +8,20 @@ import 'package:pinvault_flutter/pinvault_flutter.dart';
 const _host = String.fromEnvironment('PINVAULT_HOST', defaultValue: '10.0.2.2');
 const _pinned = String.fromEnvironment('PINVAULT_PINNED_PORT', defaultValue: '8443');
 const _unpinned = String.fromEnvironment('PINVAULT_UNPINNED_PORT', defaultValue: '8444');
+// false = the build carries no native acknowledgement of the file's relaxation
+// (scripts/release_check.sh builds the app both ways).
+const _acknowledged = bool.fromEnvironment('PINVAULT_ACKNOWLEDGED', defaultValue: true);
 
 // The pins, signing key and scope come from the native security file the
 // script writes; Dart names the block and may only repeat those values.
-ConfigApiBlock _signed({List<HostPin>? pins, bool? allowUnsigned}) => ConfigApiBlock(
+ConfigApiBlock _signed({List<HostPin>? pins, bool? allowUnsigned, String? configEndpoint, String? clientCertLabel}) =>
+    ConfigApiBlock(
       id: 'default-tls',
       url: 'https://$_host:8091/',
       bootstrapPins: pins,
       allowUnsigned: allowUnsigned,
+      configEndpoint: configEndpoint,
+      clientCertLabel: clientCertLabel,
     );
 
 final _lines = <String>[];
@@ -53,11 +59,52 @@ Future<String> _refused(Future<Object?> future, PinVaultErrorCode code, [String 
   }
 }
 
+/// The build without the acknowledgement: the file's `unsigned-tls` block has
+/// `allowUnsigned`, so no start is accepted, whichever block Dart asks for,
+/// and the error gives the line to add.
+Future<void> _runUnacknowledged() async {
+  await _check('a relaxation of the file needs the native acknowledgement', () => _refused(
+        PinVault.start(PinVaultConfig(configApis: [_signed()])),
+        PinVaultErrorCode.invalidConfig,
+        'android:value="unsigned-tls:allowUnsigned"',
+      ));
+  final done = 'PVRC DONE $_passed/$_total';
+  _lines.add(done);
+  // ignore: avoid_print
+  print(done);
+}
+
 Future<void> _run() async {
   await _check('debug logging is off', () async {
     if (await PinVault.enableDebugLogging()) throw StateError('enabled in a release build');
     return null;
   });
+
+  // The paths and the label come from the file; it gives none here, so the
+  // library's defaults are the only values Dart may send.
+  await _check('Dart cannot move the config path', () => _refused(
+        PinVault.start(PinVaultConfig(configApis: [_signed(configEndpoint: 'x/y')])),
+        PinVaultErrorCode.invalidConfig,
+        'configEndpoint',
+      ));
+
+  await _check('Dart cannot give the block another identity', () => _refused(
+        PinVault.start(PinVaultConfig(configApis: [_signed(clientCertLabel: 'acme')])),
+        PinVaultErrorCode.invalidConfig,
+        'copy "clientCertLabel": "acme" into that block of the file',
+      ));
+
+  await _check('a label no block of the file uses is refused', () => _refused(
+        PinVault.isEnrolled('acme'),
+        PinVaultErrorCode.invalidArgument,
+        'acme',
+      ));
+
+  await _check('a host identity cannot be named as a label', () => _refused(
+        PinVault.isEnrolled('host_example.com'),
+        PinVaultErrorCode.invalidArgument,
+        'host_',
+      ));
 
   await _check('Dart cannot add a relaxation', () => _refused(
         PinVault.start(PinVaultConfig(configApis: [_signed(allowUnsigned: true)])),
@@ -94,8 +141,10 @@ Future<void> _run() async {
         "renewalUrl: a release build takes it only from the app's native security file",
       ));
 
+  // Dart repeats the default path: equal to the effective value, so accepted.
   await _check('signed config from the file', () async {
-    final result = await PinVault.start(PinVaultConfig(configApis: [_signed()]));
+    final result = await PinVault.start(
+        PinVaultConfig(configApis: [_signed(configEndpoint: 'api/v1/certificate-config')]));
     if (result is! InitResultReady) throw StateError('$result');
     if (!result.nativeSecurityApplied) throw StateError('nativeSecurityApplied is false');
     return 'v${result.version}';
@@ -119,18 +168,21 @@ Future<void> _run() async {
         'Certificate pinning failure',
       ));
 
-  // The file allows allowUnsigned for this block: the library must keep it in
-  // a release build (allowRelaxationsInRelease), so the unsigned config loads.
-  await _check('relaxation the file allows', () async {
-    final result = await PinVault.start(PinVaultConfig(configApis: [
-      ConfigApiBlock(
-        id: 'unsigned-tls',
-        url: 'https://$_host:8091/',
-        configEndpoint: 'api/v1/certificate-config?signed=false',
-      ),
+  // The file gives this block allowUnsigned and the manifest acknowledges it:
+  // the start is not refused. The demo-server serves its unsigned config only
+  // under a query (`?signed=false`), which neither the file's `configEndpoint`
+  // nor Dart can name in a release build, so the fetch itself is not expected
+  // to succeed here: the check is that the relaxation is not what stops it.
+  await _check('an acknowledged relaxation of the file is kept', () async {
+    final result = await PinVault.start(const PinVaultConfig(configApis: [
+      ConfigApiBlock(id: 'unsigned-tls', url: 'https://$_host:8091/'),
     ]));
-    if (result is! InitResultReady) throw StateError('$result');
-    return 'v${result.version}';
+    final text = switch (result) {
+      InitResultReady r => 'ready v${r.version}',
+      InitResultFailed f => 'failed after the config check: ${f.reason} ${f.exception?.message ?? ''}',
+    };
+    if (text.toLowerCase().contains('relax') || text.contains('allowUnsigned')) throw StateError(text);
+    return text;
   });
 
   final done = 'PVRC DONE $_passed/$_total';
@@ -141,7 +193,7 @@ Future<void> _run() async {
 
 void main() {
   runApp(const _App());
-  _run();
+  _acknowledged ? _run() : _runUnacknowledged();
 }
 
 class _App extends StatefulWidget {

@@ -26,6 +26,10 @@ public class AppDelegate: ExpoAppDelegate {
 }
 `;
 
+const NO_ACKNOWLEDGEMENT = {
+  $: { 'android:name': 'io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS', 'tools:node': 'remove' },
+};
+
 function manifest() {
   return {
     manifest: {
@@ -65,13 +69,14 @@ describe('Expo config plugin', () => {
 
   it('writes the Android meta-data and the provider removal only when asked', () => {
     const plain = applyAndroidManifest(manifest(), {});
-    expect(plain.manifest.application[0]['meta-data']).toEqual([]);
+    expect(plain.manifest.application[0]['meta-data']).toEqual([NO_ACKNOWLEDGEMENT]);
     expect(plain.manifest.application[0].provider).toEqual([]);
 
     const relaxed = applyAndroidManifest(manifest(), { allowNoNativeSecurityFile: true, pinReactNativeNetworking: false });
     const app = relaxed.manifest.application[0];
     expect(app['meta-data']).toEqual([
       { $: { 'android:name': 'io.github.umutcansu.pinvault.ALLOW_NO_NATIVE_SECURITY_FILE', 'android:value': 'true' } },
+      NO_ACKNOWLEDGEMENT,
     ]);
     expect(app.provider).toEqual([
       {
@@ -86,7 +91,7 @@ describe('Expo config plugin', () => {
 
     // Turned back off: both go away.
     const back = applyAndroidManifest(relaxed, {});
-    expect(back.manifest.application[0]['meta-data']).toEqual([]);
+    expect(back.manifest.application[0]['meta-data']).toEqual([NO_ACKNOWLEDGEMENT]);
     expect(back.manifest.application[0].provider).toEqual([]);
   });
 
@@ -108,7 +113,16 @@ describe('Expo config plugin', () => {
         },
       },
     ]);
-    expect(named(applyAndroidManifest(written, {}))).toEqual([]);
+    expect(written.manifest.$['xmlns:tools']).toBeUndefined();
+    // Without the option: a line a dependency's manifest brings is taken out at the merge, and only once.
+    const without = applyAndroidManifest(written, {});
+    expect(named(without)).toEqual([NO_ACKNOWLEDGEMENT]);
+    expect(without.manifest.$['xmlns:tools']).toBe('http://schemas.android.com/tools');
+    expect(named(applyAndroidManifest(without, {}))).toEqual([NO_ACKNOWLEDGEMENT]);
+    // And back on: the removal node gives way to the value.
+    expect(named(applyAndroidManifest(without, { acceptFileRelaxations: ['demo:allowUnsigned'] }))).toEqual([
+      { $: { 'android:name': 'io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS', 'android:value': 'demo:allowUnsigned' } },
+    ]);
   });
 
   it('holds acceptFileRelaxations to "<blockId>:<relaxation>"', () => {

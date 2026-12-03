@@ -3,6 +3,11 @@
 # local demo-server, runs integration_test/release_check.dart on an Android
 # device, and prints its results. The security file is removed afterwards.
 #
+# The file relaxes one block (allowUnsigned), which a release build keeps only
+# with the app's native acknowledgement (2.14.0). So the app is built twice:
+# without it (every start must be refused, naming the line to add) and with it
+# (the manifest placeholder in android/app/build.gradle.kts).
+#
 #   scripts/release_check.sh [device-serial]     (default: emulator-5554)
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,15 +30,25 @@ cat > "$file" <<JSON
    "allowUnsigned": true}
 ]}
 JSON
-flutter build apk --release -t integration_test/release_check.dart --dart-define=PINVAULT_HOST=$host
-adb -s "$serial" install -r build/app/outputs/flutter-apk/app-release.apk >/dev/null
-adb -s "$serial" shell pm clear com.example.example >/dev/null
-adb -s "$serial" logcat -c
-adb -s "$serial" shell am start -n com.example.example/.MainActivity >/dev/null
-for _ in $(seq 1 60); do
-  if adb -s "$serial" logcat -d -s flutter | grep -q 'PVRC DONE'; then break; fi
-  sleep 1
-done
-adb -s "$serial" logcat -d -s flutter | grep 'PVRC' | sed 's/^.*PVRC/PVRC/'
-# Exit 0 only when every check passed.
-adb -s "$serial" logcat -d -s flutter | awk '/PVRC DONE/ { split($NF, n, "/"); ok = (n[1] == n[2]) } END { exit !ok }'
+# run <acknowledged: true|false>: build, install, start, print the checks; 0 only when every check passed.
+run() {
+  flutter build apk --release -t integration_test/release_check.dart \
+    --dart-define=PINVAULT_HOST=$host --dart-define=PINVAULT_ACKNOWLEDGED="$1" || return 1
+  adb -s "$serial" install -r build/app/outputs/flutter-apk/app-release.apk >/dev/null || return 1
+  adb -s "$serial" shell pm clear com.example.example >/dev/null
+  adb -s "$serial" logcat -c
+  adb -s "$serial" shell am start -n com.example.example/.MainActivity >/dev/null
+  for _ in $(seq 1 60); do
+    if adb -s "$serial" logcat -d -s flutter | grep -q 'PVRC DONE'; then break; fi
+    sleep 1
+  done
+  adb -s "$serial" logcat -d -s flutter | grep 'PVRC' | sed 's/^.*PVRC/PVRC/'
+  adb -s "$serial" logcat -d -s flutter | awk '/PVRC DONE/ { split($NF, n, "/"); ok = (n[1] == n[2]) } END { exit !ok }'
+}
+status=0
+echo "== without the native acknowledgement"
+run false || status=1
+echo "== with it"
+export ORG_GRADLE_PROJECT_pinvaultAcceptFileRelaxations="unsigned-tls:allowUnsigned"
+run true || status=1
+exit $status

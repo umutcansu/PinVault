@@ -27,6 +27,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The native acknowledgement of the security file's relaxations (AndroidManifest.xml):
+        // nothing unless a build names them, e.g. ORG_GRADLE_PROJECT_pinvaultAcceptFileRelaxations.
+        manifestPlaceholders["pinvaultAcceptFileRelaxations"] =
+            (project.findProperty("pinvaultAcceptFileRelaxations") as String?) ?: ""
     }
 
     buildTypes {

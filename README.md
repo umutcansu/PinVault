@@ -369,6 +369,15 @@ library was compiled without `DEBUG`. The code-built config above keeps working
 unchanged and never reads the file. The format is the bridges' [native security file](pinvault-react-native/README.md#native-security-file),
 so one file serves native, React Native and Flutter apps.
 
+A backend with its own paths or an app with its own identity label (2.14.0): a
+block may also give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+`vaultReportEndpoint` and `clientCertLabel`, and a start from the file applies
+them. The endpoints are paths under the block's `url` — no leading `/`, only
+`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment, so no query string —
+and the label is 1–128 printable ASCII, not starting with `host_`. Left out,
+the library defaults apply. PinVault 2.13.0 and older refuse a file that uses
+these keys.
+
 Per-device values never go in the file: enroll after the start with
 `PinVault.enrollForResult(context, token)` (iOS `enrollForResult(token:)`). For a
 token that arrives by QR code or link, `EnrollmentLink.parse(text)` returns the

@@ -25,6 +25,13 @@ export type ConfigApiBlock = {
   id: string;
   url: string;
   bootstrapPins?: HostPin[];
+  /**
+   * `configEndpoint`, `healthEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+   * `vaultReportEndpoint` and `clientCertLabel` come from the app's native security file:
+   * the value in force is the file's, else the library's default, and JS may only repeat
+   * it. Another value is refused in every build where the file gives the key, and in a
+   * release build where it does not (a debug build takes it and logs a warning).
+   */
   configEndpoint?: string;
   healthEndpoint?: string;
   /** `signaturePublicKey(key)`: one key. Use either this or `signaturePublicKeys`. */
@@ -33,6 +40,13 @@ export type ConfigApiBlock = {
   requiredSignatures?: number;
   recoveryPublicKeys?: string[];
   requiredRecoverySignatures?: number;
+  /**
+   * `allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`: a release build
+   * takes these only from the native security file, and keeps one the file states only
+   * when the app acknowledges it natively as `<blockId>:<relaxation>` (Android meta-data
+   * `io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`, Info.plist
+   * `PinVaultAcceptFileRelaxations`, Expo plugin option `acceptFileRelaxations`).
+   */
   allowUnsigned?: boolean;
   serverScope?: string;
   allowUnpinnedConfigApi?: boolean;
@@ -43,6 +57,11 @@ export type ConfigApiBlock = {
   enrollmentEndpoint?: string;
   clientCertEndpoint?: string;
   vaultReportEndpoint?: string;
+  /**
+   * Which stored identity the block presents (default `default`). When you move a custom
+   * label to the native security file, copy it there: dropping it moves the block to
+   * `default`, and an enrolled device looks unenrolled.
+   */
   clientCertLabel?: string;
   /**
    * The hosts whose pins this block asks for. Fixed where the native security file
@@ -81,7 +100,8 @@ export type UserAuth = 'NONE' | 'REQUIRED' | 'IF_SCREEN_LOCK';
  * `vaultFiles`, and `signaturePublicKey`, `encryption` and `userAuth` come only from
  * that entry — one the entry leaves out is the library's default (the block's signing
  * keys, `PLAIN`, `NONE`) and a value given here for it rejects `start`. `configApi`,
- * `endpoint` and `accessPolicy` are fixed where the entry gives them.
+ * `endpoint` and `accessPolicy` are fixed where the entry gives them; in a release build
+ * the entry must give `endpoint`.
  */
 export type VaultFileConfig = {
   key: string;

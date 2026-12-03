@@ -195,7 +195,8 @@ public final class PinVaultBridge: NSObject {
                     return
                 }
                 // Debug build: what a release build would refuse about the file's relaxations, once per start.
-                if let warning = parsed.relaxationWarning { NSLog("PinVault: %@", warning) }
+                // The text names PinVault itself.
+                if let warning = parsed.relaxationWarning { NSLog("%@", warning) }
                 let pinned = self.reactNetworkingIsPinned?()?.boolValue
                 let socketPinned = self.reactWebSocketIsPinned?() ?? false
                 if pinned != true || !socketPinned {

@@ -62,6 +62,13 @@ class ConfigApiBlock {
   final String id;
   final String url;
   final List<HostPin>? bootstrapPins;
+
+  /// [configEndpoint], [healthEndpoint], [enrollmentEndpoint], [clientCertEndpoint],
+  /// [vaultReportEndpoint] and [clientCertLabel] come from the app's native security
+  /// file: the value in force is the file's, else the library's default, and Dart may
+  /// only repeat it. Another value is refused in every build where the file gives the
+  /// key, and in a release build where it does not (a debug build takes it and logs a
+  /// warning).
   final String? configEndpoint;
   final String? healthEndpoint;
 
@@ -71,6 +78,12 @@ class ConfigApiBlock {
   final int? requiredSignatures;
   final List<String>? recoveryPublicKeys;
   final int? requiredRecoverySignatures;
+
+  /// [allowUnsigned], [allowUnpinnedConfigApi], [allowServerGeneratedKey]: a release
+  /// build takes these only from the native security file, and keeps one the file
+  /// states only when the app acknowledges it natively as `<blockId>:<relaxation>`
+  /// (Android meta-data `io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS`,
+  /// Info.plist `PinVaultAcceptFileRelaxations`).
   final bool? allowUnsigned;
   final String? serverScope;
   final bool? allowUnpinnedConfigApi;
@@ -81,6 +94,10 @@ class ConfigApiBlock {
   final String? enrollmentEndpoint;
   final String? clientCertEndpoint;
   final String? vaultReportEndpoint;
+
+  /// Which stored identity the block presents (default `default`). When you move a
+  /// custom label to the native security file, copy it there: dropping it moves the
+  /// block to `default`, and an enrolled device looks unenrolled.
   final String? clientCertLabel;
 
   /// The hosts whose pins this block asks for. Fixed where the native security
@@ -222,7 +239,8 @@ enum UserAuth {
 /// `vaultFiles`, and [signaturePublicKey], [encryption] and [userAuth] come only
 /// from that entry — one the entry leaves out is the library's default (the block's
 /// signing keys, `PLAIN`, `NONE`) and a value given here for it fails `start`.
-/// [configApi], [endpoint] and [accessPolicy] are fixed where the entry gives them.
+/// [configApi], [endpoint] and [accessPolicy] are fixed where the entry gives them;
+/// in a release build the entry must give [endpoint].
 class VaultFileConfig {
   final String key;
   final String endpoint;

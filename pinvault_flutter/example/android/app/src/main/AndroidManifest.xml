@@ -30,6 +30,12 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- The relaxations of the native security file this app keeps in a release build
+             ("<blockId>:<relaxation>, …"). Empty unless the build sets the Gradle property
+             pinvaultAcceptFileRelaxations (scripts/release_check.sh does). -->
+        <meta-data
+            android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS"
+            android:value="${pinvaultAcceptFileRelaxations}" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

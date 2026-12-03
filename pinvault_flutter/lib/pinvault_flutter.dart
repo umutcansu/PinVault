@@ -366,6 +366,11 @@ class PinVault {
       _call<String?>(() => _channel.invokeMethod<String?>('deviceId'));
 
   /// Token or enrollment-code enrollment. The token goes to native memory for this call only.
+  ///
+  /// [label] (here and in the methods below): 1–128 printable ASCII characters, never
+  /// starting with `host_`. In a release build with a native security file it is left
+  /// out or is the label of a block that file declares (its `clientCertLabel`, else
+  /// `default`); another label is refused.
   static Future<ClientCertEnrollmentResult> enrollForResult(
     String token, [
     String? label,

@@ -233,7 +233,7 @@ function applyInfoPlist(plist, props) {
   return out;
 }
 
-/** AndroidManifest: the allow-no-file meta-data and the networking provider opt-out. */
+/** AndroidManifest: the allow-no-file meta-data, the acknowledged relaxations and the networking provider opt-out. */
 function applyAndroidManifest(manifest, props) {
   const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
   if (props.allowNoNativeSecurityFile === true) {
@@ -241,12 +241,16 @@ function applyAndroidManifest(manifest, props) {
   } else {
     AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(app, ALLOW_NO_FILE_META);
   }
+  // The acknowledgement is the app's alone: without the option, a line that a dependency's
+  // manifest brings is taken out at the merge (the app never asked for it).
   const accepted = props.acceptFileRelaxations || [];
+  AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(app, ACCEPT_RELAXATIONS_META);
   if (accepted.length > 0) {
     // "<id>:<relaxation>" always holds letters, so the build tools keep the value a string.
     AndroidConfig.Manifest.addMetaDataItemToMainApplication(app, ACCEPT_RELAXATIONS_META, accepted.join(', '));
   } else {
-    AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(app, ACCEPT_RELAXATIONS_META);
+    manifest.manifest.$['xmlns:tools'] = manifest.manifest.$['xmlns:tools'] || 'http://schemas.android.com/tools';
+    app['meta-data'] = [...(app['meta-data'] || []), { $: { 'android:name': ACCEPT_RELAXATIONS_META, 'tools:node': 'remove' } }];
   }
   app.provider = (app.provider || []).filter((p) => p.$['android:name'] !== NETWORKING_PROVIDER);
   if (props.pinReactNativeNetworking === false) {

@@ -4,6 +4,101 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.13.0 to 2.14.0
+
+**A release build of a React Native or Flutter app may refuse to start after
+this upgrade.** Only apps that ship a native security file
+(`pinvault_security.json`) are affected, and only in release builds. Native
+Android / iOS apps, debug builds, and bridge apps without a native file (the
+`ALLOW_NO_NATIVE_SECURITY_FILE` / `PinVaultAllowNoNativeSecurityFile` opt-out)
+keep working as before.
+
+Why: JS and Dart can change after the app is signed (an OTA update, an edited
+bundle). 2.13.0 still let them decide five block values and let a relaxation in
+the native file through without any native word from the app. A development
+file shipped by mistake started a release app unsigned or unpinned, silently.
+
+When it breaks, `start` is refused with `E_INVALID_CONFIG` and a message that
+names the block, the key and what to write. Nothing stored is touched: fix the
+build and the next start works.
+
+| Situation (release build, native file shipped) | What to do |
+|---|---|
+| A block in the file has `allowUnsigned`, `allowUnpinnedConfigApi` or `allowServerGeneratedKey` | Remove the relaxation from the file, or acknowledge it natively (below). This counts for every block the file declares, optional ones too. |
+| JS / Dart gives `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint` or `clientCertLabel` with a value other than the library default | Copy the same value into that block of the file. JS / Dart may keep it: a value equal to the file's is accepted. |
+| A `vaultFiles` entry in the file has no `endpoint` | Copy the endpoint from JS / Dart into the entry. |
+| The app calls `enrollForResult`, `isEnrolled`, `unenroll`, … with a `label` no block uses | Give that label to a block in the file (`clientCertLabel`), or stop passing it. |
+
+**Acknowledging a relaxation.** The entries name the block and the relaxation,
+`<blockId>:<relaxation>`, separated by commas or spaces. Android, in the
+`<application>` element of `AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS"
+           android:value="default-tls:allowUnsigned, demo:allowServerGeneratedKey"/>
+```
+
+iOS, in `Info.plist` (an array of strings, or one string in the same form, for
+example from a build setting):
+
+```xml
+<key>PinVaultAcceptFileRelaxations</key>
+<array><string>default-tls:allowUnsigned</string><string>demo:allowServerGeneratedKey</string></array>
+```
+
+The refusal message prints the exact line with every entry the file needs. An
+entry the file does not match (a block it does not declare, a relaxation that
+block does not have) is refused too, so a production build with a leftover
+development entry does not start; so is an acknowledgement when no native file
+is shipped. Keep the acknowledgement in the build type or configuration that
+ships the relaxed file (for example a `staging` flavor's own
+`src/staging/AndroidManifest.xml`), so the production build carries none.
+
+**Do not delete a custom `clientCertLabel` from JS / Dart — copy it into the
+file.** The label decides which stored identity a block uses. If you drop it
+from JS / Dart without writing it into the file, the block moves to the
+`default` label and an enrolled device looks unenrolled: its key and
+certificate stay under the old label, and the app would ask the user to enroll
+again. Write `"clientCertLabel": "<the same value>"` in the block first; JS /
+Dart may keep passing it.
+
+**An endpoint with a query string has no form in the file.** The file's
+endpoints are plain paths (`A-Z a-z 0-9 . _ ~ - /`): `pins?tenant=acme` cannot
+be written there. An app that relies on one must move the query into a path on
+its server (`tenants/acme/pins`) or stay on 2.13.0. This is a limit of this
+release.
+
+**Find out before you ship.** A debug build refuses nothing, but logs one
+native warning line per start that begins with
+`PinVault: a release build of this app would refuse to start:` and lists every
+reason (Android logcat tag `PinVault`, iOS the device log). Run the debug build
+once after the upgrade; no line means none of the rules above stops the start.
+A `label` argument is checked when its method is called, not at start, so it
+is not in that line.
+
+**Expo (React Native).** The config plugin has a new option, `acceptFileRelaxations: ["default-tls:allowUnsigned"]`,
+which writes both the Android meta-data and the Info.plist key. Without it the
+plugin writes a `tools:node="remove"` line, so an acknowledgement that a
+dependency's manifest brings is taken out at the merge. At prebuild an entry
+that matches nothing in `nativeSecurityFile` (or the option without
+`nativeSecurityFile`) stops prebuild; a relaxation the file states without an
+entry is a warning.
+
+A file that uses one of the five new keys is refused by PinVault 2.13.0 and
+older (unknown key): ship it only with 2.14.0.
+
+**Native apps (Android, iOS):** nothing to do. A security file block may now
+also give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+`vaultReportEndpoint` (a path under the block's `url`: no leading `/`, only
+`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment) and `clientCertLabel`
+(1–128 printable ASCII, not starting with `host_`). An app that starts from the
+file uses them, so it can talk to a backend with its own paths and keep its own
+label. Code mode is unchanged. Before the library has started,
+`isEnrolled` (and the other calls that take a label) without a label still
+answer for the label `default`: an app that asks before start, for example to
+decide whether to start an optional block, passes the file's `clientCertLabel`
+itself.
+
 ## Upgrading from 2.12.1 to 2.13.0
 
 **Native apps (Android, iOS):** nothing changes for apps that build their config

@@ -98,6 +98,7 @@ npx expo install @umutcansu/react-native-pinvault
 | `backgroundUpdates` | `BGTaskSchedulerPermittedIdentifiers`, `UIBackgroundModes` = `fetch` and `PinVaultBridge.registerBackgroundTask()` in a Swift `AppDelegate` (Expo SDK 53+), for `schedulePeriodicUpdates` |
 | `allowNoNativeSecurityFile` | `true` writes the opt-out of the file (Android meta-data, Info.plist): release builds then take anchors from JS — not recommended |
 | `pinReactNativeNetworking` | `false` removes the networking provider and writes `PinVaultPinReactNativeNetworking` = NO: RN's own fetch / WebSocket stay unpinned |
+| `acceptFileRelaxations` | (2.14.0) list of `"<blockId>:<relaxation>"` texts: the native acknowledgement of relaxations the `nativeSecurityFile` states, written to the Android meta-data and Info.plist (see [Relaxations in the file](#relaxations-in-the-file-need-a-native-acknowledgement)). Without it the plugin writes a `tools:node="remove"` line, so a dependency's manifest cannot add one. At prebuild an entry that matches nothing in the file, or the option without `nativeSecurityFile`, stops prebuild; a relaxation without an entry is a warning |
 
 Unknown options and wrong types stop prebuild. Tested with Expo SDK 54
 (React Native 0.81) on Android and iOS, release builds.
@@ -193,7 +194,9 @@ iOS) is shape-checked and left to that platform.
 Endpoints (`configEndpoint`, `healthEndpoint`, `enrollmentEndpoint`,
 `clientCertEndpoint`, `vaultReportEndpoint` and a vault file's `endpoint`) are
 paths relative to the block's `url`: an absolute value in any spelling and a
-`..` segment (also written `%2e%2e`) are refused in every build.
+`..` segment (also written `%2e%2e`) are refused in every build. With a native
+security file they, and `clientCertLabel`, come from the file (2.14.0; see
+[Native security file](#native-security-file)).
 
 Not exposed, on purpose: `clientKeystore(bytes, password)` (a P12 and its
 password would cross the JS bridge — enroll instead), custom
@@ -209,7 +212,7 @@ All functions return promises; `PinVault.x` and the named export `x` are the sam
 |---|---|
 | Start / config | `start`, `updateNow`, `currentVersion`, `hostPinVersions`, `pinsForHost`, `signingStatus`, `isForceUpdate`, `reset`, `schedulePeriodicUpdates`, `cancelPeriodicUpdates`, `enableDebugLogging` (debug builds only) |
 | HTTP | `fetch(url, { method, headers, body, bodyEncoding, responseEncoding, timeoutMs, maxResponseBytes, settings })` → `{ status, url, headers, body, bodyEncoding, ok }` |
-| Enrollment | `deviceId`, `enrollForResult(token)`, `autoEnrollForResult`, `checkPendingEnrollment`, `isEnrolled`, `isEnrollmentPending`, `enrollmentVerificationCode`, `enrolledClientCN`, `enrolledClientNotAfter`, `unenroll(label, { wipeVaultFiles })`, `identityKeySecurityLevel` |
+| Enrollment | `deviceId`, `enrollForResult(token, label?)`, `autoEnrollForResult`, `checkPendingEnrollment`, `isEnrolled`, `isEnrollmentPending`, `enrollmentVerificationCode`, `enrolledClientCN`, `enrolledClientNotAfter`, `unenroll(label, { wipeVaultFiles })`, `identityKeySecurityLevel` |
 | Vault | `setVaultToken(key, token)`, `clearVaultTokens`, `fetchFile(key, { token })`, `loadFile(key, encoding)`, `fileStatus`, `unlockFile(key, prompt)`, `isFileLocked`, `hasFile`, `fileVersion`, `clearFile`, `syncAllFiles` |
 | Attestation | `attestNow`, `fetchAttestationToken(host)`, `attestationStatus`, `attestationHeaderName` |
 | Events | `addConnectionListener(event => …)` → `{ remove() }` |
@@ -249,6 +252,9 @@ signature. Ship them natively as well, in `pinvault_security.json`:
     "tokenHosts": ["api.example.com"], "proofOfPossession": true, "clientCertHosts": ["api.example.com:443"],
     "enrollmentUrl": "https://enroll.example.com/", "renewalUrl": "https://renew.example.com/",
     "healthEndpoint": "health", "maxClientCertLifetimeDays": 90,
+    "configEndpoint": "api/v1/certificate-config", "enrollmentEndpoint": "api/v1/client-certs/enroll",
+    "clientCertEndpoint": "api/v1/client-certs", "vaultReportEndpoint": "api/v1/vault/report",
+    "clientCertLabel": "default",
     "wantPinsFor": ["api.example.com", "cdn.example.com"], "optional": false,
     "allowUnsigned": false, "allowUnpinnedConfigApi": false, "allowServerGeneratedKey": false
   }],
@@ -298,6 +304,83 @@ never the JS copy; and strings from JS must be ASCII, except `deviceAlias`, the
 unlock prompt's texts and a fetch body (percent-encode a `PinVault.fetch` URL
 that holds other characters). Each start logs the file's SHA-256.
 
+**2.14.0: five more block values come from the file.** `configEndpoint`,
+`enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint` decide where,
+on the block's own host, the config is fetched and the enrollment token is
+posted; `clientCertLabel` decides which stored identity the block presents.
+They are optional keys of a `configApis[]` block (the values in the example
+above are the library defaults):
+
+- the four endpoints are paths under the block's `url`: not empty, no leading
+  `/`, only `A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment (one trailing
+  `/` is fine). That leaves out a query string, a fragment and percent escapes:
+  `pins?tenant=acme` has no form in the file;
+- `clientCertLabel` is 1–128 printable ASCII and does not start with `host_`.
+
+The effective value is the file's, else the library default
+(`api/v1/certificate-config`, `api/v1/client-certs/enroll`,
+`api/v1/client-certs`, `api/v1/vault/report`, `default`). JS may leave the key
+out or repeat the effective value; any other value rejects `start` with
+`E_INVALID_CONFIG` naming the key and the block. A value the file gives is fixed
+in every build; where the file is silent, only a release build refuses another
+JS value (a debug build takes it and warns). `healthEndpoint` works the same
+way. **If the JS config has a custom `clientCertLabel`, copy it into the file's
+block — do not just delete it from JS:** without it the block moves to the
+`default` label, and an enrolled device looks unenrolled (its key and
+certificate stay under the old label). A file with any of these keys is refused
+by 2.13.0 and older.
+
+#### Relaxations in the file need a native acknowledgement
+
+From 2.14.0 a release build starts with a file block's `allowUnsigned`,
+`allowUnpinnedConfigApi` or `allowServerGeneratedKey` only when the app
+acknowledges it natively — JS can change after signing, so it cannot be the one
+that agrees. Each entry names the block and the relaxation,
+`<blockId>:<relaxation>`; entries are separated by commas and/or whitespace.
+
+Android, in the `<application>` element of `AndroidManifest.xml`:
+
+```xml
+<meta-data android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS"
+           android:value="default-tls:allowUnsigned, demo:allowServerGeneratedKey"/>
+```
+
+iOS, in `Info.plist` — an array of strings, or one string in the same form
+(for example `$(PINVAULT_ACCEPT_FILE_RELAXATIONS)` from a build setting):
+
+```xml
+<key>PinVaultAcceptFileRelaxations</key>
+<array>
+  <string>default-tls:allowUnsigned</string>
+  <string>demo:allowServerGeneratedKey</string>
+</array>
+```
+
+Expo: the plugin option `"acceptFileRelaxations": ["default-tls:allowUnsigned"]`
+writes both.
+
+The check reads only the file and the acknowledgement, never the JS config:
+
+- every relaxation of every block the file declares needs its entry, optional
+  blocks and blocks JS does not start included;
+- an entry that names a block the file does not declare, or a relaxation that
+  block does not have, is refused (a production build with a leftover
+  development entry does not start), and so is a malformed entry;
+- entries with no native file shipped are refused (the file fell out of the build);
+- Android: the value must be text. A value the build tools read as a number or a
+  boolean (`"1"`, `"true"`) is refused, not ignored.
+
+A release build is refused with `E_INVALID_CONFIG`; the message lists every
+problem and, for a missing entry, the exact line to add with all the entries
+the file needs. It is also written to the native log, in case the app swallows
+the rejected promise. A debug build refuses nothing and logs one warning line
+per start, `PinVault: a release build of this app would refuse to start: …`,
+which also names the JS values a release build would refuse (a custom endpoint
+or label the file does not give, a vault file whose entry has no `endpoint`):
+run the debug build once before shipping. The start log line that names the
+file and its SHA-256 also lists the acknowledged entries. Apps without a native
+file that opted out (below) are unchanged.
+
 When the file is there:
 
 - every Config API of the JS config must be declared in it (a bundle cannot add
@@ -334,7 +417,8 @@ When the file is there:
   JS are refused unless the file allows them for that block; a release build
   of the native libraries (2.4.2+) refuses the first two unless the block also
   says `allowRelaxationsInRelease()`, which the bridge adds only where the file
-  allows the relaxation;
+  allows the relaxation — and, from 2.14.0, only after the app acknowledged it
+  natively ([above](#relaxations-in-the-file-need-a-native-acknowledgement));
 - a block's `url`, `enrollmentUrl`, `renewalUrl`, `tokenHosts` and
   `clientCertHosts` are fixed where the file gives them (where the block talks to, and who gets its token and identity),
   and `attestation: true` / `proofOfPossession: true` there cannot be turned off from JS;
@@ -374,10 +458,13 @@ When the file is there:
   file declares more than one Config API:** a file without its own
   `signaturePublicKey` is checked with the signing keys of the block
   `configApi` names, so a release build takes a JS value only if it is
-  `default` (what an absent value means) — name the block in the entry. The
-  bundle still decides `storage` and `updateWithPins`, and `endpoint`,
-  `accessPolicy` (and `configApi` within those limits) unless the entry gives
-  them; it can shorten `maxOfflineAge`
+  `default` (what an absent value means) — name the block in the entry.
+  **`endpoint` too (2.14.0):** in a release build the entry must give it (it
+  decides which server file is stored under the entry's key, encryption and
+  screen lock); an entry without one is refused when JS sends that file. The
+  bundle still decides `storage` and `updateWithPins`, and `accessPolicy` (and
+  `configApi` within those limits) unless the entry gives them, and in a debug
+  build `endpoint` too; it can shorten `maxOfflineAge`
   and turn `wipeWhenStale` on.
 
 `start` answers `nativeSecurityApplied: true` when the file was applied.
@@ -536,6 +623,15 @@ PinVault.addConnectionListener((e) => {
 Every string the bridge hands back (reasons, messages, `lastError`) has the
 tokens it holds replaced by `***`.
 
+The `label` argument of `enrollForResult`, `isEnrolled`, `isEnrollmentPending`,
+`enrollmentVerificationCode`, `enrolledClientCN`, `enrolledClientNotAfter`,
+`unenroll` and `identityKeySecurityLevel` picks the stored identity the call
+reads, enrolls or deletes (2.14.0). In every build it is 1–128 printable ASCII
+and does not start with `host_` (host identities are stored under that prefix).
+In a release build with a native security file it is left out (the default
+block's) or the label of a block the file declares — its `clientCertLabel`,
+else `default`. Another label is refused with `E_INVALID_ARGUMENT`.
+
 ## Vault content
 
 - `fetchFile` results never carry the content (`{ type: 'updated', key, version }`);
@@ -626,6 +722,18 @@ local path needs a React Native whose `spm_dependency` takes one (0.87 does,
 0.81 takes git URLs only); apps on 0.81 use the git tag, as every app outside the repository does.
 
 ## Known limits
+
+- `enrollForResult(token, label)` with another block's label stores the
+  identity under that label but still enrolls through the default block's
+  enrollment endpoint and CA pins (the library's behaviour).
+- The relaxation acknowledgement is a manifest value, so a dependency's manifest
+  could add one when the app wrote none. The start log line lists the
+  acknowledged entries; the Expo plugin removes such a line when
+  `acceptFileRelaxations` is not set. A bare app can add the same line itself:
+  `<meta-data android:name="io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS" tools:node="remove"/>`
+  (with `xmlns:tools="http://schemas.android.com/tools"` on `<manifest>`).
+- An endpoint with a query string cannot be written in the native file; in a
+  release build such a value from JS is refused.
 
 - Android 9 **emulator** images: their software keymaster (`keymaster@3.0`)
   crashes while attesting a key made with `requireUnlockedDevice` (SIGSEGV in

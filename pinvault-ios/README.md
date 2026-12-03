@@ -86,7 +86,12 @@ relaxes (`allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`)
 starts in a release build only when the code names it:
 `SecurityFileOptions(acceptFileRelaxationsInRelease: ["block-id"])` — "release"
 means the library was compiled without `DEBUG`. A token that arrives by QR code
-or link goes through `EnrollmentLink.parse(text)`. Details and the Android
+or link goes through `EnrollmentLink.parse(text)`. From 2.14.0 a block may also
+give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+`vaultReportEndpoint` (paths under the block's `url`: no leading `/`, only
+`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment) and `clientCertLabel`
+(1–128 printable ASCII, not starting with `host_`); a start from the file
+applies them, and left out the library defaults apply. Details and the Android
 counterpart: the repository [README](../README.md#or-start-from-a-file).
 
 ### Your own URLSession configuration
