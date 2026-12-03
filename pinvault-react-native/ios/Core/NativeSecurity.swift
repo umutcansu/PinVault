@@ -10,7 +10,8 @@
 //                      "allowServerGeneratedKey", "url", "attestation", "tokenHosts", "proofOfPossession",
 //                      "clientCertHosts",
 //                      "enrollmentUrl", "renewalUrl", "healthEndpoint", "maxClientCertLifetimeDays",
-//                      "wantPinsFor", "optional" }],
+//                      "wantPinsFor", "optional", "configEndpoint", "enrollmentEndpoint",
+//                      "clientCertEndpoint", "vaultReportEndpoint", "clientCertLabel" }],
 //     "staticPins": { "pins": [...], "version": 1 },
 //     "ios": { "resolve": { "<host>": "<address>" } },
 //     "require": { "requireUnlockedDevice", "requireUnlockedDeviceAllowFallback", "requireHardwareBackedKeys",
@@ -70,6 +71,17 @@
 // the FILE's string, never JS's copy, and JS values are compared with it byte
 // for byte (`BridgeText`). Config API blocks are registered in the file's order.
 //
+// 2.14.0: a block's `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+// `vaultReportEndpoint`, `clientCertLabel` (and `healthEndpoint`, which already worked
+// this way) are the file's: the effective value is the file's, else the library's
+// default; JS may repeat it byte for byte, any other value is refused — in every
+// build where the file gives it, in a release build also where the file is silent.
+// A changed bundle could otherwise retarget where the enrollment token is posted, or
+// make one block present another block's identity. In a release build a vault entry
+// must give its `endpoint` (JS would otherwise choose which server file is stored
+// under the entry's settings), and the `label` argument of the enrollment methods
+// must be the effective label of a declared block (``LabelPolicy``).
+//
 // Without it, a release build refuses a config with Config APIs or static
 // pins — the trust anchors would come from JS alone — unless the app's
 // Info.plist says `PinVaultAllowNoNativeSecurityFile` = YES; the three
@@ -116,6 +128,16 @@ public struct NativeSecurity {
         /// `require.managedTrustRoots`, where the missing block's hosts would be
         /// trusted through the roots instead of their pins.
         var optional = false
+        /// 2.14.0: the block's request paths and identity label, the file's in every build where
+        /// it gives them (``ConfigParser`` holds JS to them; nil = the library's default).
+        var configEndpoint: String? = nil
+        var enrollmentEndpoint: String? = nil
+        var clientCertEndpoint: String? = nil
+        var vaultReportEndpoint: String? = nil
+        var clientCertLabel: String? = nil
+
+        /// The label the block's identity is stored under: the file's, else the library's default.
+        var effectiveClientCertLabel: String { clientCertLabel ?? PinVaultConfig.defaultCertLabel }
     }
 
     /// The `require` section: protections JS cannot switch off.
@@ -270,7 +292,13 @@ public struct NativeSecurity {
                     healthEndpoint: try ConfigParser.relEndpoint(b, "healthEndpoint", maxLength: 512),
                     maxClientCertLifetimeDays: try b.int("maxClientCertLifetimeDays", min: 1, max: ConfigApiBlock.defaultMaxClientCertLifetimeDays),
                     wantPinsFor: try b.stringList("wantPinsFor", maxItems: 256, maxLength: 255),
-                    optional: try b.bool("optional") == true
+                    optional: try b.bool("optional") == true,
+                    // The library already held these to the file's stricter path and label rules.
+                    configEndpoint: try ConfigParser.relEndpoint(b, "configEndpoint", maxLength: 512),
+                    enrollmentEndpoint: try ConfigParser.relEndpoint(b, "enrollmentEndpoint", maxLength: 512),
+                    clientCertEndpoint: try ConfigParser.relEndpoint(b, "clientCertEndpoint", maxLength: 512),
+                    vaultReportEndpoint: try ConfigParser.relEndpoint(b, "vaultReportEndpoint", maxLength: 512),
+                    clientCertLabel: try b.string("clientCertLabel", maxLength: LabelPolicy.maxLength)
                 )
                 try b.finish()
             }
@@ -507,6 +535,40 @@ enum SecurityPolicy {
     }
 }
 
+// MARK: the `label` argument of the enrollment methods (2.14.0)
+
+/// The `label` argument of enroll / unenroll / isEnrolled / isEnrollmentPending / the
+/// verification code / the enrolled CN and not-after / the identity key's level used to reach the
+/// library unchecked: a bundle could name a host identity's store entry (`host_<name>`) or, in a
+/// release build, enroll or wipe under a label no declared block uses. A pure rule, called by every
+/// label-taking method of the entry point (the Swift twin of `LabelPolicy` in NativeSecurity.kt).
+public enum LabelPolicy {
+    /// The longest label, the same bound as the file's `clientCertLabel`.
+    public static let maxLength = 128
+
+    /// Nil when `label` may go to the library, else why not (the method rejects with its usual
+    /// invalid-argument error). Absent is always fine (the library's default block). In every
+    /// build: 1–128 printable ASCII bytes, not starting with `host_`. In a release build with a
+    /// native file: the effective label (the file's `clientCertLabel`, else `default`) of a block
+    /// the file declares. Scanned and compared on the bytes: JS text is not the file.
+    public static func problem(_ label: String?, native: NativeSecurity?, release: Bool) -> String? {
+        guard let label else { return nil }
+        let bytes = Array(label.utf8)
+        if bytes.isEmpty || bytes.count > maxLength || !bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) {
+            return "label: must be 1 to \(maxLength) printable ASCII characters"
+        }
+        if BridgeText.hasPrefix(label, "host_") {
+            return "label: must not start with 'host_' (host identities are stored under that prefix)"
+        }
+        guard release, let native else { return nil }
+        let labels = native.blockIds.compactMap { native.declared($0)?.block.effectiveClientCertLabel }
+        if labels.contains(where: { BridgeText.same($0, label) }) { return nil }
+        let known = labels.reduce(into: [String]()) { list, l in if !list.contains(where: { BridgeText.same($0, l) }) { list.append(l) } }
+        return "label: '\(label)' is not the clientCertLabel of a Config API the app's native security file (\(native.source)) "
+            + "declares (\(known.map { "'\($0)'" }.joined(separator: ", "))); a release build takes labels only from there"
+    }
+}
+
 // MARK: relaxations the file states need a native acknowledgement (2.14.0)
 
 /// A development file shipped by mistake (`allowUnsigned`, `allowUnpinnedConfigApi`,
@@ -622,11 +684,16 @@ public enum FileRelaxations {
 
     public static func judge(native: NativeSecurity?, raw: Any?, release: Bool) -> Verdict {
         let problems = problems(native: native, raw: raw)
-        let text = problems.joined(separator: " ")
         return Verdict(
             problems: problems,
-            refusal: release && !problems.isEmpty ? refusalPrefix + text : nil,
-            debugWarning: !release && !problems.isEmpty ? "PinVault: a release build of this app would refuse to start: " + text : nil
+            refusal: release && !problems.isEmpty ? refusalPrefix + problems.joined(separator: " ") : nil,
+            debugWarning: release ? nil : debugWarning(problems)
         )
+    }
+
+    /// The debug build's one warning line for `problems` (the relaxations', and from 2.14.0 the JS
+    /// values a release build takes only from the file); nil when there are none.
+    public static func debugWarning(_ problems: [String]) -> String? {
+        problems.isEmpty ? nil : "PinVault: a release build of this app would refuse to start: " + problems.joined(separator: " ")
     }
 }

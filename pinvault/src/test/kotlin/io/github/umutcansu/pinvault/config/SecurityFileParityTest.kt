@@ -83,6 +83,11 @@ class SecurityFileParityTest {
                     add("enrollmentUrl", nullable(b.enrollmentUrl))
                     add("renewalUrl", nullable(b.renewalUrl))
                     addProperty("healthEndpoint", b.healthEndpoint)
+                    addProperty("configEndpoint", b.configEndpoint)
+                    addProperty("enrollmentEndpoint", b.enrollmentEndpoint)
+                    addProperty("clientCertEndpoint", b.clientCertEndpoint)
+                    addProperty("vaultReportEndpoint", b.vaultReportEndpoint)
+                    addProperty("clientCertLabel", b.clientCertLabel)
                     add("tokenHosts", strings(b.tokenHosts))
                     add("clientCertHosts", strings(b.clientCertHosts.map(::hostPort)))
                     addProperty("maxClientCertLifetimeDays", b.maxClientCertLifetimeDays)
@@ -201,6 +206,11 @@ class SecurityFileParityTest {
             "enrollmentUrl" to "https://config.example.com:8091/",
             "renewalUrl" to "https://config.example.com:8093/",
             "healthEndpoint" to "health",
+            "configEndpoint" to "pinning/v2/config",
+            "enrollmentEndpoint" to "pinning/v2/enroll",
+            "clientCertEndpoint" to "pinning/v2/certs",
+            "vaultReportEndpoint" to "pinning/v2/vault-report",
+            "clientCertLabel" to "acme",
             "maxClientCertLifetimeDays" to 90,
             "wantPinsFor" to listOf("api.example.com"),
             "optional" to false,

@@ -104,7 +104,7 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
                         listener = connectionListener,
                         // Logged once per start with its digest (review 2026-12-02, R9): an AAR can ship the
                         // asset when the app does not, and the digest is how a build pipeline checks it.
-                        native = NativeSecurity.load(app)?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
+                        native = NativeSecurity.load(app).also { remember(it) }?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
                         release = NativeSecurity.isReleaseBuild(app),
                         noFileAllowed = NativeSecurity.noFileAllowed(app),
                         acknowledged = acknowledged,
@@ -248,6 +248,7 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
 
     override fun enrollForResult(token: String, label: String?, promise: Promise) = run(promise) {
         if (token.isEmpty() || token.length > 4096) throw BridgeInputException("token: must be 1 to 4096 characters")
+        checkLabel(label)
         tokens.withTransientSecretSuspend(token) { mapper.enrollment(PinVault.enrollForResult(app, token, label)) }
     }
 
@@ -255,26 +256,30 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
 
     override fun checkPendingEnrollment(promise: Promise) = run(promise) { mapper.enrollment(PinVault.checkPendingEnrollment(app)) }
 
-    override fun isEnrolled(label: String?, promise: Promise) = run(promise) { PinVault.isEnrolled(app, label) }
+    override fun isEnrolled(label: String?, promise: Promise) = run(promise) { checkLabel(label); PinVault.isEnrolled(app, label) }
 
-    override fun isEnrollmentPending(label: String?, promise: Promise) = run(promise) { PinVault.isEnrollmentPending(app, label) }
+    override fun isEnrollmentPending(label: String?, promise: Promise) = run(promise) { checkLabel(label); PinVault.isEnrollmentPending(app, label) }
 
     override fun enrollmentVerificationCode(label: String?, promise: Promise) = run(promise) {
+        checkLabel(label)
         PinVault.enrollmentVerificationCode(app, label)
     }
 
-    override fun enrolledClientCN(label: String?, promise: Promise) = run(promise) { PinVault.enrolledClientCN(app, label) }
+    override fun enrolledClientCN(label: String?, promise: Promise) = run(promise) { checkLabel(label); PinVault.enrolledClientCN(app, label) }
 
     override fun enrolledClientNotAfter(label: String?, promise: Promise) = run(promise) {
+        checkLabel(label)
         PinVault.enrolledClientNotAfter(app, label)
     }
 
     override fun unenroll(label: String?, wipeVaultFiles: Boolean, promise: Promise) = run(promise) {
+        checkLabel(label)
         if (wipeVaultFiles) PinVault.unenroll(app, label, true) else PinVault.unenroll(app, label)
         null
     }
 
     override fun identityKeySecurityLevel(label: String?, promise: Promise) = run(promise) {
+        checkLabel(label)
         PinVault.identityKeySecurityLevel(label)?.name
     }
 
@@ -352,6 +357,22 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
         guard?.answer(requestId, allowed)
     }
 
+    /**
+     * A `label` argument ([LabelPolicy]), checked against the native security file loaded at
+     * start — or loaded now when JS calls before `start` (enrollment before start is allowed).
+     */
+    private fun checkLabel(label: String?) {
+        if (label == null) return
+        val native = if (nativeKnown) nativeAtStart else NativeSecurity.load(app).also { remember(it) }
+        LabelPolicy.check(label, native, NativeSecurity.isReleaseBuild(app))
+    }
+
+    /** The asset never changes within a process: what one load found serves every later label check. */
+    private fun remember(native: NativeSecurity?) {
+        nativeAtStart = native
+        nativeKnown = true
+    }
+
     /** A vault file key: the library's rule (it names the stored copy's file). */
     private fun checkKey(key: String) {
         if (!VAULT_KEY.matches(key) || key.all { it == '.' }) {
@@ -382,6 +403,9 @@ class PinVaultModule(reactContext: ReactApplicationContext) : NativePinVaultSpec
         @Volatile private var current: PinVaultModule? = null
         @Volatile private var startedInProcess = false
         @Volatile private var guard: JsEnvironmentGuard? = null
+        /** The native security file as [start] (or the first label check) loaded it; [nativeKnown] says whether one ran. */
+        @Volatile private var nativeAtStart: NativeSecurity? = null
+        @Volatile private var nativeKnown = false
         private val startLock = Mutex()
         private val tokens = VaultTokenStore()
 

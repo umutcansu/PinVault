@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import io.github.umutcansu.pinvault.internal.BridgeSecurityFile
 import io.github.umutcansu.pinvault.model.CertificateConfig
 import io.github.umutcansu.pinvault.model.HostPin
+import io.github.umutcansu.pinvault.model.PinVaultConfig
 import io.github.umutcansu.pinvault.model.UserAuth
 import io.github.umutcansu.pinvault.model.VaultFileAccessPolicy
 import io.github.umutcansu.pinvault.model.VaultFileEncryption
@@ -29,7 +30,8 @@ import java.io.IOException
  *     "url": "https://config.example.com/", "attestation": true,
  *     "tokenHosts": ["api.example.com"], "proofOfPossession": true, "clientCertHosts": ["api.example.com:443"],
  *     "enrollmentUrl": "https://enroll.example.com/", "renewalUrl": "https://renew.example.com/",
- *     "healthEndpoint": "health", "maxClientCertLifetimeDays": 90, "wantPinsFor": ["api.example.com"], "optional": false,
+ *     "healthEndpoint": "health", "configEndpoint": "api/v1/certificate-config", "clientCertLabel": "default",
+ *     "maxClientCertLifetimeDays": 90, "wantPinsFor": ["api.example.com"], "optional": false,
  *     "allowUnsigned": false, "allowUnpinnedConfigApi": false, "allowServerGeneratedKey": false
  *   }],
  *   "staticPins": { "pins": [ … ], "version": 1 },
@@ -80,8 +82,14 @@ import java.io.IOException
  *   config (review 2026-11-14): a bundle that left one out would drop its pins,
  *   attestation and token rules. A block marked `"optional": true` may be left
  *   out, except where the file turns managed trust roots on.
+ * - a block's `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+ *   `vaultReportEndpoint` and `clientCertLabel` (2.14.0) are fixed where the
+ *   file gives them; in a release build they are the file's or the library's
+ *   default, and JS may only repeat that value. A vault entry must give
+ *   `endpoint` in a release build. The `label` argument of the enrollment
+ *   methods names a block the file declares ([LabelPolicy]);
  * - in a release build (2.10.0): a block's `healthEndpoint` is the file's (or
- *   the default), `maxClientCertLifetimeDays` from JS may only be lower than
+ *   the default; JS may repeat it), `maxClientCertLifetimeDays` from JS may only be lower than
  *   the file's (825 days when it names none), `expiredConfigGrace` is at most
  *   the file's `expiredConfigGraceSeconds` (0 when it names none),
  *   `managedTrustRoots` (it widens trust) comes from the file only, and React
@@ -196,6 +204,18 @@ internal class NativeSecurity(
          * (a pin removed for a leaked key would stay until the old config expires).
          */
         val healthEndpoint: String? = null,
+        /**
+         * 2.14.0: the block's paths under its URL and its client certificate label.
+         * Where the enrollment token is posted, which config path is fetched and
+         * which stored identity the block presents are the file's in a release
+         * build ([ConfigParser.fromFile]): null = the library's default, and a JS
+         * value is accepted only when it equals that.
+         */
+        val configEndpoint: String? = null,
+        val enrollmentEndpoint: String? = null,
+        val clientCertEndpoint: String? = null,
+        val vaultReportEndpoint: String? = null,
+        val clientCertLabel: String? = null,
         /** The longest issued client certificate the block accepts; a release build lets JS lower it only. */
         val maxClientCertLifetimeDays: Int? = null,
         /**
@@ -324,6 +344,12 @@ internal class NativeSecurity(
                         enrollmentUrl = httpsOnly(b, "enrollmentUrl"),
                         renewalUrl = httpsOnly(b, "renewalUrl"),
                         healthEndpoint = ConfigParser.relEndpoint(b, "healthEndpoint", 512),
+                        // Judged by the library's reader already (BridgeSecurityFile.fileProblem): paths, label rule.
+                        configEndpoint = b.string("configEndpoint", 512),
+                        enrollmentEndpoint = b.string("enrollmentEndpoint", 512),
+                        clientCertEndpoint = b.string("clientCertEndpoint", 512),
+                        vaultReportEndpoint = b.string("vaultReportEndpoint", 512),
+                        clientCertLabel = b.string("clientCertLabel", LabelPolicy.MAX_CHARS),
                         // The library's cap (its reader refuses more already).
                         maxClientCertLifetimeDays = b.int("maxClientCertLifetimeDays", 1, 825),
                         wantPinsFor = b.stringList("wantPinsFor", 256, 255),
@@ -648,6 +674,45 @@ internal object FileRelaxations {
                 "(meta-data ${NativeSecurity.ACCEPT_RELAXATIONS_META_DATA}) do not agree: $text", null)
         } else {
             Verdict(problems, null, "PinVault: a release build of this app would refuse to start: $text")
+        }
+    }
+}
+
+/**
+ * The `label` argument of the enrollment methods (enroll, unenroll, isEnrolled,
+ * isEnrollmentPending, the verification code, the enrolled CN / not-after, the
+ * identity key's security level), 2.14.0. The label decides which stored
+ * identity a call reads, enrolls or deletes: before this it went to the library
+ * unchecked, so a changed bundle could unenroll another block's identity or
+ * name a host identity's entry (`host_<hostname>`).
+ *
+ * In every build a label is 1-128 printable ASCII and does not start with
+ * `host_`; in a release build with a native file it is absent (the default
+ * block's) or the effective label of a block the file declares (its
+ * `clientCertLabel`, else `default`) — JS cannot change a block's label there
+ * ([ConfigParser]), so these are the only labels the app's identities live
+ * under. Shared cases: `parity/bridge-file-values.json` (`labelArgument`).
+ */
+internal object LabelPolicy {
+
+    const val MAX_CHARS = 128
+    const val HOST_PREFIX = "host_"
+
+    /** Throws [BridgeInputException] (the methods' invalid-argument error) when [label] is refused. */
+    fun check(label: String?, native: NativeSecurity?, release: Boolean) {
+        if (label == null) return
+        if (label.isEmpty() || label.length > MAX_CHARS || label.any { it.code !in 0x20..0x7e }) {
+            throw BridgeInputException("label: must be 1 to $MAX_CHARS printable ASCII characters")
+        }
+        if (label.startsWith(HOST_PREFIX)) {
+            throw BridgeInputException("label: must not start with '$HOST_PREFIX' (host identities are stored under that prefix)")
+        }
+        if (release && native != null) {
+            val labels = native.blocks.values.map { it.clientCertLabel ?: PinVaultConfig.DEFAULT_CERT_LABEL }.distinct()
+            if (label !in labels) {
+                throw BridgeInputException("label: '$label' is not the client certificate label of a Config API the app's native " +
+                    "security file (${native.source}) declares (${labels.joinToString { "'$it'" }}); a release build takes labels only from there")
+            }
         }
     }
 }

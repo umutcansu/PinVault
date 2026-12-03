@@ -71,12 +71,13 @@ class ReleaseFieldRulesTest {
         refused("""{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","userAuth":"NONE"}]}""", file(), "vaultFiles section")
         // A debug build, and a release build with the file's declaration, are fine.
         parse("""{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}""", file(), release = false)
-        parse("""{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}""", file(top = ""","vaultFiles":[{"key":"doc"}]"""))
+        parse("""{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}""", file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]"""))
     }
 
     // Review 2026-11-14 (K1): a bare entry used to leave the three fields to the bundle.
     @Test fun `a vault field the native entry leaves out is the library default in a release build, never JS's`() {
-        val bare = file(top = ""","vaultFiles":[{"key":"doc"}]""")
+        // Bare but for the endpoint, which a release build requires (2.14.0).
+        val bare = file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]""")
         fun doc(extra: String) = """{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"$extra}]}"""
         refused(doc(""","signaturePublicKey":"$key""""), bare, "vaultFiles[0].signaturePublicKey", "does not give signaturePublicKey", "only from there")
         refused(doc(""","encryption":"PLAIN""""), bare, "vaultFiles[0].encryption", "does not give encryption", "only from there")
@@ -88,12 +89,12 @@ class ReleaseFieldRulesTest {
         assertEquals(io.github.umutcansu.pinvault.model.VaultFileEncryption.PLAIN, vault.encryption)
         assertEquals(io.github.umutcansu.pinvault.model.UserAuth.NONE, vault.userAuth)
         // What the entry gives is the value; JS may repeat it.
-        val full = file(top = ""","vaultFiles":[{"key":"doc","signaturePublicKey":"$key","encryption":"USER_AUTH","userAuth":"REQUIRED"}]""")
+        val full = file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","signaturePublicKey":"$key","encryption":"USER_AUTH","userAuth":"REQUIRED"}]""")
         val locked = parse(doc(""","encryption":"USER_AUTH""""), full).config.vaultFiles.getValue("doc")
         assertEquals(key, locked.signaturePublicKey)
         assertEquals(io.github.umutcansu.pinvault.model.UserAuth.REQUIRED, locked.userAuth)
         // An entry that gives one field leaves the other two at the default, not to JS.
-        val keyOnly = file(top = ""","vaultFiles":[{"key":"doc","signaturePublicKey":"$key"}]""")
+        val keyOnly = file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","signaturePublicKey":"$key"}]""")
         refused(doc(""","userAuth":"IF_SCREEN_LOCK""""), keyOnly, "does not give userAuth")
         // A debug build, and a release build without a native file, take them from JS as before.
         val debug = parse(doc(""","encryption":"USER_AUTH","userAuth":"REQUIRED""""), bare, release = false).config.vaultFiles.getValue("doc")
@@ -121,9 +122,14 @@ class ReleaseFieldRulesTest {
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message!!.contains("native value is fixed"))
         }
-        // An entry that does not give them leaves them to JS, as before.
+        // An entry that does not give configApi or accessPolicy leaves them to JS, as before.
+        val pathOnly = file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]""")
+        assertEquals(io.github.umutcansu.pinvault.model.VaultFileAccessPolicy.TOKEN,
+            parse(doc(""","accessPolicy":"TOKEN""""), pathOnly).config.vaultFiles.getValue("doc").accessPolicy)
+        // The endpoint (2.14.0): a release build takes it from the entry only; a debug build from JS as before.
         val bare = file(top = ""","vaultFiles":[{"key":"doc"}]""")
-        assertEquals("elsewhere/doc", parse(doc(""","endpoint":"elsewhere/doc","accessPolicy":"TOKEN""""), bare).config.vaultFiles.getValue("doc").endpoint)
+        refused(doc(""","endpoint":"elsewhere/doc","accessPolicy":"TOKEN""""), bare, "vaultFiles[0].endpoint", "does not give endpoint", "'doc'")
+        assertEquals("elsewhere/doc", parse(doc(""","endpoint":"elsewhere/doc""""), bare, release = false).config.vaultFiles.getValue("doc").endpoint)
         refused(doc(""), bare, "vaultFiles[0].endpoint", "required")
         // The file's endpoint follows the endpoint rule too.
         try {
@@ -142,14 +148,14 @@ class ReleaseFieldRulesTest {
             NativeSecurity.parse("""{"configApis":[{$block}$second],"vaultFiles":[$vault]}""", "assets/pinvault_security.json")
         val both = """$api},{"id":"second","url":"https://h2.example/"}]"""
         fun doc(fields: String) = """{$both,"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"$fields}]}"""
-        val bare = two("""{"key":"doc"}""")
+        val bare = two("""{"key":"doc","endpoint":"api/v1/vault/doc"}""")
         refused(doc(""","configApi":"second""""), bare,
             "vaultFiles[0].configApi", "declares more than one Config API", "does not give configApi", "only from there", "vaultFiles entry")
         // The default block (what an absent value resolves to) cannot select another block.
         assertEquals("default", parse(doc(""","configApi":"default""""), bare).config.vaultFiles.getValue("doc").configApiId)
         assertEquals("default", parse(doc(""), bare).config.vaultFiles.getValue("doc").configApiId)
         // An entry that gives configApi keeps today's rule: the entry wins, another JS value is refused.
-        val fixed = two("""{"key":"doc","configApi":"second"}""")
+        val fixed = two("""{"key":"doc","endpoint":"api/v1/vault/doc","configApi":"second"}""")
         assertEquals("second", parse(doc(""), fixed).config.vaultFiles.getValue("doc").configApiId)
         assertEquals("second", parse(doc(""","configApi":"second""""), fixed).config.vaultFiles.getValue("doc").configApiId)
         refused(doc(""","configApi":"default""""), fixed, "vaultFiles[0].configApi", "native value is fixed")
@@ -157,7 +163,7 @@ class ReleaseFieldRulesTest {
         assertEquals("second", parse(doc(""","configApi":"second""""), bare, release = false).config.vaultFiles.getValue("doc").configApiId)
         // One native block: JS can only name that block, whatever its id.
         val mainBlock = block.replace(""""id":"default"""", """"id":"main"""")
-        val one = NativeSecurity.parse("""{"configApis":[{$mainBlock}],"vaultFiles":[{"key":"doc"}]}""", "assets/pinvault_security.json")
+        val one = NativeSecurity.parse("""{"configApis":[{$mainBlock}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}""", "assets/pinvault_security.json")
         val js = """{"configApis":[{"id":"main","url":"https://h.example:8081/"}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","configApi":"main"}]}"""
         assertEquals("main", parse(js, one).config.vaultFiles.getValue("doc").configApiId)
     }
@@ -213,7 +219,7 @@ class ReleaseFieldRulesTest {
     }
 
     @Test fun `the file can make a vault file wipe its stale copy`() {
-        val wipes = file(top = ""","vaultFiles":[{"key":"doc","wipeWhenStale":true}]""")
+        val wipes = file(top = ""","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","wipeWhenStale":true}]""")
         val vault = parse("""{$api}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","maxOfflineAge":{"amount":1,"unit":"DAYS"}}]}""", wipes)
             .config.vaultFiles.getValue("doc")
         assertTrue(vault.wipeWhenStale)

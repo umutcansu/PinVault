@@ -219,24 +219,24 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             }
             "enrollForResult" -> run(result) {
                 val token = call.argument<String>("token") ?: throw BridgeInputException("token: required")
-                val label = call.argument<String?>("label")
+                val label = checkedLabel(call.argument<String?>("label"))
                 if (token.isEmpty() || token.length > 4096) throw BridgeInputException("token: must be 1 to 4096 characters")
                 tokens.withTransientSecretSuspend(token) { mapper.enrollment(PinVault.enrollForResult(context, token, label)) }
             }
             "autoEnrollForResult" -> run(result) { mapper.enrollment(PinVault.autoEnrollForResult(context)) }
             "checkPendingEnrollment" -> run(result) { mapper.enrollment(PinVault.checkPendingEnrollment(context)) }
-            "isEnrolled" -> run(result) { PinVault.isEnrolled(context, call.arguments as? String) }
-            "isEnrollmentPending" -> run(result) { PinVault.isEnrollmentPending(context, call.arguments as? String) }
-            "enrollmentVerificationCode" -> run(result) { PinVault.enrollmentVerificationCode(context, call.arguments as? String) }
-            "enrolledClientCN" -> run(result) { PinVault.enrolledClientCN(context, call.arguments as? String) }
-            "enrolledClientNotAfter" -> run(result) { PinVault.enrolledClientNotAfter(context, call.arguments as? String) }
+            "isEnrolled" -> run(result) { PinVault.isEnrolled(context, checkedLabel(call.arguments as? String)) }
+            "isEnrollmentPending" -> run(result) { PinVault.isEnrollmentPending(context, checkedLabel(call.arguments as? String)) }
+            "enrollmentVerificationCode" -> run(result) { PinVault.enrollmentVerificationCode(context, checkedLabel(call.arguments as? String)) }
+            "enrolledClientCN" -> run(result) { PinVault.enrolledClientCN(context, checkedLabel(call.arguments as? String)) }
+            "enrolledClientNotAfter" -> run(result) { PinVault.enrolledClientNotAfter(context, checkedLabel(call.arguments as? String)) }
             "unenroll" -> run(result) {
-                val label = call.argument<String?>("label")
+                val label = checkedLabel(call.argument<String?>("label"))
                 val wipe = call.argument<Boolean>("wipeVaultFiles") == true
                 if (wipe) PinVault.unenroll(context, label, true) else PinVault.unenroll(context, label)
                 null
             }
-            "identityKeySecurityLevel" -> run(result) { PinVault.identityKeySecurityLevel(call.arguments as? String)?.name }
+            "identityKeySecurityLevel" -> run(result) { PinVault.identityKeySecurityLevel(checkedLabel(call.arguments as? String))?.name }
 
             // ── Vault files ─────────────────────────────────────────────────
             "setVaultToken" -> run(result) {
@@ -335,7 +335,7 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                         listener = connectionListener,
                         // Logged once per start with its digest (review 2026-12-02, R9): an AAR can ship the
                         // asset when the app does not, and the digest is how a build pipeline checks it.
-                        native = NativeSecurity.load(context)?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
+                        native = NativeSecurity.load(context).also { remember(it) }?.also { android.util.Log.i("PinVault", it.startLogLine(acknowledged)) },
                         release = NativeSecurity.isReleaseBuild(context),
                         noFileAllowed = NativeSecurity.noFileAllowed(context),
                         acknowledged = acknowledged,
@@ -584,6 +584,24 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         })
     }
 
+    /**
+     * A `label` argument ([LabelPolicy]), checked against the native security file loaded at
+     * start — or loaded now when Dart calls before `start` (enrollment before start is allowed).
+     * Returns [label] for the library call.
+     */
+    private fun checkedLabel(label: String?): String? {
+        if (label == null) return null
+        val native = if (nativeKnown) nativeAtStart else NativeSecurity.load(context).also { remember(it) }
+        LabelPolicy.check(label, native, NativeSecurity.isReleaseBuild(context))
+        return label
+    }
+
+    /** The asset never changes within a process: what one load found serves every later label check. */
+    private fun remember(native: NativeSecurity?) {
+        nativeAtStart = native
+        nativeKnown = true
+    }
+
     private fun checkKey(key: String) {
         if (!VAULT_KEY.matches(key) || key.all { it == '.' }) {
             throw BridgeInputException("key: must match [A-Za-z0-9._-]{1,64} and not be only dots")
@@ -604,6 +622,9 @@ class PinVaultFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         /** Process-wide: the library is a process singleton, a hot reload makes a new plugin. */
         @Volatile private var startedInProcess = false
         @Volatile private var guard: DartEnvironmentGuard? = null
+        /** The native security file as `start` (or the first label check) loaded it; [nativeKnown] says whether one ran. */
+        @Volatile private var nativeAtStart: NativeSecurity? = null
+        @Volatile private var nativeKnown = false
         private val startLock = Mutex()
         private val tokens = VaultTokenStore()
 

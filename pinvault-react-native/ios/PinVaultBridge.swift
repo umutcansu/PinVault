@@ -22,6 +22,9 @@ public final class PinVaultBridge: NSObject {
     private static let startQueue = StartQueue()
     private static var rnMaxResponseBytes = ReactNetworking.defaultMaxResponseBytes
     private static var buildKindLogged = false
+    /// The native security file the label rule judges against: the one the last start loaded, or
+    /// loaded on demand by a label-taking method called before start (the bundle's file never changes).
+    private static var labelFile: (loaded: Bool, native: NativeSecurity?) = (false, nil)
 
     private let mapper = ResultMapper(tokens: PinVaultBridge.tokens)
 
@@ -107,6 +110,24 @@ public final class PinVaultBridge: NSObject {
         }
     }
 
+    /// The `label` argument of every enrollment method (``LabelPolicy``): a host identity's name
+    /// is never a label, and a release build with a native file takes only a label one of its
+    /// blocks uses. The file is read only when the release part needs it.
+    private static func checkLabel(_ label: String?) throws {
+        guard let label else { return }
+        let release = PinVaultReactNetworking.releaseBuild
+        var native: NativeSecurity?
+        if release && LabelPolicy.problem(label, native: nil, release: false) == nil {
+            if let cached = locked({ labelFile.loaded ? labelFile : nil }) {
+                native = cached.native
+            } else {
+                native = try NativeSecurity.load()
+                locked { labelFile = (true, native) }
+            }
+        }
+        if let problem = LabelPolicy.problem(label, native: native, release: release) { throw BridgeInputError(problem) }
+    }
+
     private static func checkToken(_ token: String?) throws {
         if let token, token.count > 4096 { throw BridgeInputError("token: longer than 4096 characters") }
     }
@@ -135,6 +156,7 @@ public final class PinVaultBridge: NSObject {
                     // PinVaultAcceptFileRelaxations), judged against the file in ConfigParser.parse.
                     let acknowledged = FileRelaxations.raw()
                     if let native { NSLog("PinVault: %@", native.startLogLine(acknowledged: acknowledged)) }
+                    Self.locked { Self.labelFile = (true, native) }
                     parsed = try ConfigParser.parse(
                         json, tokens: Self.tokens,
                         guardFactory: { timeout in
@@ -304,6 +326,7 @@ public final class PinVaultBridge: NSObject {
     @objc public func enrollForResult(_ token: String, label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
         run(resolve, reject) {
             if token.isEmpty || token.count > 4096 { throw BridgeInputError("token: must be 1 to 4096 characters") }
+            try Self.checkLabel(label)
             return await Self.tokens.withTransientSecret(token) {
                 self.mapper.enrollment(await Self.guarded([.enroll]) { await PinVault.shared.enrollForResult(token: token, label: label) })
             }
@@ -319,31 +342,31 @@ public final class PinVaultBridge: NSObject {
     }
 
     @objc public func isEnrolled(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.isEnrolled(label: label) }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.isEnrolled(label: label) }
     }
 
     @objc public func isEnrollmentPending(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.isEnrollmentPending(label: label) }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.isEnrollmentPending(label: label) }
     }
 
     @objc public func enrollmentVerificationCode(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.enrollmentVerificationCode(label: label) }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.enrollmentVerificationCode(label: label) }
     }
 
     @objc public func enrolledClientCN(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.enrolledClientCN(label: label) }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.enrolledClientCN(label: label) }
     }
 
     @objc public func enrolledClientNotAfter(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.enrolledClientNotAfter(label: label) }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.enrolledClientNotAfter(label: label) }
     }
 
     @objc public func unenroll(_ label: String?, wipeVaultFiles: Bool, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.unenroll(label: label, wipeVaultFiles: wipeVaultFiles); return nil }
+        run(resolve, reject) { try Self.checkLabel(label); PinVault.shared.unenroll(label: label, wipeVaultFiles: wipeVaultFiles); return nil }
     }
 
     @objc public func identityKeySecurityLevel(_ label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) { PinVault.shared.identityKeySecurityLevel(label: label)?.rawValue }
+        run(resolve, reject) { try Self.checkLabel(label); return PinVault.shared.identityKeySecurityLevel(label: label)?.rawValue }
     }
 
     // MARK: vault files

@@ -16,8 +16,16 @@ public struct ParsedConfig {
     /// True when a native security file was applied.
     public var nativeSecurityApplied = false
     /// Debug build only: what a release build of this app would refuse about the relaxations the
-    /// native security file states (``FileRelaxations/judge(native:raw:release:)``); nil = nothing.
+    /// native security file states (``FileRelaxations/judge(native:raw:release:)``) and, from 2.14.0,
+    /// the Dart values a release build takes only from the file (``ReleaseNotes``); nil = nothing.
     public var relaxationWarning: String? = nil
+}
+
+/// Debug build with a native file: the Dart values this parse let through that a release build
+/// would refuse (a custom endpoint or label the file does not give, a vault file whose entry lacks
+/// `endpoint`), told at parse time so the debug warning can list them.
+final class ReleaseNotes {
+    var items: [String] = []
 }
 
 public enum ConfigParser {
@@ -66,8 +74,9 @@ public enum ConfigParser {
         }
         var sentIds = Set<String>()
         var pending: [PendingConfigApi] = []
+        let notes = ReleaseNotes()
         for api in configApis ?? [] {
-            let block = try readConfigApi(api, native: native, release: release)
+            let block = try readConfigApi(api, native: native, release: release, notes: notes)
             sentIds.insert(block.id)
             pending.append(block)
         }
@@ -76,7 +85,7 @@ public enum ConfigParser {
         // [B, A] (review 2026-12-02); blocks the file does not declare (a debug build only) follow
         // in Dart's order.
         for block in orderedByFile(pending, native: native) { block.register(builder) }
-        for file in vaultFiles ?? [] { try addVaultFile(builder, file, tokens, native: native, release: release) }
+        for file in vaultFiles ?? [] { try addVaultFile(builder, file, tokens, native: native, release: release, notes: notes) }
         if let pins = try SecurityPolicy.staticPins(path: "config.staticPins", js: jsStaticPins, native: native) {
             builder.staticPins(pins)
         }
@@ -209,7 +218,7 @@ public enum ConfigParser {
         if let listener { builder.onConnectionEvent(listener) }
         var parsed = ParsedConfig(config: try builder.build(), guardTimeoutMs: guardTimeout)
         parsed.nativeSecurityApplied = native != nil
-        parsed.relaxationWarning = relaxations.debugWarning
+        parsed.relaxationWarning = release ? nil : FileRelaxations.debugWarning(relaxations.problems + notes.items)
         return parsed
     }
 
@@ -392,7 +401,7 @@ public enum ConfigParser {
         return block.id
     }
 
-    static func readConfigApi(_ b: Fields, native: NativeSecurity?, release: Bool) throws -> PendingConfigApi {
+    static func readConfigApi(_ b: Fields, native: NativeSecurity?, release: Bool, notes: ReleaseNotes? = nil) throws -> PendingConfigApi {
         let jsId = try b.requireString("id", maxLength: 128)
         guard let url = try httpsUrl(b, "url") else { throw BridgeInputError("\(b.path).url: required") }
         let bootstrapPins = try b.objectList("bootstrapPins", maxItems: maxPins)?.map(hostPin)
@@ -441,6 +450,57 @@ public enum ConfigParser {
             if !BridgeText.same(n, url) { throw fixed("url") }
             blockUrl = n
         }
+        // A value the file decides (2.14.0, `healthEndpoint` before): the effective value is the
+        // file's, else the library's default; Dart may repeat it byte for byte. Another Dart value is
+        // refused where the file gives one (every build) and, where the file is silent, in a
+        // release build (a debug build takes it and notes it for the warning). What reaches the
+        // library is the file's string, or nothing so the default applies — Dart's copy only in a
+        // debug build where the file is silent.
+        func fromFile(_ key: String, _ fileValue: String?, _ jsValue: String?, default def: String) throws -> String? {
+            guard nativeBlock != nil else { return jsValue }
+            guard let jsValue, !BridgeText.same(jsValue, fileValue ?? def) else { return fileValue ?? (release ? nil : jsValue) }
+            let source = native?.source ?? ""
+            // A custom label is where the device's identity is stored: dropping it from Dart would move
+            // the block to the default label and an enrolled device would look unenrolled.
+            let copy = key == "clientCertLabel"
+                ? "copy this exact value into that block (\"clientCertLabel\": \"\(jsValue)\"); do not just delete it from Dart: the block "
+                    + "would move to the '\(def)' label and an enrolled device would look unenrolled"
+                : "declare \(key) for Config API '\(id)' there"
+            if let fileValue {
+                throw BridgeInputError("\(b.path).\(key): differs from the app's native security file (\(source)), which gives "
+                    + "'\(fileValue)' for Config API '\(id)'; the native value is fixed")
+            }
+            if release {
+                throw BridgeInputError("\(b.path).\(key): a release build takes it only from the app's native security file "
+                    + "(\(source)) for Config API '\(id)'; " + copy)
+            }
+            notes?.items.append("\(b.path).\(key) '\(jsValue)' comes from Dart; a release build takes it only from the app's native "
+                + "security file (\(source)): " + copy + ".")
+            return jsValue
+        }
+        // The health check decides whether a new config stays: an answer that is not "ok" rolls it back.
+        let fixedHealthEndpoint = try fromFile("healthEndpoint", nativeBlock?.healthEndpoint, healthEndpoint,
+                                               default: PinVaultConfig.defaultHealthEndpoint)
+        // Which config path is fetched, where the enrollment token and renewal go, where vault
+        // reports go, and which stored identity the block presents.
+        let fixedConfigEndpoint = try fromFile("configEndpoint", nativeBlock?.configEndpoint, configEndpoint,
+                                               default: PinVaultConfig.defaultConfigEndpoint)
+        let fixedEnrollmentEndpoint = try fromFile("enrollmentEndpoint", nativeBlock?.enrollmentEndpoint, enrollmentEndpoint,
+                                                   default: PinVaultConfig.defaultEnrollmentEndpoint)
+        let fixedClientCertEndpoint = try fromFile("clientCertEndpoint", nativeBlock?.clientCertEndpoint, clientCertEndpoint,
+                                                   default: PinVaultConfig.defaultClientCertEndpoint)
+        let fixedVaultReportEndpoint = try fromFile("vaultReportEndpoint", nativeBlock?.vaultReportEndpoint, vaultReportEndpoint,
+                                                    default: PinVaultConfig.defaultVaultReportEndpoint)
+        let fixedClientCertLabel = try fromFile("clientCertLabel", nativeBlock?.clientCertLabel, clientCertLabel,
+                                                default: PinVaultConfig.defaultCertLabel)
+        // The longest identity the block accepts: Dart may lower it, a release build never raises it
+        // past the file's value (or the library's default, 825 days).
+        let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
+        if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
+            throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
+                + "(the app's native security file, \(native?.source ?? ""), may raise it)")
+        }
+        let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
         if nativeBlock?.attestation == true && jsAttestation == false {
             throw BridgeInputError("\(b.path).attestation: the app's native security file turns it on; Dart cannot turn it off")
         }
@@ -494,25 +554,6 @@ public enum ConfigParser {
             if let j = clientCertHosts, !NativeSecurity.sameKeys(lower(j), lower(n)) { throw fixed("clientCertHosts") }
             certHosts = n
         }
-        // The health check decides whether a new config stays: an answer that is not "ok"
-        // rolls it back. A release build takes the path from the file (or the default).
-        if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
-            throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
-                + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
-        }
-        var fixedHealthEndpoint = healthEndpoint
-        if let n = nativeBlock?.healthEndpoint {
-            if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
-            fixedHealthEndpoint = n
-        }
-        // The longest identity the block accepts: Dart may lower it, a release build never raises it
-        // past the file's value (or the library's default, 825 days).
-        let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
-        if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
-            throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
-                + "(the app's native security file, \(native?.source ?? ""), may raise it)")
-        }
-        let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
 
         // With managed trust roots a host WITHOUT a pin entry is accepted through the platform CAs
         // and the signed config's roots. `wantPinsFor` decides which hosts' pins the signed view
@@ -544,7 +585,7 @@ public enum ConfigParser {
 
         let register: (PinVaultConfig.Builder) -> Void = { builder in builder.configApi(id, url: blockUrl) { api in
             if let v = sec.bootstrapPins { api.bootstrapPins(v) }
-            if let configEndpoint { api.configEndpoint(configEndpoint) }
+            if let fixedConfigEndpoint { api.configEndpoint(fixedConfigEndpoint) }
             if let fixedHealthEndpoint { api.healthEndpoint(fixedHealthEndpoint) }
             if let v = sec.oneKey { api.signaturePublicKey(v) }
             if let v = sec.keys { api.signaturePublicKeys(v) }
@@ -562,10 +603,10 @@ public enum ConfigParser {
             if let v = sec.clientCaPins { api.clientCaPins(v) }
             if let lifetime { api.maxClientCertLifetimeDays(lifetime) }
             if let certHosts { api.clientCertHosts(certHosts) }
-            if let enrollmentEndpoint { api.enrollmentEndpoint(enrollmentEndpoint) }
-            if let clientCertEndpoint { api.clientCertEndpoint(clientCertEndpoint) }
-            if let vaultReportEndpoint { api.vaultReportEndpoint(vaultReportEndpoint) }
-            if let clientCertLabel { api.clientCertLabel(clientCertLabel) }
+            if let fixedEnrollmentEndpoint { api.enrollmentEndpoint(fixedEnrollmentEndpoint) }
+            if let fixedClientCertEndpoint { api.clientCertEndpoint(fixedClientCertEndpoint) }
+            if let fixedVaultReportEndpoint { api.vaultReportEndpoint(fixedVaultReportEndpoint) }
+            if let fixedClientCertLabel { api.clientCertLabel(fixedClientCertLabel) }
             if let pinsFor { api.wantPinsFor(pinsFor) }
             if let fixedRenewalUrl { api.renewalUrl(fixedRenewalUrl) }
             if let fixedEnrollmentUrl { api.enrollmentUrl(fixedEnrollmentUrl) }
@@ -581,7 +622,7 @@ public enum ConfigParser {
 
     /// `release` has no default on purpose: a caller that forgets it must not get the debug rules.
     static func addVaultFile(_ builder: PinVaultConfig.Builder, _ f: Fields, _ tokens: VaultTokenStore, native: NativeSecurity?,
-                             release: Bool) throws {
+                             release: Bool, notes: ReleaseNotes? = nil) throws {
         let jsKey = try f.requireString("key", maxLength: 128)
         let jsEndpoint = try relEndpoint(f, "endpoint", maxLength: 512)
         let jsSignatureKey = try f.string("signaturePublicKey", maxLength: keyLength, multiline: true)
@@ -646,6 +687,16 @@ public enum ConfigParser {
         func fixedTextByEntry(_ field: String, _ entryValue: String?, _ jsValue: String?) throws -> String? {
             if let entryValue, let jsValue, !BridgeText.same(jsValue, entryValue) { throw fixed(field) }
             return entryValue ?? jsValue
+        }
+        // Which server file is stored under the entry's settings (its signature key, encryption,
+        // lock): a release build takes the path from the entry only, so an entry without one
+        // cannot serve a file Dart sends (2.14.0). A debug build goes on and notes it.
+        if let declared, declared.endpoint == nil, let native {
+            let why = "the app's native security file (\(native.source)) gives no endpoint for vault file '\(key)', and a release "
+                + "build takes it only from there (Dart would decide which server file is stored under the entry's settings); "
+                + "declare endpoint in that file's vaultFiles entry"
+            if entryOnly { throw BridgeInputError("\(f.path).endpoint: " + why) }
+            notes?.items.append("\(f.path).endpoint: " + why + ".")
         }
         guard let endpoint = try fixedTextByEntry("endpoint", declared?.endpoint, jsEndpoint) else {
             throw BridgeInputError("\(f.path).endpoint: required")

@@ -71,7 +71,10 @@ final class BridgeSecurityFileTests: XCTestCase {
             (#"{"configApis": [{"id": "a", "wantPinsFor": ["bad host"]}]}"#, "wantPinsFor"),
             (#"{"configApis": [{"id": "a", "bootstrapPins": [{"hostname": "h.example", "sha256": ["x", "y"]}]}]}"#, "bootstrapPins"),
             (#"{"configApis": [{"id": "a"}, {"id": "a"}]}"#, "declared twice"),
-            (#"{"configApis": [{"id": "a", "configEndpoint": "x"}]}"#, "configEndpoint"),
+            // 2.14.0: a known key now, so its value rules (not "unknown key") refuse it.
+            (#"{"configApis": [{"id": "a", "configEndpoint": "/x"}]}"#, "configApis[0].configEndpoint"),
+            (#"{"configApis": [{"id": "a", "vaultReportEndpoint": "x?y=1"}]}"#, "configApis[0].vaultReportEndpoint"),
+            (#"{"configApis": [{"id": "a", "clientCertLabel": "host_x"}]}"#, "configApis[0].clientCertLabel"),
             (#"{"configApis": [{"id": "a"}], "staticPins": {"pins": []}}"#, "staticPins"),
             (#"{"require": {"requireCaTrust": []}}"#, "requireCaTrust"),
             (#"{"require": {"userAuthStrength": "SOMETIMES"}}"#, "userAuthStrength"),

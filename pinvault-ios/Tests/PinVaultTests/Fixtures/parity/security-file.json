@@ -1,5 +1,5 @@
 {
-  "_about": "Starting from the app's security file (pinvault_security.json): the decisions the Android library (config/SecurityFile.kt) and the iOS library (Config/SecurityFile.swift) must share. The schema is the one the React Native / Flutter bridges read as their native security file (README \"Native security file\"): one file must work for native apps and bridges alike, so neither library accepts a key the bridges do not know. Each case: `file` (a JSON object) or `fileText` (raw text), optional `options.includeOptional` (block ids), and `expect`. `accepted: false` cases may give `errorContains` (a substring of the error message, usually the JSON path). For `accepted: true` only the keys present in `expect` are compared. `blocks` is the started Config APIs in file order; per block only the keys given are compared (`bootstrapHosts` sorted, `signatureKeys` / `recoveryKeys` / `clientCaPins` are counts). `require` keys are the library config's values (Android names; a key a platform has no counterpart for is skipped there: expectedSignerSha256 on iOS). Relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`) are accepted at parse; a RELEASE build refuses a block that has one at start unless the app's code names that block in `options.acceptFileRelaxationsInRelease` (block ids; the acknowledgement code mode gives per block). A case with `release: true` is also run through the release rule: `expect.releaseRefused` says whether the start is refused, `releaseErrorContains` a substring of that refusal; without `release` the case runs as debug (`releaseRefused: false` may still be given). Every string in the file, keys and values, is printable ASCII (values may also hold tab, LF, CR where a field is multi-line): the two platforms compare, trim and measure text differently beyond ASCII, so one file could mean two things. URLs (`url`, `enrollmentUrl`, `renewalUrl`, URL entries of `clientCertHosts`) have one shape, `https://host[:port][/path]`, the host under the pin host rules: no user info, query, fragment, backslash, space, percent escape or `.`/`..` segment.",
+  "_about": "Starting from the app's security file (pinvault_security.json): the decisions the Android library (config/SecurityFile.kt) and the iOS library (Config/SecurityFile.swift) must share. The schema is the one the React Native / Flutter bridges read as their native security file (README \"Native security file\"): one file must work for native apps and bridges alike, so neither library accepts a key the bridges do not know. Each case: `file` (a JSON object) or `fileText` (raw text), optional `options.includeOptional` (block ids), and `expect`. `accepted: false` cases may give `errorContains` (a substring of the error message, usually the JSON path). For `accepted: true` only the keys present in `expect` are compared. `blocks` is the started Config APIs in file order; per block only the keys given are compared (`bootstrapHosts` sorted, `signatureKeys` / `recoveryKeys` / `clientCaPins` are counts). `require` keys are the library config's values (Android names; a key a platform has no counterpart for is skipped there: expectedSignerSha256 on iOS). Relaxations (`allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`) are accepted at parse; a RELEASE build refuses a block that has one at start unless the app's code names that block in `options.acceptFileRelaxationsInRelease` (block ids; the acknowledgement code mode gives per block). A case with `release: true` is also run through the release rule: `expect.releaseRefused` says whether the start is refused, `releaseErrorContains` a substring of that refusal; without `release` the case runs as debug (`releaseRefused: false` may still be given). Every string in the file, keys and values, is printable ASCII (values may also hold tab, LF, CR where a field is multi-line): the two platforms compare, trim and measure text differently beyond ASCII, so one file could mean two things. URLs (`url`, `enrollmentUrl`, `renewalUrl`, URL entries of `clientCertHosts`) have one shape, `https://host[:port][/path]`, the host under the pin host rules: no user info, query, fragment, backslash, space, percent escape or `.`/`..` segment. From 2.14.0 a block may also give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint` (paths under the block's URL: relative, only `A-Z a-z 0-9 . _ ~ - /`, no `.`/`..`/empty segment; a single trailing slash is fine) and `clientCertLabel` (1-128 printable ASCII, not starting with `host_`); both libraries APPLY them (`expect.blocks[]` may name the five), and a bridge release build takes them from the file. A reader older than 2.14.0 refuses a file that uses them (unknown key).",
   "keys": {
     "_about": "Every key either library accepts, per object. A key not listed is refused (strict parser).",
     "root": [
@@ -26,6 +26,11 @@
       "enrollmentUrl",
       "renewalUrl",
       "healthEndpoint",
+      "configEndpoint",
+      "enrollmentEndpoint",
+      "clientCertEndpoint",
+      "vaultReportEndpoint",
+      "clientCertLabel",
       "maxClientCertLifetimeDays",
       "wantPinsFor",
       "optional",
@@ -615,13 +620,13 @@
             "signaturePublicKeys": [
               "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
             ],
-            "configEndpoint": "api/v1/certificate-config"
+            "pinEndpoint": "api/v1/certificate-config"
           }
         ]
       },
       "expect": {
         "accepted": false,
-        "errorContains": "configEndpoint"
+        "errorContains": "pinEndpoint"
       }
     },
     {
@@ -3044,6 +3049,557 @@
       "expect": {
         "accepted": false,
         "errorContains": "acceptFileRelaxationsInRelease"
+      }
+    },
+    {
+      "name": "2.14.0: the four endpoint paths and the client certificate label are read AND applied",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "pinning/v2/config",
+            "enrollmentEndpoint": "pinning/v2/enroll",
+            "clientCertEndpoint": "pinning/v2/certs",
+            "vaultReportEndpoint": "pinning/v2/vault-report",
+            "clientCertLabel": "acme"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "configEndpoint": "pinning/v2/config",
+            "enrollmentEndpoint": "pinning/v2/enroll",
+            "clientCertEndpoint": "pinning/v2/certs",
+            "vaultReportEndpoint": "pinning/v2/vault-report",
+            "clientCertLabel": "acme"
+          }
+        ]
+      }
+    },
+    {
+      "name": "2.14.0: without the keys the library defaults apply",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "configEndpoint": "api/v1/certificate-config",
+            "enrollmentEndpoint": "api/v1/client-certs/enroll",
+            "clientCertEndpoint": "api/v1/client-certs",
+            "vaultReportEndpoint": "api/v1/vault/report",
+            "clientCertLabel": "default"
+          }
+        ]
+      }
+    },
+    {
+      "name": "2.14.0: two blocks may share a label (one enrollment serves both)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertLabel": "acme"
+          },
+          {
+            "id": "default-mtls",
+            "url": "https://config.example.com:8092/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-mtls",
+            "clientCertLabel": "acme"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "clientCertLabel": "acme"
+          },
+          {
+            "id": "default-mtls",
+            "clientCertLabel": "acme"
+          }
+        ]
+      }
+    },
+    {
+      "name": "2.14.0: a label is any printable ASCII, a space included",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertLabel": "acme prod 2"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "clientCertLabel": "acme prod 2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint may end with a slash",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "pinning/v2/config/"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "blocks": [
+          {
+            "id": "default-tls",
+            "configEndpoint": "pinning/v2/config/"
+          }
+        ]
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint that starts at the root",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "/pinning/config"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a .. segment",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "enrollmentEndpoint": "a/../enroll"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].enrollmentEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a scheme",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertEndpoint": "https://evil.example.com/certs"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].clientCertEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a query (the two platforms resolve it differently)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "vaultReportEndpoint": "report?x=1"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].vaultReportEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a fragment",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "config#x"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a percent escape",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "a/%2e%2e/config"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with a space",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "pinning config"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an endpoint with an empty segment",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": "pinning//config"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: an empty endpoint",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "configEndpoint": ""
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].configEndpoint"
+      }
+    },
+    {
+      "name": "2.14.0: a label that begins with host_ (host identities are stored under that prefix)",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertLabel": "host_api.example.com"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].clientCertLabel"
+      }
+    },
+    {
+      "name": "2.14.0: an empty label",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertLabel": ""
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].clientCertLabel"
+      }
+    },
+    {
+      "name": "2.14.0: a label longer than 128 characters",
+      "file": {
+        "configApis": [
+          {
+            "id": "default-tls",
+            "url": "https://config.example.com:8091/",
+            "bootstrapPins": [
+              {
+                "hostname": "config.example.com",
+                "sha256": [
+                  "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+                  "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+                ]
+              }
+            ],
+            "signaturePublicKeys": [
+              "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+            ],
+            "serverScope": "default-tls",
+            "clientCertLabel": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "errorContains": "configApis[0].clientCertLabel"
       }
     }
   ]

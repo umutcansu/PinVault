@@ -46,7 +46,11 @@ internal object ConfigFieldPolicy {
             "$API.recoveryPublicKeys", "$API.requiredRecoverySignatures", "$API.serverScope", "$API.clientCaPins",
             "$API.allowUnsigned", "$API.allowUnpinnedConfigApi", "$API.allowServerGeneratedKey",
             // An unhealthy answer rolls every new config back: the path is the file's in a release build.
-            "$API.healthEndpoint")
+            "$API.healthEndpoint",
+            // 2.14.0: where the config is fetched and the enrollment token posted on the block's own host,
+            // and which stored identity the block presents: the file's (or the default) in a release build.
+            "$API.configEndpoint", "$API.enrollmentEndpoint", "$API.clientCertEndpoint", "$API.vaultReportEndpoint",
+            "$API.clientCertLabel")
         put(Policy.TIGHTEN,
             // On from JS, or forced on by the file; never off against it.
             "$API.attestation", "$API.proofOfPossession",
@@ -55,14 +59,12 @@ internal object ConfigFieldPolicy {
         put(Policy.CHECKED,
             // Must be a block the native file declares.
             "$API.id",
-            // Relative paths under the block's pinned URL: never absolute, never with a `..` segment.
-            "$API.configEndpoint", "$API.enrollmentEndpoint", "$API.clientCertEndpoint", "$API.vaultReportEndpoint",
             // The server signs the view it answers; the library refuses a view of another request.
             // Fixed where the file's block gives it; where the file turns managed trust roots on, a
             // release build takes it from the file only (a host left out would fall back to root trust).
             "$API.wantPinsFor")
         put(Policy.FREE,
-            "$API.clientCertLabel", "$API.clientCertRenewalThreshold", "$API.disableClientCertRenewal",
+            "$API.clientCertRenewalThreshold", "$API.disableClientCertRenewal",
             "$API.attestationInterval", "$API.attestationInterval.amount", "$API.attestationInterval.unit")
 
         // ── Vault files ──────────────────────────────────────────────────
@@ -73,7 +75,9 @@ internal object ConfigFieldPolicy {
         put(Policy.TIGHTEN, "$VAULT.maxOfflineAge", "$VAULT.maxOfflineAge.amount", "$VAULT.maxOfflineAge.unit", "$VAULT.wipeWhenStale")
         // A declared key. A relative endpoint without `..`, a declared Config API and the access
         // policy (the server decides who may download; the token goes to the block's pinned URL
-        // only): fixed where the file's entry gives them, JS's otherwise — except configApi, which
+        // only): fixed where the file's entry gives them, JS's otherwise — except endpoint, which a
+        // release build with a native file takes from the entry only (2.14.0: the entry's signature
+        // key, encryption and screen lock must not be pointed at another server file), and configApi, which
         // a release build with a native file declaring more than one block takes from JS only when
         // it names the default block (the one an absent value resolves to): the block named also
         // vouches for a file without its own signaturePublicKey.

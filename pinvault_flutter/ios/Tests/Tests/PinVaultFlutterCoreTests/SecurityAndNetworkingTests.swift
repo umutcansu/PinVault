@@ -215,7 +215,7 @@ final class SecurityAndNetworkingTests: XCTestCase {
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["\(pinA)","\(pinB)"]}],"signaturePublicKeys":["\(key)"],
               "enrollmentUrl":"https://enroll.example/"}],
              "require":{"vaultFileMaxOfflineAgeSeconds":3600,"userAuthStrength":"BIOMETRIC_CURRENT_SET"},
-             "vaultFiles":[{"key":"statement","maxOfflineAgeSeconds":600}]}
+             "vaultFiles":[{"key":"statement","endpoint":"e","maxOfflineAgeSeconds":600}]}
             """, source: "f")
         let p = try parse(#"{"configApis":[{\#(base)}],"vaultFiles":[{"key":"statement","endpoint":"e"}]}"#, native: strict)
         XCTAssertEqual(p.config.vaultFileMaxOfflineAgeMs, 3_600_000, "the file's value when Dart sets none")
@@ -231,7 +231,7 @@ final class SecurityAndNetworkingTests: XCTestCase {
         let globalOnly = try NativeSecurity.parse("""
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["\(pinA)","\(pinB)"]}],"signaturePublicKeys":["\(key)"]}],
              "require":{"vaultFileMaxOfflineAgeSeconds":3600},
-             "vaultFiles":[{"key":"any"}]}
+             "vaultFiles":[{"key":"any","endpoint":"e"}]}
             """, source: "f")
         assertRefused(#"{"configApis":[{\#(base)}],"vaultFiles":[{"key":"any","endpoint":"e","maxOfflineAge":{"amount":0,"unit":"SECONDS"}}]}"#, native: globalOnly, "maxOfflineAge")
         assertRefused(#"{"configApis":[{\#(base)}],"vaultFiles":[{"key":"any","endpoint":"e","maxOfflineAge":{"amount":2,"unit":"HOURS"}}]}"#, native: globalOnly, "maxOfflineAge")
@@ -251,7 +251,7 @@ final class SecurityAndNetworkingTests: XCTestCase {
     func testDeclaredVaultFilesKeepTheirProtection() throws {
         let files = try NativeSecurity.parse("""
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["\(pinA)","\(pinB)"]}],"signaturePublicKeys":["\(key)"]}],
-             "vaultFiles":[{"key":"statement","signaturePublicKey":"\(key)","encryption":"USER_AUTH","userAuth":"REQUIRED"}]}
+             "vaultFiles":[{"key":"statement","endpoint":"api/v1/vault/statement","signaturePublicKey":"\(key)","encryption":"USER_AUTH","userAuth":"REQUIRED"}]}
             """, source: "f")
         let ok = try parse(#"{"configApis":[{\#(base)}],"vaultFiles":[{"key":"statement","endpoint":"api/v1/vault/statement"}]}"#, native: files)
         let file = try XCTUnwrap(ok.config.vaultFiles["statement"])

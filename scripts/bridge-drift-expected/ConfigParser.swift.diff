@@ -52,44 +52,6 @@
 <         parsed.reactNativeMaxResponseBytes = maxRN
 <     /// is refused (RN-2). A `..` segment (plain
 >     /// is refused. A `..` segment (plain
-<         // The health check decides whether a new config stays: an answer that is not "ok"
-<         // rolls it back. A release build takes the path from the file (or the default).
-<         if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
-<             throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
-<                 + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
-<         }
-<         var fixedHealthEndpoint = healthEndpoint
-<         if let n = nativeBlock?.healthEndpoint {
-<             if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
-<             fixedHealthEndpoint = n
-<         }
-<         // The longest identity the block accepts: HOST may lower it, a release build never raises it
-<         // past the file's value (or the library's default, 825 days).
-<         let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
-<         if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
-<             throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
-<                 + "(the app's native security file, \(native?.source ?? ""), may raise it)")
-<         }
-<         let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
->         }
->         // The health check decides whether a new config stays: an answer that is not "ok"
->         // rolls it back. A release build takes the path from the file (or the default).
->         if release, let nativeBlock, let healthEndpoint, !BridgeText.same(healthEndpoint, nativeBlock.healthEndpoint) {
->             throw BridgeInputError("\(b.path).healthEndpoint: a release build takes it only from the app's native security file "
->                 + "(\(native?.source ?? "")); declare healthEndpoint for Config API '\(id)' there")
->         }
->         var fixedHealthEndpoint = healthEndpoint
->         if let n = nativeBlock?.healthEndpoint {
->             if let j = healthEndpoint, !BridgeText.same(j, n) { throw fixed("healthEndpoint") }
->             fixedHealthEndpoint = n
->         }
->         // The longest identity the block accepts: HOST may lower it, a release build never raises it
->         // past the file's value (or the library's default, 825 days).
->         let lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?? ConfigApiBlock.defaultMaxClientCertLifetimeDays
->         if release, nativeBlock != nil, let maxLifetime, maxLifetime > lifetimeCap {
->             throw BridgeInputError("\(b.path).maxClientCertLifetimeDays: a release build takes at most \(lifetimeCap) "
->                 + "(the app's native security file, \(native?.source ?? ""), may raise it)")
->         let lifetime = maxLifetime ?? nativeBlock?.maxClientCertLifetimeDays
 >     /// `release` has no default on purpose: a caller that forgets it must not get the debug rules.
 <         // Its path on the Config API and how the device shows it may download it: fixed where the
 <         // entry gives them, the config's otherwise.

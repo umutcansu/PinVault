@@ -249,7 +249,7 @@ class NativeSecurityTest {
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["$pinA","$pinB"]}],"signaturePublicKeys":["$key"],
               "enrollmentUrl":"https://enroll.example/"}],
              "require":{"vaultFileMaxOfflineAgeSeconds":3600,"userAuthStrength":"BIOMETRIC_CURRENT_SET"},
-             "vaultFiles":[{"key":"statement","maxOfflineAgeSeconds":600}]}
+             "vaultFiles":[{"key":"statement","endpoint":"e","maxOfflineAgeSeconds":600}]}
         """.trimIndent(), "f")
         val base = """"id":"default","url":"https://h.example:8081/""""
         val p = parse("""{"configApis":[{$base}],"vaultFiles":[{"key":"statement","endpoint":"e"}]}""", native = strict)
@@ -265,7 +265,7 @@ class NativeSecurityTest {
         val globalOnly = NativeSecurity.parse("""
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["$pinA","$pinB"]}],"signaturePublicKeys":["$key"]}],
              "require":{"vaultFileMaxOfflineAgeSeconds":3600},
-             "vaultFiles":[{"key":"any"}]}
+             "vaultFiles":[{"key":"any","endpoint":"e"}]}
         """.trimIndent(), "f")
         refused("""{"configApis":[{$base}],"vaultFiles":[{"key":"any","endpoint":"e","maxOfflineAge":{"amount":0,"unit":"SECONDS"}}]}""",
             native = globalOnly, fragments = arrayOf("maxOfflineAge"))
@@ -293,7 +293,7 @@ class NativeSecurityTest {
     @Test fun `declared vault files keep their protection, undeclared ones are refused`() {
         val files = NativeSecurity.parse("""
             {"configApis":[{"id":"default","url":"https://h.example:8081/","bootstrapPins":[{"hostname":"h.example","sha256":["$pinA","$pinB"]}],"signaturePublicKeys":["$key"]}],
-             "vaultFiles":[{"key":"statement","signaturePublicKey":"$key","encryption":"USER_AUTH","userAuth":"REQUIRED"}]}
+             "vaultFiles":[{"key":"statement","endpoint":"api/v1/vault/statement","signaturePublicKey":"$key","encryption":"USER_AUTH","userAuth":"REQUIRED"}]}
         """.trimIndent(), "f")
         val base = """"id":"default","url":"https://h.example:8081/""""
         val ok = parse("""{"configApis":[{$base}],"vaultFiles":[{"key":"statement","endpoint":"api/v1/vault/statement"}]}""", native = files)

@@ -35,7 +35,6 @@
 <             pinGlobal = a.bool("pinGlobalNetworking") ?: true
 <             keepCache = a.bool("keepReactNativeHttpCache") == true
 <             keepCookies = a.bool("keepReactNativeCookies") == true
-<         }
 <         // On by default in a release build: RN's https must go through PinVault there.
 <         // The native security file can pin this on (RN-3): HOST may turn it on, never off.
 <         val jsRequirePinned = root.bool("requirePinnedReactNativeNetworking")
@@ -47,6 +46,7 @@
 <                     "a release build leaves React Native's networking unpinned only where the app's native security file says " +
 <                     "require.allowUnpinnedReactNativeNetworking: true"
 <             )
+<         }
 <         val requirePinned = (jsRequirePinned ?: (release && pinGlobal)) ||
 <             nativeRequire.requirePinnedReactNativeNetworking
 <         if (requirePinned && !pinGlobal) {
@@ -158,3 +158,5 @@
 <         val policy = fixedByEntry("accessPolicy", declared?.accessPolicy, jsPolicy)
 >         val configApi = fixedByEntry("configApi", declared?.configApi, dartConfigApi)
 >         val policy = fixedByEntry("accessPolicy", declared?.accessPolicy, dartPolicy)
+<         if (declared != null && declared.endpoint == null && jsEndpoint != null) {
+>         if (declared != null && declared.endpoint == null && dartEndpoint != null) {

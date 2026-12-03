@@ -17,9 +17,10 @@ final class NativeFieldEnforcementTests: XCTestCase {
     let tokens = VaultTokenStore()
 
     /// The file: anchors, addresses and one vault file; nothing relaxed, no static pins, no `ios.resolve`.
-    /// The vault entry is bare on purpose: a field it leaves out is the library's default in a
-    /// release build, never Dart's (review 2026-11-14) — the examples below give exactly the values
-    /// an edited bundle would (its own key, PLAIN, NONE).
+    /// The vault entry gives only its endpoint (a release build needs it from the entry, 2.14.0): a
+    /// field it leaves out is the library's default in a release build, never Dart's (review
+    /// 2026-11-14) — the examples below give exactly the values an edited bundle would (its own key,
+    /// PLAIN, NONE).
     func native() throws -> NativeSecurity {
         try NativeSecurity.parse("""
             {"configApis":[{"id":"default","url":"https://h.example:8081/",
@@ -28,7 +29,7 @@ final class NativeFieldEnforcementTests: XCTestCase {
               "enrollmentUrl":"https://h.example:8081/","renewalUrl":"https://h.example:8093/",
               "tokenHosts":["h.example"],"clientCertHosts":["h.example:8092"],"healthEndpoint":"health"}],
              "require":{"requireUnlockedDevice":true},
-             "vaultFiles":[{"key":"doc"}]}
+             "vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}
             """, source: "pinvault_security.json")
     }
 
@@ -69,6 +70,11 @@ final class NativeFieldEnforcementTests: XCTestCase {
         put("\(api).allowUnpinnedConfigApi", .block, #""allowUnpinnedConfigApi":true"#, "allowUnpinnedConfigApi")
         put("\(api).allowServerGeneratedKey", .block, #""allowServerGeneratedKey":true"#, "allowServerGeneratedKey")
         put("\(api).healthEndpoint", .block, #""healthEndpoint":"api/v1/certificate-config""#, "healthEndpoint")
+        put("\(api).configEndpoint", .block, #""configEndpoint":"x/config""#, "configEndpoint")
+        put("\(api).enrollmentEndpoint", .block, #""enrollmentEndpoint":"x/enroll""#, "enrollmentEndpoint")
+        put("\(api).clientCertEndpoint", .block, #""clientCertEndpoint":"x/certs""#, "clientCertEndpoint")
+        put("\(api).vaultReportEndpoint", .block, #""vaultReportEndpoint":"x/report""#, "vaultReportEndpoint")
+        put("\(api).clientCertLabel", .block, #""clientCertLabel":"other""#, "clientCertLabel")
         put("config.vaultFiles[].signaturePublicKey", .vault, #""signaturePublicKey":"\#(key2)""#, "signaturePublicKey")
         put("config.vaultFiles[].encryption", .vault, #""encryption":"PLAIN""#, "encryption")
         put("config.vaultFiles[].userAuth", .vault, #""userAuth":"NONE""#, "userAuth")

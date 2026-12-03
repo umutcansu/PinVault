@@ -21,7 +21,8 @@ class NativeFieldEnforcementTest {
 
     /**
      * The file: anchors, addresses and one vault file; nothing relaxed, no static pins.
-     * The vault entry is bare on purpose: a field it leaves out is the library's
+     * The vault entry gives only its endpoint (a release build requires it, 2.14.0)
+     * and is otherwise bare on purpose: a field it leaves out is the library's
      * default in a release build, never JS's (review 2026-11-14) — the examples
      * below give exactly the values an edited bundle would (its own key, PLAIN, NONE).
      */
@@ -32,7 +33,7 @@ class NativeFieldEnforcementTest {
           "enrollmentUrl":"https://h.example:8081/","renewalUrl":"https://h.example:8093/",
           "tokenHosts":["h.example"],"clientCertHosts":["h.example:8092"],"healthEndpoint":"health"}],
          "require":{"requireUnlockedDevice":true},
-         "vaultFiles":[{"key":"doc"}]}
+         "vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}
     """.trimIndent(), "assets/pinvault_security.json")
 
     private val otherPins = """[{"hostname":"h.example","sha256":["$evil","$pinB"]}]"""
@@ -63,6 +64,11 @@ class NativeFieldEnforcementTest {
         put("$api.allowUnpinnedConfigApi", At.BLOCK to """"allowUnpinnedConfigApi":true""")
         put("$api.allowServerGeneratedKey", At.BLOCK to """"allowServerGeneratedKey":true""")
         put("$api.healthEndpoint", At.BLOCK to """"healthEndpoint":"api/v1/certificate-config"""")
+        put("$api.configEndpoint", At.BLOCK to """"configEndpoint":"api/v1/client-certs/enroll"""")
+        put("$api.enrollmentEndpoint", At.BLOCK to """"enrollmentEndpoint":"api/v1/other/enroll"""")
+        put("$api.clientCertEndpoint", At.BLOCK to """"clientCertEndpoint":"api/v1/other/certs"""")
+        put("$api.vaultReportEndpoint", At.BLOCK to """"vaultReportEndpoint":"api/v1/other/report"""")
+        put("$api.clientCertLabel", At.BLOCK to """"clientCertLabel":"host_h.example"""")
         put("config.vaultFiles[].signaturePublicKey", At.VAULT to """"signaturePublicKey":"$key2"""")
         put("config.vaultFiles[].encryption", At.VAULT to """"encryption":"PLAIN"""")
         put("config.vaultFiles[].userAuth", At.VAULT to """"userAuth":"NONE"""")

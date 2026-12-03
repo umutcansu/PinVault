@@ -1,0 +1,791 @@
+{
+  "_about": "Bridges (React Native, Flutter; Android and iOS), 2.14.0: values a release build takes from the native security file. `baseFile` is the native file every case starts from (one block, `default-tls`); `fileBlock` keys are merged into that block, `fileVault` (when given) is the file's only `vaultFiles` entry. Each bridge's test builds its own minimal valid JS / Dart config for that file (the block with its id, and whatever else its parser needs to start), merges `jsBlock` into the config's block and, when `jsVault` is given, sends it as the config's only vault file. Rule for `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint`, `clientCertLabel`: the effective value is the file's, else the library default; a JS / Dart value equal to the effective value (exact bytes) is accepted, any other is refused; the value handed to the library is the file's own string (or nothing, so the default applies). A value the file gives is fixed in every build; 'the file is silent, JS may not supply it' holds in release builds only. `expect.refused` / `errorContains` describe `ConfigParser.parse`; `expect.block` lists values of the block the library receives. A vault entry's `endpoint` follows the same pattern, and in a release build the entry must give it. `labelArgument` cases are about the `label` argument of the bridge's enrollment methods (enroll, unenroll, isEnrolled and the like), checked by the bridge's label rule against the same file: in every build a label is 1-128 printable ASCII and does not start with `host_`; in a release build with a file it is absent or the effective label of a declared block.",
+  "baseFile": {
+    "configApis": [
+      {
+        "id": "default-tls",
+        "url": "https://config.example.com:8091/",
+        "bootstrapPins": [
+          {
+            "hostname": "config.example.com",
+            "sha256": [
+              "6js491FVyjNMXgvTpgowb2wKqkcpeypJ9ZG3yenXSto=",
+              "DYlpWroRQVTPdfRJ/IED+iWC/BjHVRH3xU2QaYdaW+Q="
+            ]
+          }
+        ],
+        "signaturePublicKeys": [
+          "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE04VXLFV69g8w89xqPOaHxxsyaVspZIAfSL8WRNMYy0wAvVkQmrZJvLHdx3O89Y8jdHNnn92lGy5QtW1//HXZVA=="
+        ],
+        "serverScope": "default-tls"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "configEndpoint: JS gives a value, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "configEndpoint": "x/configEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "configEndpoint",
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "configEndpoint: JS gives the library default explicitly, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "configEndpoint": "api/v1/certificate-config"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "configEndpoint": "api/v1/certificate-config"
+        }
+      }
+    },
+    {
+      "name": "configEndpoint: the file gives it, JS is silent",
+      "release": true,
+      "fileBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "configEndpoint": "pinning/v2/config"
+        }
+      }
+    },
+    {
+      "name": "configEndpoint: the file gives it, JS repeats the same value",
+      "release": true,
+      "fileBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "jsBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "configEndpoint": "pinning/v2/config"
+        }
+      }
+    },
+    {
+      "name": "configEndpoint: the file gives it, JS gives another",
+      "release": true,
+      "fileBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "jsBlock": {
+        "configEndpoint": "x/configEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "configEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "configEndpoint: the file gives it, JS gives the library default (which is no longer the value)",
+      "release": true,
+      "fileBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "jsBlock": {
+        "configEndpoint": "api/v1/certificate-config"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "configEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "configEndpoint: debug build, the file gives it and JS gives another: a file value is fixed in every build",
+      "release": false,
+      "fileBlock": {
+        "configEndpoint": "pinning/v2/config"
+      },
+      "jsBlock": {
+        "configEndpoint": "x/configEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "configEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "configEndpoint: debug build, the file is silent: JS may give it",
+      "release": false,
+      "jsBlock": {
+        "configEndpoint": "x/configEndpoint"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "configEndpoint": "x/configEndpoint"
+        }
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: JS gives a value, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "enrollmentEndpoint": "x/enrollmentEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "enrollmentEndpoint",
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: JS gives the library default explicitly, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "enrollmentEndpoint": "api/v1/client-certs/enroll"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "enrollmentEndpoint": "api/v1/client-certs/enroll"
+        }
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: the file gives it, JS is silent",
+      "release": true,
+      "fileBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "enrollmentEndpoint": "pinning/v2/enroll"
+        }
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: the file gives it, JS repeats the same value",
+      "release": true,
+      "fileBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "jsBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "enrollmentEndpoint": "pinning/v2/enroll"
+        }
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: the file gives it, JS gives another",
+      "release": true,
+      "fileBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "jsBlock": {
+        "enrollmentEndpoint": "x/enrollmentEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "enrollmentEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: the file gives it, JS gives the library default (which is no longer the value)",
+      "release": true,
+      "fileBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "jsBlock": {
+        "enrollmentEndpoint": "api/v1/client-certs/enroll"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "enrollmentEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: debug build, the file gives it and JS gives another: a file value is fixed in every build",
+      "release": false,
+      "fileBlock": {
+        "enrollmentEndpoint": "pinning/v2/enroll"
+      },
+      "jsBlock": {
+        "enrollmentEndpoint": "x/enrollmentEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "enrollmentEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "enrollmentEndpoint: debug build, the file is silent: JS may give it",
+      "release": false,
+      "jsBlock": {
+        "enrollmentEndpoint": "x/enrollmentEndpoint"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "enrollmentEndpoint": "x/enrollmentEndpoint"
+        }
+      }
+    },
+    {
+      "name": "clientCertEndpoint: JS gives a value, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "clientCertEndpoint": "x/clientCertEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertEndpoint",
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "clientCertEndpoint: JS gives the library default explicitly, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "clientCertEndpoint": "api/v1/client-certs"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertEndpoint": "api/v1/client-certs"
+        }
+      }
+    },
+    {
+      "name": "clientCertEndpoint: the file gives it, JS is silent",
+      "release": true,
+      "fileBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertEndpoint": "pinning/v2/certs"
+        }
+      }
+    },
+    {
+      "name": "clientCertEndpoint: the file gives it, JS repeats the same value",
+      "release": true,
+      "fileBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "jsBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertEndpoint": "pinning/v2/certs"
+        }
+      }
+    },
+    {
+      "name": "clientCertEndpoint: the file gives it, JS gives another",
+      "release": true,
+      "fileBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "jsBlock": {
+        "clientCertEndpoint": "x/clientCertEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "clientCertEndpoint: the file gives it, JS gives the library default (which is no longer the value)",
+      "release": true,
+      "fileBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "jsBlock": {
+        "clientCertEndpoint": "api/v1/client-certs"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "clientCertEndpoint: debug build, the file gives it and JS gives another: a file value is fixed in every build",
+      "release": false,
+      "fileBlock": {
+        "clientCertEndpoint": "pinning/v2/certs"
+      },
+      "jsBlock": {
+        "clientCertEndpoint": "x/clientCertEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "clientCertEndpoint: debug build, the file is silent: JS may give it",
+      "release": false,
+      "jsBlock": {
+        "clientCertEndpoint": "x/clientCertEndpoint"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertEndpoint": "x/clientCertEndpoint"
+        }
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: JS gives a value, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "vaultReportEndpoint": "x/vaultReportEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "vaultReportEndpoint",
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: JS gives the library default explicitly, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "vaultReportEndpoint": "api/v1/vault/report"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "vaultReportEndpoint": "api/v1/vault/report"
+        }
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: the file gives it, JS is silent",
+      "release": true,
+      "fileBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "vaultReportEndpoint": "pinning/v2/vault-report"
+        }
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: the file gives it, JS repeats the same value",
+      "release": true,
+      "fileBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "jsBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "vaultReportEndpoint": "pinning/v2/vault-report"
+        }
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: the file gives it, JS gives another",
+      "release": true,
+      "fileBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "jsBlock": {
+        "vaultReportEndpoint": "x/vaultReportEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "vaultReportEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: the file gives it, JS gives the library default (which is no longer the value)",
+      "release": true,
+      "fileBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "jsBlock": {
+        "vaultReportEndpoint": "api/v1/vault/report"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "vaultReportEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: debug build, the file gives it and JS gives another: a file value is fixed in every build",
+      "release": false,
+      "fileBlock": {
+        "vaultReportEndpoint": "pinning/v2/vault-report"
+      },
+      "jsBlock": {
+        "vaultReportEndpoint": "x/vaultReportEndpoint"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "vaultReportEndpoint"
+        ]
+      }
+    },
+    {
+      "name": "vaultReportEndpoint: debug build, the file is silent: JS may give it",
+      "release": false,
+      "jsBlock": {
+        "vaultReportEndpoint": "x/vaultReportEndpoint"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "vaultReportEndpoint": "x/vaultReportEndpoint"
+        }
+      }
+    },
+    {
+      "name": "clientCertLabel: JS gives a value, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "clientCertLabel": "other"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertLabel",
+          "default-tls"
+        ]
+      }
+    },
+    {
+      "name": "clientCertLabel: JS gives the library default explicitly, the file is silent",
+      "release": true,
+      "jsBlock": {
+        "clientCertLabel": "default"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertLabel": "default"
+        }
+      }
+    },
+    {
+      "name": "clientCertLabel: the file gives it, JS is silent",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertLabel": "acme"
+        }
+      }
+    },
+    {
+      "name": "clientCertLabel: the file gives it, JS repeats the same value",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "jsBlock": {
+        "clientCertLabel": "acme"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertLabel": "acme"
+        }
+      }
+    },
+    {
+      "name": "clientCertLabel: the file gives it, JS gives another",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "jsBlock": {
+        "clientCertLabel": "other"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertLabel"
+        ]
+      }
+    },
+    {
+      "name": "clientCertLabel: the file gives it, JS gives the library default (which is no longer the value)",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "jsBlock": {
+        "clientCertLabel": "default"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertLabel"
+        ]
+      }
+    },
+    {
+      "name": "clientCertLabel: debug build, the file gives it and JS gives another: a file value is fixed in every build",
+      "release": false,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "jsBlock": {
+        "clientCertLabel": "other"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertLabel"
+        ]
+      }
+    },
+    {
+      "name": "clientCertLabel: debug build, the file is silent: JS may give it",
+      "release": false,
+      "jsBlock": {
+        "clientCertLabel": "other"
+      },
+      "expect": {
+        "refused": false,
+        "block": {
+          "clientCertLabel": "other"
+        }
+      }
+    },
+    {
+      "name": "vault endpoint: the entry gives it, JS is silent",
+      "release": true,
+      "fileVault": {
+        "key": "statement",
+        "configApi": "default-tls",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "vault endpoint: the entry gives it, JS repeats it",
+      "release": true,
+      "fileVault": {
+        "key": "statement",
+        "configApi": "default-tls",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "jsVault": {
+        "key": "statement",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "vault endpoint: the entry gives it, JS gives another",
+      "release": true,
+      "fileVault": {
+        "key": "statement",
+        "configApi": "default-tls",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "jsVault": {
+        "key": "statement",
+        "endpoint": "api/v1/vault/other"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "endpoint"
+        ]
+      }
+    },
+    {
+      "name": "vault endpoint: the entry has none, so JS would decide which server file is stored under the entry's settings",
+      "release": true,
+      "fileVault": {
+        "key": "statement",
+        "configApi": "default-tls"
+      },
+      "jsVault": {
+        "key": "statement",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "endpoint",
+          "statement"
+        ]
+      }
+    },
+    {
+      "name": "vault endpoint: debug build, the entry has none: JS may give it",
+      "release": false,
+      "fileVault": {
+        "key": "statement",
+        "configApi": "default-tls"
+      },
+      "jsVault": {
+        "key": "statement",
+        "endpoint": "api/v1/vault/statement"
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "label argument: none",
+      "release": true,
+      "labelArgument": {
+        "label": null
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "label argument: the default label, no block names another",
+      "release": true,
+      "labelArgument": {
+        "label": "default"
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "label argument: a label a declared block uses",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "labelArgument": {
+        "label": "acme"
+      },
+      "expect": {
+        "refused": false
+      }
+    },
+    {
+      "name": "label argument: a label no declared block uses",
+      "release": true,
+      "fileBlock": {
+        "clientCertLabel": "acme"
+      },
+      "labelArgument": {
+        "label": "other"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "label",
+          "other"
+        ]
+      }
+    },
+    {
+      "name": "label argument: a host identity's name is never a label, in any build",
+      "release": false,
+      "labelArgument": {
+        "label": "host_api.example.com"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "host_"
+        ]
+      }
+    },
+    {
+      "name": "label argument: not ASCII, in any build",
+      "release": false,
+      "labelArgument": {
+        "label": "acmé"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "label"
+        ]
+      }
+    },
+    {
+      "name": "label argument: longer than 128 characters, in any build",
+      "release": false,
+      "labelArgument": {
+        "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "label"
+        ]
+      }
+    },
+    {
+      "name": "label argument: debug build, a label no block uses is allowed",
+      "release": false,
+      "labelArgument": {
+        "label": "scratch"
+      },
+      "expect": {
+        "refused": false
+      }
+    }
+  ]
+}

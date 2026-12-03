@@ -515,6 +515,18 @@ enum SecurityFile {
         let enrollmentUrl = try httpsUrl(b, "enrollmentUrl")
         let renewalUrl = try httpsUrl(b, "renewalUrl")
         let healthEndpoint = try relativeEndpoint(b, "healthEndpoint")
+        // 2.14.0: the block's own paths and identity label. A bridge release
+        // build takes them from here and from nowhere else (JS / Dart could
+        // retarget where the enrollment token goes, or present another
+        // block's identity), so the file must be able to say them.
+        let configEndpoint = try pathEndpoint(b, "configEndpoint")
+        let enrollmentEndpoint = try pathEndpoint(b, "enrollmentEndpoint")
+        let clientCertEndpoint = try pathEndpoint(b, "clientCertEndpoint")
+        let vaultReportEndpoint = try pathEndpoint(b, "vaultReportEndpoint")
+        let clientCertLabel = try b.string("clientCertLabel", maxLength: maxClientCertLabelLength)
+        if let clientCertLabel, let problem = clientCertLabelProblem(clientCertLabel) {
+            throw SecurityFileError.at(b.path("clientCertLabel"), problem)
+        }
         let maxLifetime = try b.int("maxClientCertLifetimeDays", min: 1, max: maxClientCertLifetimeDays)
         let wantPinsFor = try b.stringList("wantPinsFor", maxItems: 256, maxLength: 255)
         if let wantPinsFor { try checkHostList(b.path("wantPinsFor"), wantPinsFor) }
@@ -550,6 +562,11 @@ enum SecurityFile {
         let configure: (ConfigApiBlock.Builder) -> Void = { api in
             if let bootstrapPins { api.bootstrapPins(bootstrapPins) }
             if let healthEndpoint { api.healthEndpoint(healthEndpoint) }
+            if let configEndpoint { api.configEndpoint(configEndpoint) }
+            if let enrollmentEndpoint { api.enrollmentEndpoint(enrollmentEndpoint) }
+            if let clientCertEndpoint { api.clientCertEndpoint(clientCertEndpoint) }
+            if let vaultReportEndpoint { api.vaultReportEndpoint(vaultReportEndpoint) }
+            if let clientCertLabel { api.clientCertLabel(clientCertLabel) }
             if let keys { api.signaturePublicKeys(keys) }
             if let requiredSignatures { api.requiredSignatures(requiredSignatures) }
             if let recoveryKeys { api.recoveryPublicKeys(recoveryKeys) }
@@ -824,6 +841,57 @@ enum SecurityFile {
             throw SecurityFileError.at(f.path(key), "must not contain a '..' path segment")
         }
         return v
+    }
+
+    /// The longest `clientCertLabel` the file accepts (the bridges' label rule uses the same bound).
+    static let maxClientCertLabelLength = 128
+
+    /// Nil, or why `label` (already printable ASCII by the parser) cannot be a
+    /// block's `clientCertLabel`: empty, longer than 128, or starting with
+    /// `host_` — host identities are stored as `host_<hostname>`, so such a
+    /// label would make the block present (or overwrite) a host's certificate.
+    static func clientCertLabelProblem(_ label: String) -> String? {
+        let bytes = Array(label.utf8)
+        if bytes.isEmpty || bytes.count > maxClientCertLabelLength {
+            return "must be 1 to \(maxClientCertLabelLength) characters"
+        }
+        if bytes.starts(with: Array("host_".utf8)) {
+            return "must not start with 'host_' (host identities are stored under that prefix)"
+        }
+        return nil
+    }
+
+    /// One of the four request paths a block may give (`configEndpoint`,
+    /// `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint`): a
+    /// path under the block's URL. Stricter than ``relativeEndpoint(_:_:)`` on
+    /// purpose (new keys, so nothing existing breaks): only `A-Z a-z 0-9 . _ ~ - /`,
+    /// because `?`, `#` and `%` resolve differently on the two platforms; no
+    /// leading `/` (it would drop the URL's path), no `.`, `..` or empty
+    /// segment; a single trailing `/` is fine.
+    private static func pathEndpoint(_ f: SecurityFileFields, _ key: String) throws -> String? {
+        guard let v = try f.string(key, maxLength: 512) else { return nil }
+        if let problem = endpointPathProblem(v) { throw SecurityFileError.at(f.path(key), problem) }
+        return v
+    }
+
+    /// Nil when `path` is a relative path of the shape ``pathEndpoint(_:_:)`` describes, else what is wrong.
+    static func endpointPathProblem(_ path: String) -> String? {
+        let bytes = Array(path.utf8)
+        if bytes.isEmpty { return "must not be empty" }
+        if bytes.first == UInt8(ascii: "/") { return "must be a relative path under the block's url (no leading '/')" }
+        if let bad = bytes.first(where: { !isPathByte($0) }) {
+            return "'\(Character(Unicode.Scalar(bad)))' is not allowed (only A-Z a-z 0-9 . _ ~ - /: a relative path, " +
+                "no scheme, query, fragment, percent escape or whitespace)"
+        }
+        let segments = bytes.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+        if segments.contains(where: { $0.elementsEqual([UInt8(ascii: ".")]) || $0.elementsEqual([UInt8(ascii: "."), UInt8(ascii: ".")]) }) {
+            return "must not have a '.' or '..' segment"
+        }
+        // Every segment but a trailing one must be non-empty (`a/` is fine, `a//b` and `a//` are not).
+        if segments.dropLast().contains(where: { $0.isEmpty }) {
+            return "must not have an empty segment ('//')"
+        }
+        return nil
     }
 
     private static func describe(_ error: any Error) -> String {

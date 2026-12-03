@@ -89,12 +89,14 @@ internal object ConfigParser {
         // B1): the first block registered is the library's default one — `applyTo` and
         // `PinVault.fetch` use it — so Dart code sending `[B, A]` must not make B the default.
         // Blocks the file does not declare (none get past SecurityPolicy) follow in Dart order.
-        val sent = configApis?.map { addConfigApi(builder, it, native, release) }.orEmpty()
+        // What a release build would refuse among the values of [fromFile]'s kind: a debug build warns.
+        val wouldRefuse = mutableListOf<String>()
+        val sent = configApis?.map { addConfigApi(builder, it, native, release, wouldRefuse) }.orEmpty()
         val sentIds = sent.map { it.first }
         val fileOrder = native?.blocks?.keys?.withIndex()?.associate { (i, id) -> id to i }.orEmpty()
         sent.withIndex().sortedWith(compareBy({ fileOrder[it.value.first] ?: Int.MAX_VALUE }, { it.index }))
             .forEach { it.value.second() }
-        vaultFiles?.forEach { addVaultFile(builder, it, tokens, native, release) }
+        vaultFiles?.forEach { addVaultFile(builder, it, tokens, native, release, wouldRefuse) }
         SecurityPolicy.staticPins("config.staticPins", staticPins, native)?.let { builder.staticPins(it) }
         // The rules above judge the blocks the config SENDS. A bundle that leaves a declared
         // block out drops that block's pins, attestation and token rules — and where the file
@@ -200,8 +202,19 @@ internal object ConfigParser {
         return ParsedConfig(
             builder.build(), guardTimeout,
             nativeSecurityApplied = native != null,
-            relaxationWarning = relaxations.debugWarning,
+            relaxationWarning = debugWarning(relaxations.debugWarning, wouldRefuse),
         )
+    }
+
+    /**
+     * The debug build's one warning line: the relaxations' ([FileRelaxations]) and, after
+     * them, the values a release build would refuse from Dart (a block value the file does
+     * not give, a vault entry without `endpoint`). Null when there is nothing to say.
+     */
+    private fun debugWarning(relaxations: String?, wouldRefuse: List<String>): String? {
+        if (wouldRefuse.isEmpty()) return relaxations
+        val values = wouldRefuse.joinToString(" ")
+        return if (relaxations != null) "$relaxations $values" else "PinVault: a release build of this app would refuse to start: $values"
     }
 
     private fun duration(d: Fields): Pair<Long, TimeUnit> {
@@ -284,7 +297,9 @@ internal object ConfigParser {
      * Reads and checks one `configApis[]` entry; returns its id and what adds it
      * to [builder] — run by [parse] in the native file's order.
      */
-    private fun addConfigApi(builder: PinVaultConfig.Builder, b: Fields, native: NativeSecurity?, release: Boolean): Pair<String, () -> Unit> {
+    private fun addConfigApi(
+        builder: PinVaultConfig.Builder, b: Fields, native: NativeSecurity?, release: Boolean, wouldRefuse: MutableList<String>,
+    ): Pair<String, () -> Unit> {
         val dartId = b.requireString("id", 128)
         // The file's own id string when it declares the block (the lookup is exact on the characters).
         val id = native?.blocks?.keys?.firstOrNull { it == dartId } ?: dartId
@@ -344,13 +359,42 @@ internal object ConfigParser {
                 }
             }
         }
-        // The health check decides whether a new config stays: an answer that is not "ok"
-        // rolls it back. A release build takes the path from the file (or the default).
-        if (release && nativeBlock != null && healthEndpoint != null && healthEndpoint != nativeBlock.healthEndpoint) {
-            throw BridgeInputException("${b.path}.healthEndpoint: a release build takes it only from the app's native security file " +
-                "(${native?.source}); declare healthEndpoint for Config API '$id' there")
+        /**
+         * A block value the file decides (2.14.0; `healthEndpoint` since 2.10.0). The effective
+         * value is the file's, else the library's [default]; Dart may repeat it byte for byte.
+         * A value the file gives is fixed in every build; where the file is silent a release
+         * build refuses any other Dart value, a debug build takes it (and warns). Returns what
+         * goes to the builder: the file's own string, or null so the default applies — never
+         * the Dart copy unless a debug build took Dart's own value.
+         *
+         * The health check decides whether a new config stays (an answer that is not "ok"
+         * rolls it back); the endpoints decide where, on the block's own host, the config is
+         * fetched and the enrollment token posted; the label which stored identity the block
+         * presents, its key alias and its enrollment state.
+         */
+        fun fromFile(key: String, fileValue: String?, given: String?, default: String): String? {
+            if (nativeBlock == null || given == null) return fileValue ?: given
+            if (given == (fileValue ?: default)) return fileValue
+            val copy = key == "clientCertLabel" && fileValue == null && given != default
+            val refusal = "${b.path}.$key: Config API '$id' " + when {
+                fileValue != null -> "takes $key only from the app's native security file (${native?.source}), which gives '$fileValue'; " +
+                    "the native value is fixed in every build (leave $key out of the Dart config, or repeat that value)"
+                copy -> "uses the client certificate label '$given', and a release build takes $key only from the app's native " +
+                    "security file (${native?.source}); copy \"$key\": \"$given\" into that block of the file (leaving it out " +
+                    "would move the block to the '$default' label, and an enrolled device would look unenrolled)"
+                else -> "gives $key '$given', and a release build takes it only from the app's native security file " +
+                    "(${native?.source}); declare $key for Config API '$id' there (without it the library's default '$default' applies)"
+            }
+            if (fileValue != null || release) throw BridgeInputException(refusal)
+            wouldRefuse += "$refusal."
+            return given
         }
-        val fixedHealthEndpoint = nativeBlock?.healthEndpoint?.also { if (healthEndpoint != null && it != healthEndpoint) fixed("healthEndpoint") } ?: healthEndpoint
+        val fixedHealthEndpoint = fromFile("healthEndpoint", nativeBlock?.healthEndpoint, healthEndpoint, PinVaultConfig.DEFAULT_HEALTH_ENDPOINT)
+        val fixedConfigEndpoint = fromFile("configEndpoint", nativeBlock?.configEndpoint, configEndpoint, PinVaultConfig.DEFAULT_CONFIG_ENDPOINT)
+        val fixedEnrollmentEndpoint = fromFile("enrollmentEndpoint", nativeBlock?.enrollmentEndpoint, enrollmentEndpoint, PinVaultConfig.DEFAULT_ENROLLMENT_ENDPOINT)
+        val fixedClientCertEndpoint = fromFile("clientCertEndpoint", nativeBlock?.clientCertEndpoint, clientCertEndpoint, PinVaultConfig.DEFAULT_CLIENT_CERT_ENDPOINT)
+        val fixedVaultReportEndpoint = fromFile("vaultReportEndpoint", nativeBlock?.vaultReportEndpoint, vaultReportEndpoint, PinVaultConfig.DEFAULT_VAULT_REPORT_ENDPOINT)
+        val fixedClientCertLabel = fromFile("clientCertLabel", nativeBlock?.clientCertLabel, clientCertLabel, PinVaultConfig.DEFAULT_CERT_LABEL)
         // The longest identity the block accepts: Dart may lower it, a release build never raises it
         // past the file's value (or the library's default, 825 days).
         val lifetimeCap = nativeBlock?.maxClientCertLifetimeDays ?: ConfigApiBlock.DEFAULT_MAX_CLIENT_CERT_LIFETIME_DAYS
@@ -413,7 +457,7 @@ internal object ConfigParser {
 
         return id to { builder.configApi(id, blockUrl) {
             sec.bootstrapPins?.let { this.bootstrapPins(it) }
-            configEndpoint?.let { this.configEndpoint(it) }
+            fixedConfigEndpoint?.let { this.configEndpoint(it) }
             fixedHealthEndpoint?.let { this.healthEndpoint(it) }
             sec.oneKey?.let { this.signaturePublicKey(it) }
             sec.keys?.let { this.signaturePublicKeys(it) }
@@ -430,10 +474,10 @@ internal object ConfigParser {
             sec.clientCaPins?.let { this.clientCaPins(it) }
             lifetime?.let { this.maxClientCertLifetimeDays(it) }
             certHosts?.let { this.clientCertHosts(it) }
-            enrollmentEndpoint?.let { this.enrollmentEndpoint(it) }
-            clientCertEndpoint?.let { this.clientCertEndpoint(it) }
-            vaultReportEndpoint?.let { this.vaultReportEndpoint(it) }
-            clientCertLabel?.let { this.clientCertLabel(it) }
+            fixedEnrollmentEndpoint?.let { this.enrollmentEndpoint(it) }
+            fixedClientCertEndpoint?.let { this.clientCertEndpoint(it) }
+            fixedVaultReportEndpoint?.let { this.vaultReportEndpoint(it) }
+            fixedClientCertLabel?.let { this.clientCertLabel(it) }
             pinsFor?.let { this.wantPinsFor(*it.toTypedArray()) }
             fixedRenewalUrl?.let { this.renewalUrl(it) }
             fixedEnrollmentUrl?.let { this.enrollmentUrl(it) }
@@ -446,7 +490,10 @@ internal object ConfigParser {
         } }
     }
 
-    private fun addVaultFile(builder: PinVaultConfig.Builder, f: Fields, tokens: VaultTokenStore, native: NativeSecurity?, release: Boolean) {
+    private fun addVaultFile(
+        builder: PinVaultConfig.Builder, f: Fields, tokens: VaultTokenStore, native: NativeSecurity?, release: Boolean,
+        wouldRefuse: MutableList<String>,
+    ) {
         val dartKey = f.requireString("key", 128)
         // The file's own key string when it declares the file (the lookup is exact on the characters).
         val key = native?.vaultFiles?.keys?.firstOrNull { it == dartKey } ?: dartKey
@@ -520,6 +567,15 @@ internal object ConfigParser {
         }
         val configApi = fixedByEntry("configApi", declared?.configApi, dartConfigApi)
         val policy = fixedByEntry("accessPolicy", declared?.accessPolicy, dartPolicy)
+        // Which server file is stored under this entry's signature key, encryption and screen lock
+        // (2.14.0): in a release build with a native file the entry must give the path too, or Dart
+        // would point those settings at another file of the same Config API.
+        if (declared != null && declared.endpoint == null && dartEndpoint != null) {
+            val refusal = "${f.path}.endpoint: the app's native security file (${native?.source}) does not give endpoint for vault file " +
+                "'$key', and a release build takes it only from there; declare it in that file's vaultFiles entry"
+            if (entryOnly) throw BridgeInputException(refusal)
+            wouldRefuse += "$refusal."
+        }
         // The tighter of the file's own cap and the config-wide one: a per-file value
         // overrides the config's, so it must not escape the config-wide cap either.
         val cap = listOfNotNull(declared?.maxOfflineAgeMs, native?.require?.vaultFileMaxOfflineAgeMs).minOrNull()

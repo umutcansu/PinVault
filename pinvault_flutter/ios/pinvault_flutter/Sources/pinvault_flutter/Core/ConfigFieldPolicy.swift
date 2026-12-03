@@ -55,7 +55,12 @@ public enum ConfigFieldPolicy {
             "\(api).recoveryPublicKeys", "\(api).requiredRecoverySignatures", "\(api).serverScope", "\(api).clientCaPins",
             "\(api).allowUnsigned", "\(api).allowUnpinnedConfigApi", "\(api).allowServerGeneratedKey",
             // An unhealthy answer rolls every new config back: the path is the file's in a release build.
-            "\(api).healthEndpoint")
+            "\(api).healthEndpoint",
+            // 2.14.0: which config path is fetched, where the enrollment token / renewal and vault
+            // reports go on the block's host, and which stored identity the block presents: the
+            // file's value (else the library's default) in a release build, Dart may only repeat it.
+            "\(api).configEndpoint", "\(api).enrollmentEndpoint", "\(api).clientCertEndpoint", "\(api).vaultReportEndpoint",
+            "\(api).clientCertLabel")
         put(.tighten,
             // On from Dart, or forced on by the file; never off against it.
             "\(api).attestation", "\(api).proofOfPossession",
@@ -64,14 +69,12 @@ public enum ConfigFieldPolicy {
         put(.checked,
             // Must be a block the native file declares.
             "\(api).id",
-            // Relative paths under the block's pinned URL: never absolute, never with a `..` segment.
-            "\(api).configEndpoint", "\(api).enrollmentEndpoint", "\(api).clientCertEndpoint", "\(api).vaultReportEndpoint",
             // The server signs the view it answers; the library refuses a view of another request.
             // Fixed where the file's block gives it; where the file turns managed trust roots on, a
             // release build takes it from the file only (a host left out would fall back to root trust).
             "\(api).wantPinsFor")
         put(.free,
-            "\(api).clientCertLabel", "\(api).clientCertRenewalThreshold", "\(api).disableClientCertRenewal",
+            "\(api).clientCertRenewalThreshold", "\(api).disableClientCertRenewal",
             "\(api).attestationInterval", "\(api).attestationInterval.amount", "\(api).attestationInterval.unit")
 
         // ── Vault files ──────────────────────────────────────────────────
@@ -80,7 +83,8 @@ public enum ConfigFieldPolicy {
         // block's signing keys, PLAIN, NONE) and a Dart value for it is refused.
         put(.native, "\(vault).signaturePublicKey", "\(vault).encryption", "\(vault).userAuth")
         put(.tighten, "\(vault).maxOfflineAge", "\(vault).maxOfflineAge.amount", "\(vault).maxOfflineAge.unit", "\(vault).wipeWhenStale")
-        // A declared key. A relative endpoint without `..`, a declared Config API and the access
+        // A declared key. A relative endpoint without `..` (2.14.0: in a release build with a native
+        // file the entry must give it, Dart may only repeat it), a declared Config API and the access
         // policy (the server decides who may download; the token goes to the block's pinned URL
         // only): fixed where the file's entry gives them, Dart's otherwise — except configApi, which
         // picks the block that vouches for the file: where the entry leaves it out and the file

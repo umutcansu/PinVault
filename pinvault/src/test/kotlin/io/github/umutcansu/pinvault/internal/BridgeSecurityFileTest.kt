@@ -78,7 +78,10 @@ class BridgeSecurityFileTest {
         refused("""{"ios":{"resolve":{"h.example":"1.2.3.4/x"}}}""", "ios.resolve")
         refused("""{"configApis":[{"id":"a"},{"id":"a"}]}""", "declared twice")
         refused("""{"configApis":[{"id":"a","bootstrapPins":[{"hostname":"h.example","sha256":["$pinA"]}]}]}""", "bootstrapPins")
-        refused("""{"configApis":[{"id":"a","configEndpoint":"x"}]}""", "configEndpoint")
+        refused("""{"configApis":[{"id":"a","pinEndpoint":"x"}]}""", "pinEndpoint")
+        // 2.14.0: the five block values a bridge release build takes from the file are judged in the partial mode too.
+        refused("""{"configApis":[{"id":"a","configEndpoint":"/x"}]}""", "configApis[0].configEndpoint")
+        refused("""{"configApis":[{"id":"a","clientCertLabel":"host_api.example.com"}]}""", "configApis[0].clientCertLabel")
         refused("""{"configApis":[{"id":"ä"}]}""", "ASCII")
         refused("""{"vaultFiles":[{"key":"k","endpoint":"../admin"}]}""", "vaultFiles[0].endpoint")
         refused("""{"vaultFiles":[{"key":"a/b"}]}""", "vaultFiles[0].key")

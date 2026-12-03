@@ -92,7 +92,9 @@ final class SecurityFileParityTests: XCTestCase {
             "attestation": true, "tokenHosts": ["api.example.com"], "proofOfPossession": true,
             "clientCertHosts": ["api.example.com:443"],
             "enrollmentUrl": "https://config.example.com:8091/", "renewalUrl": "https://config.example.com:8093/",
-            "healthEndpoint": "health", "maxClientCertLifetimeDays": 90, "wantPinsFor": ["api.example.com"],
+            "healthEndpoint": "health", "configEndpoint": "pinning/v2/config", "enrollmentEndpoint": "pinning/v2/enroll",
+            "clientCertEndpoint": "pinning/v2/certs", "vaultReportEndpoint": "pinning/v2/vault-report", "clientCertLabel": "acme",
+            "maxClientCertLifetimeDays": 90, "wantPinsFor": ["api.example.com"],
             "optional": false, "allowUnsigned": false, "allowUnpinnedConfigApi": false, "allowServerGeneratedKey": true,
         ]
         let require: [String: Any] = [
@@ -131,6 +133,11 @@ final class SecurityFileParityTests: XCTestCase {
         XCTAssertTrue(api.tokenProof)
         XCTAssertTrue(api.allowServerGeneratedKey)
         XCTAssertEqual(api.healthEndpoint, "health")
+        XCTAssertEqual(api.configEndpoint, "pinning/v2/config")
+        XCTAssertEqual(api.enrollmentEndpoint, "pinning/v2/enroll")
+        XCTAssertEqual(api.clientCertEndpoint, "pinning/v2/certs")
+        XCTAssertEqual(api.vaultReportEndpoint, "pinning/v2/vault-report")
+        XCTAssertEqual(api.clientCertLabel, "acme")
         XCTAssertTrue(config.requireUnlockedDevice)
         XCTAssertTrue(config.requireUnlockedDeviceFallback)
         XCTAssertEqual(config.userAuthStrength, .biometricCurrentSet)
@@ -174,6 +181,11 @@ final class SecurityFileParityTests: XCTestCase {
                 "clientCertHosts": b.clientCertHosts.map(hostPort),
                 "maxClientCertLifetimeDays": b.maxClientCertLifetimeDays,
                 "wantPinsFor": b.wantPinsFor,
+                "configEndpoint": b.configEndpoint,
+                "enrollmentEndpoint": b.enrollmentEndpoint,
+                "clientCertEndpoint": b.clientCertEndpoint,
+                "vaultReportEndpoint": b.vaultReportEndpoint,
+                "clientCertLabel": b.clientCertLabel,
             ]
         }
         return [

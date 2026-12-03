@@ -487,6 +487,11 @@ internal object SecurityFile {
         val enrollment = httpsUrl(b, "enrollmentUrl")
         val renewal = httpsUrl(b, "renewalUrl")
         val health = relEndpoint(b, "healthEndpoint", 512)
+        val configPath = pathEndpoint(b, "configEndpoint")
+        val enrollmentPath = pathEndpoint(b, "enrollmentEndpoint")
+        val clientCertPath = pathEndpoint(b, "clientCertEndpoint")
+        val vaultReportPath = pathEndpoint(b, "vaultReportEndpoint")
+        val label = certLabel(b, "clientCertLabel")
         // The library's own cap (ConfigApiBlock's default): a file cannot ask the device to accept longer-lived certificates.
         val lifetime = b.int("maxClientCertLifetimeDays", 1, 825)
         val pinsFor = b.stringList("wantPinsFor", 256, 255)?.also { hostList(StrictJson.child(b.path, "wantPinsFor"), it) }
@@ -507,6 +512,11 @@ internal object SecurityFile {
         val setUp: ConfigApiBlock.Builder.() -> Unit = {
             pins?.let { bootstrapPins(it) }
             health?.let { healthEndpoint(it) }
+            configPath?.let { configEndpoint(it) }
+            enrollmentPath?.let { enrollmentEndpoint(it) }
+            clientCertPath?.let { clientCertEndpoint(it) }
+            vaultReportPath?.let { vaultReportEndpoint(it) }
+            label?.let { clientCertLabel(it) }
             keys?.let { signaturePublicKeys(it) }
             signatureCount?.let { requiredSignatures(it) }
             recoveryKeys?.let { recoveryPublicKeys(it) }
@@ -746,6 +756,62 @@ internal object SecurityFile {
         }
         return v
     }
+
+    /**
+     * `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
+     * `vaultReportEndpoint` (2.14.0): a path under the block's URL. Stricter
+     * than [relEndpoint] on purpose — these keys are new, so nothing written
+     * before breaks: only `A-Z a-z 0-9 . _ ~ - /`, because `?`, `#` and `%`
+     * resolve differently on Android and iOS and one file must mean one
+     * request; not empty, no root, no `.` / `..` / empty segment (a single
+     * trailing `/` is fine). A bridge release build takes these from the file
+     * alone, so a changed bundle cannot move where the token is posted.
+     */
+    private fun pathEndpoint(f: Fields, key: String): String? {
+        val v = f.string(key, 512) ?: return null
+        endpointPathProblem(v)?.let { throw StrictJsonException(StrictJson.child(f.path, key), it) }
+        return v
+    }
+
+    /** Null when [path] is a relative endpoint path by [pathEndpoint]'s rule, else what is wrong. */
+    internal fun endpointPathProblem(path: String): String? {
+        if (path.isEmpty()) return "must not be empty (leave the key out for the library's default)"
+        if (path.startsWith("/")) return "must be a path relative to the block's url (no leading '/')"
+        val bad = path.firstOrNull { !(it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "._~-/") }
+        if (bad != null) {
+            return "holds '${if (bad.code in 0x21..0x7e) bad.toString() else "U+%04X".format(java.util.Locale.ROOT, bad.code)}' " +
+                "(only A-Z a-z 0-9 . _ ~ - /; no scheme, query, fragment, whitespace or percent escape)"
+        }
+        val segments = path.removeSuffix("/").split('/')
+        if (segments.any { it.isEmpty() }) return "has an empty segment ('//')"
+        if (segments.any { it == "." || it == ".." }) return "has a '.' or '..' segment"
+        return null
+    }
+
+    /**
+     * `clientCertLabel` (2.14.0): which stored identity the block presents
+     * (key alias, enrollment state). 1–128 characters (printable ASCII is the
+     * parser's rule) and never `host_…`, the prefix host identities are
+     * stored under: a label must not name a host identity's entry. Two blocks
+     * may share a label (one enrollment serves both).
+     */
+    private fun certLabel(f: Fields, key: String): String? {
+        val v = f.string(key, 512) ?: return null
+        labelProblem(v)?.let { throw StrictJsonException(StrictJson.child(f.path, key), it) }
+        return v
+    }
+
+    /** Null when [label] is a client certificate label by [certLabel]'s rule, else what is wrong. */
+    internal fun labelProblem(label: String): String? = when {
+        label.isEmpty() -> "must not be empty (leave the key out for the label '${PinVaultConfig.DEFAULT_CERT_LABEL}')"
+        label.length > MAX_LABEL_CHARS -> "must be at most $MAX_LABEL_CHARS characters"
+        label.any { it.code !in 0x20..0x7e } -> "must be printable ASCII"
+        label.startsWith(HOST_LABEL_PREFIX) -> "must not start with '$HOST_LABEL_PREFIX' (host identities are stored under that prefix)"
+        else -> null
+    }
+
+    const val MAX_LABEL_CHARS = 128
+    const val HOST_LABEL_PREFIX = "host_"
 
     /** iOS `UserAuthStrength` raw values (`pinvault-ios/Sources/PinVault/Model/UserAuth.swift`). */
     private val USER_AUTH_STRENGTHS = listOf("DEVICE_OWNER", "BIOMETRIC_CURRENT_SET")

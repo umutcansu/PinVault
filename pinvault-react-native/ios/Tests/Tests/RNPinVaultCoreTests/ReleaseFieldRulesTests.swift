@@ -93,13 +93,14 @@ final class ReleaseFieldRulesTests: XCTestCase {
         // A debug build, a release build with the file's declaration, and one without a file are fine.
         XCTAssertNoThrow(try parse(#"{\#(api)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}"#, try file(), release: false))
         XCTAssertNoThrow(try parse(#"{\#(api)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}"#,
-                                   try file(top: #","vaultFiles":[{"key":"doc"}]"#)))
+                                   try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]"#)))
         XCTAssertNoThrow(try parse(#"{"configApis":[{\#(block)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}"#, nil))
     }
 
     // Review 2026-11-14 (K1): a bare entry used to leave the three fields to the bundle.
+    // (2.14.0: "bare" here means an entry with only its endpoint, which a release build needs.)
     func testAVaultFieldTheNativeEntryLeavesOutIsTheLibraryDefaultInAReleaseBuildNeverTheJSValue() throws {
-        let bare = try file(top: #","vaultFiles":[{"key":"doc"}]"#)
+        let bare = try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]"#)
         func doc(_ extra: String) -> String { #"{\#(api)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"\#(extra)}]}"# }
         assertRefused(doc(#","signaturePublicKey":"\#(key)""#), bare, "vaultFiles[0].signaturePublicKey", "does not give signaturePublicKey", "only from there")
         assertRefused(doc(#","encryption":"PLAIN""#), bare, "vaultFiles[0].encryption", "does not give encryption", "only from there")
@@ -111,12 +112,12 @@ final class ReleaseFieldRulesTests: XCTestCase {
         XCTAssertEqual(vault.encryption, VaultFileEncryption.plain)
         XCTAssertEqual(vault.userAuth, UserAuth.none)
         // What the entry gives is the value; JS may repeat it.
-        let full = try file(top: #","vaultFiles":[{"key":"doc","signaturePublicKey":"\#(key)","encryption":"USER_AUTH","userAuth":"REQUIRED"}]"#)
+        let full = try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","signaturePublicKey":"\#(key)","encryption":"USER_AUTH","userAuth":"REQUIRED"}]"#)
         let locked = try XCTUnwrap(try parse(doc(#","encryption":"USER_AUTH""#), full).config.vaultFiles["doc"])
         XCTAssertEqual(locked.signaturePublicKey, key)
         XCTAssertEqual(locked.userAuth, UserAuth.required)
         // An entry that gives one field leaves the other two at the default, not to JS.
-        let keyOnly = try file(top: #","vaultFiles":[{"key":"doc","signaturePublicKey":"\#(key)"}]"#)
+        let keyOnly = try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","signaturePublicKey":"\#(key)"}]"#)
         assertRefused(doc(#","userAuth":"IF_SCREEN_LOCK""#), keyOnly, "does not give userAuth")
         // A debug build, and a release build without a native file, take them from JS as before.
         let debug = try XCTUnwrap(try parse(doc(#","encryption":"USER_AUTH","userAuth":"REQUIRED""#), bare, release: false).config.vaultFiles["doc"])
@@ -139,10 +140,16 @@ final class ReleaseFieldRulesTests: XCTestCase {
         assertRefused(doc(#","configApi":"other""#), fixed, "vaultFiles[0].configApi", "native value is fixed")
         assertRefused(doc(#","accessPolicy":"PUBLIC""#), fixed, "vaultFiles[0].accessPolicy", "native value is fixed")
         assertRefused(doc(#","accessPolicy":"PUBLIC""#), fixed, release: false, "vaultFiles[0].accessPolicy", "native value is fixed")
-        // An entry that does not give them leaves them to JS, as before.
+        // An entry that does not give configApi / accessPolicy leaves them to JS, as before. Its
+        // endpoint is the entry's in a release build (2.14.0): without one, a file JS sends is
+        // refused whatever JS gives; a debug build takes JS's endpoint (and still needs one).
         let bare = try file(top: #","vaultFiles":[{"key":"doc"}]"#)
-        XCTAssertEqual(try parse(doc(#","endpoint":"elsewhere/doc","accessPolicy":"TOKEN""#), bare).config.vaultFiles["doc"]?.endpoint, "elsewhere/doc")
-        assertRefused(doc(""), bare, "vaultFiles[0].endpoint", "required")
+        let withPath = try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]"#)
+        XCTAssertEqual(try parse(doc(#","accessPolicy":"TOKEN""#), withPath).config.vaultFiles["doc"]?.accessPolicy, VaultFileAccessPolicy.token)
+        assertRefused(doc(#","endpoint":"elsewhere/doc","accessPolicy":"TOKEN""#), bare, "vaultFiles[0].endpoint", "gives no endpoint", "'doc'")
+        assertRefused(doc(""), bare, "vaultFiles[0].endpoint", "gives no endpoint")
+        XCTAssertEqual(try parse(doc(#","endpoint":"elsewhere/doc""#), bare, release: false).config.vaultFiles["doc"]?.endpoint, "elsewhere/doc")
+        assertRefused(doc(""), bare, release: false, "vaultFiles[0].endpoint", "required")
         // The file's endpoint follows the endpoint rule too.
         XCTAssertThrowsError(try file(top: #","vaultFiles":[{"key":"doc","endpoint":"../admin"}]"#)) { error in
             XCTAssertTrue(((error as? BridgeInputError)?.message ?? "").contains("'..' path segment"), "\(error)")
@@ -158,14 +165,14 @@ final class ReleaseFieldRulesTests: XCTestCase {
         }
         let both = #"\#(api)},{"id":"second","url":"https://h2.example/"}]"#
         func doc(_ fields: String) -> String { #"{\#(both),"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"\#(fields)}]}"# }
-        let bare = try two(#"{"key":"doc"}"#)
+        let bare = try two(#"{"key":"doc","endpoint":"api/v1/vault/doc"}"#)
         assertRefused(doc(#","configApi":"second""#), bare,
                       "vaultFiles[0].configApi", "declares more than one Config API", "does not give configApi", "only from there", "vaultFiles entry")
         // The default block (what an absent value resolves to) cannot select another block.
         XCTAssertEqual(try parse(doc(#","configApi":"default""#), bare).config.vaultFiles["doc"]?.configApiId, "default")
         XCTAssertEqual(try parse(doc(""), bare).config.vaultFiles["doc"]?.configApiId, "default")
         // An entry that gives configApi keeps today's rule: the entry wins, another JS value is refused.
-        let fixed = try two(#"{"key":"doc","configApi":"second"}"#)
+        let fixed = try two(#"{"key":"doc","endpoint":"api/v1/vault/doc","configApi":"second"}"#)
         XCTAssertEqual(try parse(doc(""), fixed).config.vaultFiles["doc"]?.configApiId, "second")
         XCTAssertEqual(try parse(doc(#","configApi":"second""#), fixed).config.vaultFiles["doc"]?.configApiId, "second")
         assertRefused(doc(#","configApi":"default""#), fixed, "vaultFiles[0].configApi", "native value is fixed")
@@ -173,7 +180,7 @@ final class ReleaseFieldRulesTests: XCTestCase {
         XCTAssertEqual(try parse(doc(#","configApi":"second""#), bare, release: false).config.vaultFiles["doc"]?.configApiId, "second")
         // One native block: JS can only name that block, whatever its id.
         let mainBlock = block.replacingOccurrences(of: #""id":"default""#, with: #""id":"main""#)
-        let one = try NativeSecurity.parse(#"{"configApis":[{\#(mainBlock)}],"vaultFiles":[{"key":"doc"}]}"#, source: "pinvault_security.json")
+        let one = try NativeSecurity.parse(#"{"configApis":[{\#(mainBlock)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]}"#, source: "pinvault_security.json")
         let js = #"{"configApis":[{"id":"main","url":"https://h.example:8081/"}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","configApi":"main"}]}"#
         XCTAssertEqual(try parse(js, one).config.vaultFiles["doc"]?.configApiId, "main")
     }
@@ -230,14 +237,14 @@ final class ReleaseFieldRulesTests: XCTestCase {
     }
 
     func testTheFileCanMakeAVaultFileWipeItsStaleCopy() throws {
-        let wipes = try file(top: #","vaultFiles":[{"key":"doc","wipeWhenStale":true}]"#)
+        let wipes = try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","wipeWhenStale":true}]"#)
         let vault = try XCTUnwrap(try parse(
             #"{\#(api)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","maxOfflineAge":{"amount":1,"unit":"DAYS"}}]}"#, wipes
         ).config.vaultFiles["doc"])
         XCTAssertTrue(vault.wipeWhenStale)
         let plain = try XCTUnwrap(try parse(
             #"{\#(api)}],"vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc","maxOfflineAge":{"amount":1,"unit":"DAYS"}}]}"#,
-            try file(top: #","vaultFiles":[{"key":"doc"}]"#)
+            try file(top: #","vaultFiles":[{"key":"doc","endpoint":"api/v1/vault/doc"}]"#)
         ).config.vaultFiles["doc"])
         XCTAssertFalse(plain.wipeWhenStale)
     }
