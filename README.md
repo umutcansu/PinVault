@@ -382,10 +382,13 @@ A backend with its own paths or an app with its own identity label (2.14.0): a
 block may also give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
 `vaultReportEndpoint` and `clientCertLabel`, and a start from the file applies
 them. The endpoints are paths under the block's `url` — no leading `/`, only
-`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment, so no query string —
-and the label is 1–128 printable ASCII, not starting with `host_`. Left out,
-the library defaults apply. PinVault 2.13.0 and older refuse a file that uses
-these keys.
+`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment, so no query string;
+`clientCertEndpoint` also not ending in `/` (2.15.0: the library appends
+`/renew` and `/<host>/download`) — and the label is 1–128 printable ASCII, not
+starting with `host_`. Left out, the library defaults apply. PinVault 2.13.0
+and older refuse a file that uses these keys. From 2.15.0 the label rule holds
+for every block, in code too: `ConfigApiBlock.Builder.build()` refuses such a
+label (host certificates are stored as `host_<hostname>` in the same store).
 
 Per-device values never go in the file: enroll after the start with
 `PinVault.enrollForResult(context, token)` (iOS `enrollForResult(token:)`). For a

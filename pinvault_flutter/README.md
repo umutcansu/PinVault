@@ -117,9 +117,10 @@ posted; `clientCertLabel` decides which stored identity the block presents.
 They are optional keys of a `configApis[]` block (the values in the example
 above are the library defaults). The four endpoints are paths under the block's
 `url`: not empty, no leading `/`, only `A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or
-empty segment (one trailing `/` is fine) — so no query string, fragment or
-percent escape (`pins?tenant=acme` has no form in the file). `clientCertLabel`
-is 1–128 printable ASCII and does not start with `host_`. The effective value
+empty segment (one trailing `/` is fine, except on `clientCertEndpoint`, 2.15.0)
+— so no query string, fragment or percent escape (`pins?tenant=acme` has no
+form in the file). `clientCertLabel` is 1–128 printable ASCII and does not
+start with `host_` (2.15.0: also a label in the Dart config, in every build). The effective value
 is the file's, else the library default; Dart may leave the field out or repeat
 the effective value, any other value fails `start` with `E_INVALID_CONFIG`
 naming the key and the block. A value the file gives is fixed in every build;

@@ -1,5 +1,62 @@
 # Changelog
 
+## Unreleased
+
+Security review 2026-12-03 (no high finding).
+
+### Server
+
+- **The settings import card shows every value in full.** Rows were cut at
+  200 characters, so a long host list, the last of 20 pins or a long setting
+  value was approved unseen; the `settings_imported` audit entry had the same
+  cut rows. The card also shows the live certificate check of every scope whose
+  pins change, and a warning or an override is audited
+  (`live_check_warning` / `live_check_overridden`) as on a pin write.
+- **A settings import checks everything it read before it writes anything.**
+  Settings and attestation policies were written from a snapshot taken before
+  the live probes, so a change saved in between was silently reverted; a new
+  Config API was created before the pins were found stale. Now `409
+  stale_import` (settings, attestation policy, vault file policy, Config API
+  list) or `409 stale_config` (pins), nothing written; settings and policies are
+  saved conditionally. Each part writes its own route's audit event
+  (`host_acl_changed`, `vault_policy_changed`, `attestation_policy_updated`);
+  `settings_import_failed` lists what was written when a write stops half-way.
+  The body may be up to `ADMIN_UPLOAD_MAX_BYTES` (it was the 64 KB device cap).
+- **An offline backup pin is never a certificate authority's key**: `422
+  backup_is_ca` for a CA of the JVM trust store or the server's own server and
+  client CAs (apps match bootstrap pins along the served chain). The card shows
+  the pin in full.
+- **Automatic renewal of the Config API certificate**: a certificate not yet
+  valid by the server's clock is renewed at the next check (a clock pushed
+  forward used to leave devices locked out until someone renewed by hand);
+  `MANAGEMENT_HTTPS_PORT`, which keeps the certificate it loaded at start, is
+  audited as `bootstrap_cert_restart_required` and listed by the expiry monitor
+  until the server restarts.
+
+### Libraries and bridges
+
+- **`clientCertEndpoint` never yields `…//renew`** (Android, iOS). The security
+  file refuses a trailing `/` on `clientCertEndpoint` (the library appends
+  `/renew` and `/<host>/download` to it; the other three endpoint keys still
+  accept one), and the library strips trailing slashes from it before
+  appending, so `clientCertEndpoint("certs/")` in code works too. A backend
+  that answered 404/405 for the doubled path made renewal "unsupported" and the
+  certificate ran out quietly. Fixture: two new `security-file.json` cases.
+- **A block's `clientCertLabel` is checked by the library itself** (Android,
+  iOS, every bridge). 1–128 printable ASCII, not starting with `host_` (host
+  identities are stored as `host_<hostname>` in the same store, so such a label
+  presented, overwrote or deleted that host's certificate). The rule lived only
+  in the security file reader and the bridges' `label` argument check; now the
+  builder throws, a constructor-made block fails at init, and the bridges
+  refuse a JS / Dart `clientCertLabel` at parse in every build. Code that used
+  an empty, non-ASCII, over-long or `host_…` label now fails to start.
+- **iOS bridges read their Info.plist switches unlocalized.**
+  `PinVaultAcceptFileRelaxations`, `PinVaultAllowNoNativeSecurityFile` and (React
+  Native) `PinVaultPinReactNativeNetworking` are read from
+  `Bundle.infoDictionary`, not `object(forInfoDictionaryKey:)`, which prefers an
+  `InfoPlist.strings` value and could make the verdict depend on the device's
+  language.
+
 ## 2.14.0 — 2026-12-03 — the bridges take relaxations and five block values only from the native security file
 
 **Breaking for React Native / Flutter release builds that ship a native security

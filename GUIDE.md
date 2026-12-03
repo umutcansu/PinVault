@@ -425,8 +425,12 @@ optional block keys: `configEndpoint`, `healthEndpoint`, `enrollmentEndpoint`,
 `clientCertEndpoint`, `vaultReportEndpoint`, and `clientCertLabel` for the
 identity's label. The four new endpoint keys are stricter than the builder: a
 path under the block's `url` with no leading `/`, only `A-Z a-z 0-9 . _ ~ - /`
-and no `.`, `..` or empty segment, so a query string cannot be written there.
-`clientCertLabel` is 1–128 printable ASCII and does not start with `host_`.
+and no `.`, `..` or empty segment, so a query string cannot be written there;
+`clientCertEndpoint` must not end in `/` (the library appends `/renew` and
+`/<host>/download`; in code a trailing `/` is trimmed). `clientCertLabel` is
+1–128 printable ASCII and does not start with `host_` — from 2.15.0 for every
+block, the builder's `clientCertLabel(...)` included, because host certificates
+are stored as `host_<hostname>` in the same store.
 In React Native and Flutter release builds these values come only from the
 native security file.
 
@@ -659,7 +663,8 @@ PinVault.enrolledClientNotAfter(context)   // (2.1) when it expires (epoch ms), 
 PinVault.unenroll(context)             // remove it; the next request presents no cert
 ```
 
-Certificates are stored under the Config API block's `clientCertLabel(...)`;
+Certificates are stored under the Config API block's `clientCertLabel(...)`
+(1–128 printable ASCII, never `host_…`: host certificates live there);
 every call above except `autoEnroll` takes an optional `label` to address
 another one (`autoEnroll(context)` always uses the default block's label).
 

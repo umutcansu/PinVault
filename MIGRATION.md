@@ -4,6 +4,35 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.14.0 to 2.15.0
+
+**An app whose Config API block uses an unusual client certificate label may
+refuse to start.** The library now checks `clientCertLabel` itself, in code
+mode, for a constructor-made block and in every bridge, as the security file
+already did: 1–128 printable ASCII characters, not empty, not starting with
+`host_`. Host certificates are stored as `host_<hostname>` in the same store, so
+a block labelled `host_api.example.com` presented, overwrote or deleted that
+host's certificate. The default label (`default`) and ordinary names are not
+affected.
+
+When it breaks: Android `ConfigApiBlock.Builder.build()` throws
+`IllegalArgumentException` (a constructor-made block fails at `init`), iOS
+`build()` throws `PinVaultError.invalidConfiguration` (an initializer-made block
+fails at start), React Native / Flutter `start` is refused with
+`E_INVALID_CONFIG` naming `configApis[n].clientCertLabel`. Choose another label;
+the certificate stored under the old one is not moved (enroll again under the
+new label, or keep a valid old label).
+
+`clientCertEndpoint` in a security file must not end with `/` (the library
+appends `/renew` and `/<host>/download` to it). In code, a trailing `/` is
+trimmed, so nothing changes there.
+
+Server (`demo-server`): a settings import now answers `409 stale_import` when
+the saved settings, an attestation policy, a vault file's policy or the Config
+API list changed while it was being prepared; preview the file again. Adding an
+offline backup pin that belongs to a certificate authority is refused with `422
+backup_is_ca`.
+
 ## Upgrading from 2.13.0 to 2.14.0
 
 **A release build of a React Native or Flutter app may refuse to start after

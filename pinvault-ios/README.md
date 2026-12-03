@@ -89,8 +89,10 @@ means the library was compiled without `DEBUG`. A token that arrives by QR code
 or link goes through `EnrollmentLink.parse(text)`. From 2.14.0 a block may also
 give `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`,
 `vaultReportEndpoint` (paths under the block's `url`: no leading `/`, only
-`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment) and `clientCertLabel`
-(1–128 printable ASCII, not starting with `host_`); a start from the file
+`A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment; `clientCertEndpoint`
+not ending in `/`) and `clientCertLabel` (1–128 printable ASCII, not starting
+with `host_` — from 2.15.0 every block is held to that, `build()` and start
+included); a start from the file
 applies them, and left out the library defaults apply. Details and the Android
 counterpart: the repository [README](../README.md#or-start-from-a-file).
 

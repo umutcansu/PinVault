@@ -313,9 +313,12 @@ above are the library defaults):
 
 - the four endpoints are paths under the block's `url`: not empty, no leading
   `/`, only `A-Z a-z 0-9 . _ ~ - /`, no `.`, `..` or empty segment (one trailing
-  `/` is fine). That leaves out a query string, a fragment and percent escapes:
-  `pins?tenant=acme` has no form in the file;
-- `clientCertLabel` is 1–128 printable ASCII and does not start with `host_`.
+  `/` is fine, except on `clientCertEndpoint`: the library appends `/renew` and
+  `/<host>/download` to it, 2.15.0). That leaves out a query string, a fragment
+  and percent escapes: `pins?tenant=acme` has no form in the file;
+- `clientCertLabel` is 1–128 printable ASCII and does not start with `host_`
+  (2.15.0: also a label in the JS config, in every build, and the library
+  refuses such a block at start).
 
 The effective value is the file's, else the library default
 (`api/v1/certificate-config`, `api/v1/client-certs/enroll`,
