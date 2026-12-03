@@ -7,12 +7,21 @@
 //     faceIDPermission: "Unlock your protected files", // NSFaceIDUsageDescription (userAuth vault files)
 //     backgroundUpdates: true,                          // schedulePeriodicUpdates on iOS
 //     allowNoNativeSecurityFile: false,                 // release builds without the file (not recommended)
+//     acceptFileRelaxations: ["demo:allowUnsigned"],    // relaxations of the file a RELEASE build may keep
 //     pinReactNativeNetworking: true                    // false = RN's own networking stays unpinned
 //   }]]
 //
 // Every option is optional. Without `nativeSecurityFile` a release build
 // refuses a config with Config APIs or static pins (README, "Native security
 // file") unless `allowNoNativeSecurityFile` is true.
+//
+// `acceptFileRelaxations` (2.14.0): a release build refuses to start when the
+// native security file gives a block `allowUnsigned`, `allowUnpinnedConfigApi`
+// or `allowServerGeneratedKey` that the app has not acknowledged natively. Each
+// entry is "<blockId>:<relaxation>"; the plugin writes them to the Android
+// manifest and to Info.plist, and at prebuild compares them with the file: an
+// entry that matches nothing in the file stops prebuild, a relaxation without
+// an entry is a warning (the release build would refuse to start).
 const fs = require('fs');
 const path = require('path');
 
@@ -66,12 +75,16 @@ const OWN_RULES = {
 };
 const MERGED_PREFIX = 'pinvault_merged_';
 const MERGED_FROM = /<!-- pinvault-merged-from: @xml\/([A-Za-z0-9_]+) -->/;
+const ACCEPT_RELAXATIONS_META = 'io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS';
+const ACCEPT_RELAXATIONS_PLIST = 'PinVaultAcceptFileRelaxations';
+const RELAXATIONS = ['allowUnsigned', 'allowUnpinnedConfigApi', 'allowServerGeneratedKey'];
 const KNOWN_OPTIONS = [
   'nativeSecurityFile',
   'faceIDPermission',
   'backgroundUpdates',
   'allowNoNativeSecurityFile',
   'pinReactNativeNetworking',
+  'acceptFileRelaxations',
 ];
 
 function checkOptions(options) {
@@ -88,7 +101,62 @@ function checkOptions(options) {
       throw new Error(`[${pkg.name}] ${k} must be a non-empty string`);
     }
   }
+  if (props.acceptFileRelaxations !== undefined) {
+    const entries = props.acceptFileRelaxations;
+    if (!Array.isArray(entries) || entries.some((e) => typeof e !== 'string')) {
+      throw new Error(`[${pkg.name}] acceptFileRelaxations must be a list of "<blockId>:<relaxation>" texts`);
+    }
+    for (const entry of entries) {
+      const at = entry.lastIndexOf(':');
+      const id = at < 0 ? '' : entry.slice(0, at);
+      const relaxation = at < 0 ? '' : entry.slice(at + 1);
+      // The native value separates entries with commas and whitespace, so an id cannot hold either.
+      if (id === '' || /[\s,]/.test(entry) || !RELAXATIONS.includes(relaxation)) {
+        throw new Error(
+          `[${pkg.name}] acceptFileRelaxations: "${entry}" is not "<blockId>:<relaxation>" ` +
+            `(relaxation: ${RELAXATIONS.join(' | ')}; no comma or space in the id)`
+        );
+      }
+    }
+  }
   return props;
+}
+
+/**
+ * The entries against the file they acknowledge, as the bridges judge them at
+ * start: `errors` stop prebuild (an entry for a block the file does not declare
+ * or a relaxation the block does not have; entries without a file), `warnings`
+ * are relaxations of the file that no entry acknowledges (a release build of
+ * the app would refuse to start).
+ */
+function relaxationCheck(fileText, entries) {
+  const acknowledged = entries || [];
+  if (fileText === null) {
+    return {
+      errors: acknowledged.length === 0 ? [] : ['acceptFileRelaxations is set, but there is no nativeSecurityFile whose relaxations it could acknowledge'],
+      warnings: [],
+    };
+  }
+  const file = JSON.parse(fileText);
+  const blocks = Array.isArray(file.configApis) ? file.configApis.filter((b) => b && typeof b === 'object') : [];
+  const stated = [];
+  for (const block of blocks) {
+    for (const relaxation of RELAXATIONS) {
+      if (block[relaxation] === true) stated.push(`${block.id}:${relaxation}`);
+    }
+  }
+  const errors = acknowledged
+    .filter((entry) => !stated.includes(entry))
+    .map((entry) => {
+      const id = entry.slice(0, entry.lastIndexOf(':'));
+      return blocks.some((b) => b.id === id)
+        ? `acceptFileRelaxations: "${entry}" — Config API '${id}' has no such relaxation in the native security file`
+        : `acceptFileRelaxations: "${entry}" — the native security file declares no Config API '${id}'`;
+    });
+  const warnings = stated
+    .filter((entry) => !acknowledged.includes(entry))
+    .map((entry) => `the native security file states ${entry}, which acceptFileRelaxations does not acknowledge: a release build will refuse to start`);
+  return { errors, warnings };
 }
 
 /** "15.1" < "16.0": dotted numeric versions. */
@@ -159,6 +227,9 @@ function applyInfoPlist(plist, props) {
   else delete out.PinVaultAllowNoNativeSecurityFile;
   if (props.pinReactNativeNetworking === false) out.PinVaultPinReactNativeNetworking = false;
   else delete out.PinVaultPinReactNativeNetworking;
+  const accepted = props.acceptFileRelaxations || [];
+  if (accepted.length > 0) out[ACCEPT_RELAXATIONS_PLIST] = [...accepted];
+  else delete out[ACCEPT_RELAXATIONS_PLIST];
   return out;
 }
 
@@ -169,6 +240,13 @@ function applyAndroidManifest(manifest, props) {
     AndroidConfig.Manifest.addMetaDataItemToMainApplication(app, ALLOW_NO_FILE_META, 'true');
   } else {
     AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(app, ALLOW_NO_FILE_META);
+  }
+  const accepted = props.acceptFileRelaxations || [];
+  if (accepted.length > 0) {
+    // "<id>:<relaxation>" always holds letters, so the build tools keep the value a string.
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(app, ACCEPT_RELAXATIONS_META, accepted.join(', '));
+  } else {
+    AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(app, ACCEPT_RELAXATIONS_META);
   }
   app.provider = (app.provider || []).filter((p) => p.$['android:name'] !== NETWORKING_PROVIDER);
   if (props.pinReactNativeNetworking === false) {
@@ -317,6 +395,14 @@ async function mergeAndroidBackupRules(projectRoot, platformRoot) {
 function withPinVault(config, options) {
   const props = checkOptions(options);
 
+  // The acknowledgement against the file it speaks about, on whichever platform is prebuilt.
+  const checkRelaxations = (projectRoot) => {
+    const text = props.nativeSecurityFile ? readSecurityFile(projectRoot, props.nativeSecurityFile) : null;
+    const { errors, warnings } = relaxationCheck(text, props.acceptFileRelaxations);
+    if (errors.length > 0) throw new Error(`[${pkg.name}] ${errors.join('; ')}`);
+    warnings.forEach((w) => console.warn(`[${pkg.name}] ${w}`));
+  };
+
   // iOS 16: the PinVault Swift package's minimum.
   config = withPodfileProperties(config, (c) => {
     const current = c.modResults['ios.deploymentTarget'];
@@ -336,10 +422,12 @@ function withPinVault(config, options) {
   });
 
   config = withInfoPlist(config, (c) => {
+    checkRelaxations(c.modRequest.projectRoot);
     c.modResults = applyInfoPlist(c.modResults, props);
     return c;
   });
   config = withAndroidManifest(config, (c) => {
+    checkRelaxations(c.modRequest.projectRoot);
     c.modResults = applyAndroidManifest(c.modResults, props);
     return c;
   });
@@ -395,5 +483,5 @@ function withPinVault(config, options) {
 module.exports = createRunOncePlugin(withPinVault, pkg.name, pkg.version);
 module.exports.internal = {
   addBackgroundTaskToAppDelegate, applyInfoPlist, applyAndroidManifest, checkOptions, versionLess,
-  mergeBackupRules, mergeAndroidBackupRules, BACKUP_EXCLUDES,
+  mergeBackupRules, mergeAndroidBackupRules, BACKUP_EXCLUDES, relaxationCheck,
 };

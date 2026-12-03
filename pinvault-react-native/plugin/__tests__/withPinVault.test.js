@@ -6,7 +6,7 @@ const plugin = require('../../app.plugin');
 
 const {
   addBackgroundTaskToAppDelegate, applyInfoPlist, applyAndroidManifest, checkOptions, versionLess,
-  mergeBackupRules, mergeAndroidBackupRules, BACKUP_EXCLUDES,
+  mergeBackupRules, mergeAndroidBackupRules, BACKUP_EXCLUDES, relaxationCheck,
 } = plugin.internal;
 
 // Expo SDK 54's AppDelegate.swift, trimmed to what the plugin edits.
@@ -88,6 +88,67 @@ describe('Expo config plugin', () => {
     const back = applyAndroidManifest(relaxed, {});
     expect(back.manifest.application[0]['meta-data']).toEqual([]);
     expect(back.manifest.application[0].provider).toEqual([]);
+  });
+
+  it('writes the acknowledged file relaxations to both platforms, and takes them away again', () => {
+    const entries = ['demo:allowUnsigned', 'default-tls:allowServerGeneratedKey'];
+    const plist = applyInfoPlist({}, { acceptFileRelaxations: entries });
+    expect(plist.PinVaultAcceptFileRelaxations).toEqual(entries);
+    expect(applyInfoPlist(plist, {}).PinVaultAcceptFileRelaxations).toBeUndefined();
+    expect(applyInfoPlist(plist, { acceptFileRelaxations: [] }).PinVaultAcceptFileRelaxations).toBeUndefined();
+
+    const written = applyAndroidManifest(manifest(), { acceptFileRelaxations: entries });
+    const named = (m) => (m.manifest.application[0]['meta-data'] || [])
+      .filter((x) => x.$['android:name'] === 'io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS');
+    expect(named(written)).toEqual([
+      {
+        $: {
+          'android:name': 'io.github.umutcansu.pinvault.ACCEPT_FILE_RELAXATIONS',
+          'android:value': 'demo:allowUnsigned, default-tls:allowServerGeneratedKey',
+        },
+      },
+    ]);
+    expect(named(applyAndroidManifest(written, {}))).toEqual([]);
+  });
+
+  it('holds acceptFileRelaxations to "<blockId>:<relaxation>"', () => {
+    expect(checkOptions({ acceptFileRelaxations: ['a:b:allowUnsigned'] }).acceptFileRelaxations).toEqual(['a:b:allowUnsigned']);
+    expect(() => checkOptions({ acceptFileRelaxations: 'demo:allowUnsigned' })).toThrow(/must be a list/);
+    expect(() => checkOptions({ acceptFileRelaxations: [1] })).toThrow(/must be a list/);
+    expect(() => checkOptions({ acceptFileRelaxations: ['demo'] })).toThrow(/is not "<blockId>:<relaxation>"/);
+    expect(() => checkOptions({ acceptFileRelaxations: ['demo:allowEverything'] })).toThrow(/is not "<blockId>:<relaxation>"/);
+    expect(() => checkOptions({ acceptFileRelaxations: [':allowUnsigned'] })).toThrow(/is not "<blockId>:<relaxation>"/);
+    expect(() => checkOptions({ acceptFileRelaxations: ['my block:allowUnsigned'] })).toThrow(/no comma or space/);
+    expect(() => checkOptions({ acceptFileRelaxations: ['a,b:allowUnsigned'] })).toThrow(/no comma or space/);
+  });
+
+  it('compares the acknowledgement with the file at prebuild', () => {
+    const file = JSON.stringify({
+      configApis: [
+        { id: 'default-tls', url: 'https://c.example.com/', allowServerGeneratedKey: true },
+        { id: 'demo', url: 'https://d.example.com/', allowUnsigned: true, allowUnpinnedConfigApi: false, optional: true },
+      ],
+    });
+    expect(relaxationCheck(file, ['default-tls:allowServerGeneratedKey', 'demo:allowUnsigned'])).toEqual({ errors: [], warnings: [] });
+
+    // A relaxation nobody acknowledged: a warning naming it (the release build would not start).
+    const missing = relaxationCheck(file, ['demo:allowUnsigned']);
+    expect(missing.errors).toEqual([]);
+    expect(missing.warnings).toHaveLength(1);
+    expect(missing.warnings[0]).toContain('default-tls:allowServerGeneratedKey');
+
+    // An entry that matches nothing: an error (a typo, or the file changed under it).
+    const stale = relaxationCheck(file, ['default-tls:allowServerGeneratedKey', 'demo:allowUnsigned', 'elsewhere:allowUnsigned', 'demo:allowUnpinnedConfigApi']);
+    expect(stale.errors).toHaveLength(2);
+    expect(stale.errors[0]).toContain("no Config API 'elsewhere'");
+    expect(stale.errors[1]).toContain("'demo' has no such relaxation");
+
+    // No file at all.
+    expect(relaxationCheck(null, [])).toEqual({ errors: [], warnings: [] });
+    expect(relaxationCheck(null, undefined)).toEqual({ errors: [], warnings: [] });
+    expect(relaxationCheck(null, ['demo:allowUnsigned']).errors[0]).toContain('no nativeSecurityFile');
+    // A file without relaxations and no entries: nothing to say.
+    expect(relaxationCheck(JSON.stringify({ configApis: [{ id: 'a' }] }), undefined)).toEqual({ errors: [], warnings: [] });
   });
 
   it('refuses unknown options and wrong types', () => {
