@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.15.0 — 2026-12-04
 
-Needs the matching core. What to change: MIGRATION.md, "Upgrading from 2.14.0
+Needs the 2.15.0 core. What to change: MIGRATION.md, "Upgrading from 2.14.0
 to 2.15.0".
 
 - A block's `clientCertLabel` in the JS config is held to the label rule in

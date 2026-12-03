@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.15.0 — 2026-12-04 — security review: honest settings import card, one label rule for every block
 
 Security review 2026-12-03 (no high finding).
 
