@@ -939,6 +939,7 @@ let _testDeviceUid = null;
 function testDeviceUid() {
   if (_testDeviceUid) return _testDeviceUid;
   const udid = (require('./state').read() || {}).serial || env.IOS_UDID;
+  if (!udid) throw new Error('Test simülatörü yok: E2E_IOS_UDID ver');
   _testDeviceUid = new Device(udid).appAndroidId(env.APP_ID);
   return _testDeviceUid;
 }

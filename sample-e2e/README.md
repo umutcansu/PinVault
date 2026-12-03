@@ -58,14 +58,19 @@ Yeni senaryolar PLAN.md'deki gruplara göre eklenir: sıfırdan kurulum (K), pin
 
 ```bash
 npm install
-npm test                    # bağlı cihazda
-npm run test:emulator       # cihaz yoksa AVD'yi ekransız açar, bitince kapatır
+ANDROID_SERIAL=emulator-5580 npm test     # bu cihazda (cihaz her koşuda açıkça verilir)
+E2E_AVD=<avd adı> npm run test:emulator   # bu koşuya bir AVD'yi ekransız açar, bitince kapatır
+E2E_NO_DEVICE=1 npx playwright test tests/K07-swagger-dil-ve-sayfalama.spec.js   # cihazsız: panel / sunucu senaryoları
 npm run report              # Playwright'ın HTML raporu
 npm run evidence            # tek dosyalık kanıt sayfası
 npm run check-evidence      # kanıt sayfası denetimi (kanıtsız adım, tekrar görüntü, gizli değer)
 ```
 
-Tek bir senaryo için: `npx playwright test tests/12-mtls-enroll-and-revoke.spec.js`.
+Tek bir senaryo için: `ANDROID_SERIAL=… npx playwright test tests/12-mtls-enroll-and-revoke.spec.js`.
+
+**Başka bir kopyayla aynı makinede:** bu paket PinVault Cloud'da da duruyor (`server/sample-e2e`). İki kopya birbirinin cihazına ve sunucusuna dokunmasın diye:
+- Koşu bağlı ilk cihazı kendiliğinden seçmez: `ANDROID_SERIAL`, `E2E_AVD` ya da (iOS) `E2E_IOS_UDID` verilmezse durur, bağlı cihazları sayar. Cihaz istemeyen senaryolar `E2E_NO_DEVICE=1` ile koşar; o kipte uygulama derlenmez ve kurulmaz, cihaz isteyen bir senaryo açık bir hatayla durur.
+- Ana host ve geçici test sunucusu yalnızca bu checkout'un klasöründen başlatılmış container'larsa kullanılır (Docker Compose'un `working_dir` etiketi) ve beklenen portu yayınlamaları gerekir (`lib/containerOwner.js`). Aynı adda ya da aynı portta başkasının container'ı varsa koşu hiçbir şeye dokunmadan durur; koşu sonu temizliği yalnızca kendi kurduğunu siler.
 
 **Panelde kurulum turu (video):** `E2E_FRESH_PORT_BASE=6950 node scripts/record-setup-tour.js --fresh` geçici test sunucusunu kurar, gerçek paneli Playwright ile tıklama tıklama sürerken ekran kaydı alır (vurgu halkası, imleç, altta TR/EN alt yazı) ve `docs/animation/pinvault-panelde-kurulum.tr.mp4` ile `pinvault-setup-in-the-dashboard.en.mp4` dosyalarını (+ posterler, + bölüm zamanlarını tutan `.chapters.vtt`) yazar. Panel 1.35× büyütülerek kaydedilir (`--zoom`), yazıları okunsun diye. Telefon gerekmez; ffmpeg gerekir. Alt yazılar ve bölüm adları `scripts/setup-tour-captions.js` içinde; panel değişince yeniden kaydedilir.
 
@@ -74,7 +79,7 @@ Tek bir senaryo için: `npx playwright test tests/12-mtls-enroll-and-revoke.spec
 Kurulum aşaması şunları yapar:
 
 1. Host'un sağlığını ve `.env`'deki API anahtarını kontrol eder, `scripts/provision.sh` ile mTLS Config API'sini, host'un kendi pin kaydını ve mock hedef host'ları açar.
-2. Cihaz yoksa ve `E2E_AVD` verilmişse emülatörü salt-okunur açar. AVD'ye kalıcı hiçbir şey yazılmaz.
+2. `ANDROID_SERIAL` verilmemiş ve `E2E_AVD` verilmişse o emülatörü salt-okunur açar; AVD'ye kalıcı hiçbir şey yazılmaz. İkisi de yoksa (ve `E2E_NO_DEVICE=1` değilse) durur.
 3. Host değerlerini `.local/sample-host.properties` dosyasına yazar: IP, cihazların bağlandığı portlar, Config API kimlikleri, uygulamaya gömülen ilk pin'ler (bootstrap), imza anahtarları, hedefin canlı pin'leri, özel backend anahtarları. İstemciyi bu dosyayla derleyip kurar. İmza anahtarları sunucunun birincil anahtarı (`GET /api/v1/signing-key`) ile çevrimdışı yedek anahtar `.local/offline-keys/backup-1`'dir; kurtarma anahtarı `recovery-1`. Bu çevrimdışı anahtarlar bir kez üretilir ve koşular arasında korunur, yoksa APK her koşuda yeniden derlenirdi.
 4. Sunucuyu temel duruma getirir.
 
@@ -90,8 +95,9 @@ Her koşu `evidence/index.html` dosyasını yeniden üretir. En üstte kapsam ma
 
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
-| `ANDROID_SERIAL` | ilk bağlı cihaz | Birden fazla cihaz varsa hangisi |
-| `E2E_AVD` | yok | Cihaz yoksa açılacak AVD |
+| `ANDROID_SERIAL` | yok | Koşunun cihazı (zorunlu, `E2E_AVD` ya da `E2E_NO_DEVICE=1` verilmediyse); bağlı ilk cihaz kendiliğinden seçilmez |
+| `E2E_AVD` | yok | `ANDROID_SERIAL` yoksa bu koşu için açılacak AVD |
+| `E2E_NO_DEVICE` | yok | `1`: cihazsız koşu (yalnızca panel / sunucu senaryoları); uygulama derlenmez ve kurulmaz |
 | `E2E_ANDROID_ID` | adb'den okunur | Uygulamanın ANDROID_ID'si: kayıt token'ları varsayılan olarak buna bağlanır (panelde "Cihaz kimliği"). Emülatörde kendiliğinden okunur (API 26+ root ile `settings_ssaid.xml`, shell'in `settings get secure android_id` değeri uygulamanınki değil); gerçek telefonda uygulamanın mTLS ekranındaki "Cihaz kimliği" verilir |
 | `E2E_KEEP_EMULATOR` | yok | `1` ise açılan emülatör test sonunda kapatılmaz |
 | `E2E_SKIP_BUILD` | yok | `1` ise istemci derlenmez (host değerleri değişmediyse) |

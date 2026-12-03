@@ -64,8 +64,18 @@ const GRADLE_BUILD = VARIANT === 'e2e'
   : ['assembleDebug', '-Psample.e2eScreenshots=true'];
 
 // ── iOS ────────────────────────────────────────────────────────────────────
-/** iOS koşusunun simülatörü (yalnızca bu koşuya ayrılmış olmalı: veri ve Keychain silinir). */
-const IOS_UDID = process.env.E2E_IOS_UDID || '1D7D6D18-E5B5-4997-A5BD-459A4A2DFB62';
+/**
+ * iOS koşusunun simülatörü (yalnızca bu koşuya ayrılmış olmalı: veri ve Keychain
+ * silinir). Varsayılanı yok: aynı makinede bu paketin başka bir kopyası (PinVault
+ * Cloud) da koşabiliyor; cihaz her koşuda açıkça verilir (global-setup.js).
+ */
+const IOS_UDID = process.env.E2E_IOS_UDID || '';
+/**
+ * Cihazsız koşu (E2E_NO_DEVICE=1): yalnızca panel / sunucu senaryoları için.
+ * Global setup cihaz seçmez, uygulama derlemez ve kurmaz; cihaz isteyen bir
+ * senaryo açık bir hatayla durur (lib/fixtures.js).
+ */
+const NO_DEVICE = process.env.E2E_NO_DEVICE === '1';
 /**
  * sample-client-ios derleme yapılandırması: Debug (test kontrolleri) ya da
  * E2E (Release optimizasyonu + test kontrolleri + teşhis log'ları); Android'in
@@ -273,6 +283,7 @@ module.exports = {
   APP_ARTIFACT: PLATFORM === 'ios' ? IOS_APP : path.join(ANDROID_CLIENT_DIR, `app/build/outputs/apk/${VARIANT}/app-${VARIANT}.apk`),
   APP_ARTIFACT_EXT: PLATFORM === 'ios' ? '.app' : '.apk',
   IOS_UDID,
+  NO_DEVICE,
   IOS_CONFIGURATION,
   IOS_PROJECT,
   IOS_SCHEME,

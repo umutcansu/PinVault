@@ -47,7 +47,15 @@ const test = base.test.extend({
     { scope: 'worker' },
   ],
 
-  device: [async ({ run }, use) => use(createDevice(run.serial)), { scope: 'worker' }],
+  device: [
+    async ({ run }, use) => {
+      if (!run.serial) {
+        throw new Error('Bu koşu cihazsız (E2E_NO_DEVICE=1) ama senaryo cihaz istiyor: ANDROID_SERIAL ya da E2E_IOS_UDID ile koş.');
+      }
+      await use(createDevice(run.serial));
+    },
+    { scope: 'worker' },
+  ],
 
   app: async ({ device, run, platformGuard }, use, testInfo) => {
     await device.ensureOnline();

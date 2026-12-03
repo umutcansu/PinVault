@@ -150,6 +150,17 @@ module.exports = async () => {
   // 1. Host: ayakta, anahtar geçerli, mTLS API, kendi pin kaydı ve mock host'lar hazır.
   if (!env.API_KEY) throw new Error(`API_KEY bulunamadı: ${env.HOST_DIR}/.env`);
   if (!env.LAN_IP) throw new Error(`HOST_LAN_IP bulunamadı: ${env.HOST_DIR}/.env`);
+  // The main host must be THIS checkout's (lib/containerOwner.js): a container of the same
+  // name started from another checkout is never started, reset or written to. Skipped when
+  // E2E_WEB_URL points the suite at a server that is not a local container.
+  const owner = require('./lib/containerOwner');
+  const localHost = !process.env.E2E_WEB_URL;
+  if (localHost && owner.belongsElsewhere(env.CONTAINER, env.HOST_DIR)) {
+    throw new Error(
+      `Ana test sunucusunun container'ı (${env.CONTAINER}) başka bir checkout'un: ${owner.inspect(env.CONTAINER).dir}. ` +
+        'Hiçbir şeye dokunulmadı. Bu checkout için E2E_HOST_DIR ile kendi host dizinini ver (container adı onun .env\'indeki HOST_CONTAINER_NAME).',
+    );
+  }
   if (!(await hostApi.isHealthy())) {
     // Önceki bir koşu container'ı durdurmuş olabilir; hiç kurulmamışsa docker hata verir.
     try {
@@ -158,17 +169,35 @@ module.exports = async () => {
       throw new Error(`Host'a ulaşılamıyor (${env.WEB_URL}). Önce: cd ${env.HOST_DIR} && docker compose up -d\n${e.message}`);
     }
   }
+  if (localHost) {
+    const problem = owner.problem({ container: env.CONTAINER, dir: env.HOST_DIR, port: env.HTTP_PORT });
+    if (problem) {
+      throw new Error(`${env.WEB_URL} bu checkout'un ana test sunucusu değil (${problem}). Hiçbir şeye dokunulmadı.`);
+    }
+  }
   // The suite reads the live database from the Mac: never against a WAL host (lib/journalGuard.js).
   require('./lib/journalGuard').assertDeleteJournal(env.CONTAINER);
   const probe = await hostApi.api('/api/v1/connection-history');
   if (probe.status !== 200) throw new Error(`Host API anahtarını reddetti (HTTP ${probe.status}).`);
   hostApi.provision();
 
-  // 2. Cihaz
-  let serial;
+  // 2. Cihaz: yalnızca açıkça verilen. "Bağlı ilk cihaz" yok: aynı makinede bu paketin
+  // başka bir kopyası (PinVault Cloud) koşarken onun cihazına uygulama kurulurdu
+  // (2026-12-03'te oldu: bir koşunun emülatörüne öbür kopyanın APK'sı dört kez kuruldu).
+  let serial = null;
   let booted = false;
-  let device;
-  if (env.PLATFORM === 'ios') {
+  let device = null;
+  if (env.NO_DEVICE) {
+    console.log('[e2e] Cihazsız koşu (E2E_NO_DEVICE=1): cihaz seçilmiyor, uygulama derlenmiyor ve kurulmuyor.');
+  } else if (env.PLATFORM === 'ios') {
+    if (!env.IOS_UDID) {
+      const open = Device.connected();
+      throw new Error(
+        'Hangi simülatörde koşulacağı verilmedi: E2E_IOS_UDID=<udid> ver ' +
+          `(açık olanlar: ${open.length ? open.join(', ') : 'yok'}; hepsi: xcrun simctl list devices). ` +
+          'Cihaz gerektirmeyen senaryolar için E2E_NO_DEVICE=1.',
+      );
+    }
     // Yalnızca bu koşuya ayrılmış simülatör (E2E_IOS_UDID): verisi ve Keychain'i silinir.
     console.log(`[e2e] iOS simülatörü: ${env.IOS_UDID}`);
     ({ device, booted } = Device.boot(env.IOS_UDID));
@@ -178,18 +207,26 @@ module.exports = async () => {
     console.log(iosDriver.build({ udid: serial }));
     iosDriver.start({ udid: serial });
   } else {
-    serial = process.env.ANDROID_SERIAL || Device.connected()[0] || null;
+    serial = process.env.ANDROID_SERIAL || null;
+    if (serial && !Device.connected().includes(serial)) {
+      throw new Error(`ANDROID_SERIAL=${serial} bağlı değil (adb devices: ${Device.connected().join(', ') || 'yok'}).`);
+    }
     if (!serial && process.env.E2E_AVD) {
       console.log(`[e2e] Emülatör açılıyor: ${process.env.E2E_AVD}`);
       serial = (await Device.bootEmulator(process.env.E2E_AVD)).serial;
       booted = true;
     }
     if (!serial) {
-      throw new Error('Bağlı Android cihaz yok. Telefonu USB ile bağla ya da E2E_AVD=<avd adı> ile çalıştır.');
+      const connected = Device.connected();
+      throw new Error(
+        'Hangi cihazda koşulacağı verilmedi: ANDROID_SERIAL=<seri> ver ' +
+          `(bağlı: ${connected.length ? connected.join(', ') : 'yok'}) ya da E2E_AVD=<avd adı> ile bu koşuya bir emülatör aç. ` +
+          'Bağlı ilk cihaz kendiliğinden seçilmez. Cihaz gerektirmeyen senaryolar için E2E_NO_DEVICE=1.',
+      );
     }
     device = new Device(serial);
   }
-  device.disableAnimationsIfEmulator();
+  if (device) device.disableAnimationsIfEmulator();
 
   // 3. Sunucunun temel durumu: hedefin canlı pin'leri, host'un ve mock host'ların pin'leri.
   const goodPins = await hostApi.livePins(env.TARGET_HOST);
@@ -229,8 +266,10 @@ module.exports = async () => {
         'uygulama serverScope olmadan derleniyor (host.tlsScope/host.mtlsScope boş).',
     );
   }
-  const propsChanged = writeProperties({ goodPins, hostPins, custom, signing, backup, recovery, door, clientCaPin, scoped, expectedSigner: debugSignerSha256() });
-  if (env.PLATFORM === 'ios') {
+  const propsChanged = env.NO_DEVICE ? false : writeProperties({ goodPins, hostPins, custom, signing, backup, recovery, door, clientCaPin, scoped, expectedSigner: debugSignerSha256() });
+  if (env.NO_DEVICE) {
+    /* nothing to build or install */
+  } else if (env.PLATFORM === 'ios') {
     if (process.env.E2E_SKIP_BUILD !== '1' || propsChanged || !fs.existsSync(env.APP_ARTIFACT)) {
       console.log(`[e2e] sample-client-ios derleniyor (${env.IOS_CONFIGURATION})…`);
       console.log(require('./lib/iosBuild').build(env.PROPS_FILE));
@@ -248,7 +287,7 @@ module.exports = async () => {
       env: { ...process.env, ...(javaHome ? { JAVA_HOME: javaHome } : {}) },
     });
   }
-  if (env.PLATFORM === 'android') {
+  if (env.PLATFORM === 'android' && !env.NO_DEVICE) {
     if (!fs.existsSync(env.APK)) throw new Error(`APK bulunamadı: ${env.APK}`);
     device.adb(['install', '-r', '-t', env.APK]);
   }
@@ -266,9 +305,9 @@ module.exports = async () => {
     custom: { baseUrl: custom.baseUrl, pins: custom.pins, signingPublicKey: custom.signingPublicKey },
     // APK'nın güvendiği imza anahtarlarının kimlikleri (telefon ekranındakilerle karşılaştırılır).
     signing: { primaryKeyId: signing.keyId, backupKeyId: backup.keyId, recoveryKeyId: recovery.keyId },
-    model: device.prop('ro.product.model'),
-    manufacturer: device.prop('ro.product.manufacturer'),
-    ...(env.PLATFORM === 'ios' ? { deviceName: device.name(), osVersion: device.osVersion() } : {}),
+    model: device ? device.prop('ro.product.model') : null,
+    manufacturer: device ? device.prop('ro.product.manufacturer') : null,
+    ...(device && env.PLATFORM === 'ios' ? { deviceName: device.name(), osVersion: device.osVersion() } : {}),
   });
-  console.log(`[e2e] Hazır: ${env.PLATFORM === 'ios' ? 'simülatör' : 'cihaz'} ${serial}, hedef ${env.TARGET_HOST}`);
+  console.log(`[e2e] Hazır: ${device ? `${env.PLATFORM === 'ios' ? 'simülatör' : 'cihaz'} ${serial}` : 'cihazsız'}, hedef ${env.TARGET_HOST}`);
 };

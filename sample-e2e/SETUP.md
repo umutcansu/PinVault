@@ -312,7 +312,7 @@ koşusunda bu dosyayı okur; ortamda zaten verilmiş değişkenleri ezmez.
 | Değişken | iOS değeri | Açıklama |
 |---|---|---|
 | `E2E_PLATFORM` | `ios` | `npm run test:ios` verir |
-| `E2E_IOS_UDID` | simülatörün UDID'si | yalnızca bu koşunun simülatörü |
+| `E2E_IOS_UDID` | simülatörün UDID'si | yalnızca bu koşunun simülatörü; zorunlu (varsayılanı yok, `.env.ios`'ta ya da ortamda) |
 | `E2E_IOS_DRIVER_PORT` | `6870` | UI sürücüsü |
 | `E2E_HOST_DIR`, `E2E_CONTAINER` | `../sample-host`, `pinvault-host-ios` | host örneği (container adı verilmezse host `.env`'indeki `HOST_CONTAINER_NAME`) |
 | `E2E_CUSTOM_BACKEND_PORT`, `E2E_PROXY_PORT`, `E2E_WEBHOOK_PORT` | `6860`, `6861`, `6862` | harness'ın Mac'te açtığı servisler |

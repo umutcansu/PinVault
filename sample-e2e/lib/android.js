@@ -787,14 +787,14 @@ class Device {
 
 /**
  * Koşunun test cihazındaki sample-client'ın ANDROID_ID'si: token'lar varsayılan
- * olarak buna bağlanır. Cihaz `ANDROID_SERIAL`, yoksa global setup'ın seçtiği
+ * olarak buna bağlanır. Cihaz `ANDROID_SERIAL`, yoksa global setup'a verilen
  * cihazdır.
  */
 let _testDeviceUid = null;
 function testDeviceUid() {
   if (_testDeviceUid) return _testDeviceUid;
-  const serial = process.env.ANDROID_SERIAL || (require('./state').read() || {}).serial || Device.connected()[0];
-  if (!serial) throw new Error('Test cihazı yok: ANDROID_SERIAL ver ya da bir cihaz bağla');
+  const serial = process.env.ANDROID_SERIAL || (require('./state').read() || {}).serial;
+  if (!serial) throw new Error('Test cihazı yok: ANDROID_SERIAL ver (bağlı ilk cihaz kendiliğinden seçilmez)');
   _testDeviceUid = new Device(serial).appAndroidId(require('./env').APP_ID);
   return _testDeviceUid;
 }

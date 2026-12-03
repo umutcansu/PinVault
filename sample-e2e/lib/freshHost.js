@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const env = require('./env');
+const owner = require('./containerOwner');
 
 /** Kopyanın kök dizini; git dışı (.local). */
 const DIR = path.join(env.LOCAL_DIR, 'host-fresh');
@@ -194,13 +195,13 @@ async function isHealthy() {
   }
 }
 
-/** Whether this run's own container (not just something on its port) is up. */
-function containerRunning() {
-  try {
-    return execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', CONTAINER], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
-  } catch {
-    return false;
-  }
+/**
+ * Null when the container on our port is this checkout's own fresh host
+ * (started from DIR, publishing PORTS.http), else what is wrong
+ * (lib/containerOwner.js).
+ */
+function ownershipProblem() {
+  return owner.problem({ container: CONTAINER, dir: DIR, port: PORTS.http });
 }
 
 async function waitHealthy(timeoutMs = 180_000) {
@@ -212,15 +213,10 @@ async function waitHealthy(timeoutMs = 180_000) {
   throw new Error(`Geçici test sunucusu ${timeoutMs / 1000} saniyede ayağa kalkmadı (${WEB_URL})`);
 }
 
+/** Whether this checkout's own fresh host container is running (never another checkout's of the same name). */
 function isRunning() {
-  try {
-    return execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', CONTAINER], {
-      encoding: 'utf8',
-      timeout: 30_000,
-    }).trim() === 'true';
-  } catch {
-    return false;
-  }
+  const info = owner.inspect(CONTAINER);
+  return !!info && info.running && owner.belongsHere(CONTAINER, DIR);
 }
 
 /**
@@ -275,14 +271,25 @@ async function ensure() {
   if (await isHealthy()) {
     // A healthy answer on the port is not yet OUR host: another project's server on the
     // same port would be taken for it, and the scenarios would then run against that
-    // server (seen on a machine where port 6750 belonged to another stack).
-    if (!containerRunning()) {
+    // server. A container with our NAME running is not enough either: another checkout
+    // uses the same default name (lib/containerOwner.js).
+    const problem = ownershipProblem();
+    if (problem) {
       throw new Error(
-        `${WEB_URL} yanıt veriyor ama bu koşunun geçici test sunucusu (container ${CONTAINER}) çalışmıyor: ` +
-          'port başka bir sunucunun. E2E_FRESH_PORT_BASE ile boş bir port tabanı ver (ör. 6950).',
+        `${WEB_URL} yanıt veriyor ama bu checkout'un geçici test sunucusu değil (${problem}). ` +
+          'Hiçbir şeye dokunulmadı. Bu koşuya boş bir port tabanı ve kendi adlarını ver: ' +
+          'E2E_FRESH_PORT_BASE (ör. 6950), E2E_FRESH_PROJECT, E2E_FRESH_CONTAINER, E2E_FRESH_SUBNET.',
       );
     }
     return assertDeleteJournal(env.FRESH_CONTAINER);
+  }
+  // Nothing answers on our port. A container with our name from another checkout must
+  // not be replaced or taken over by `compose up`.
+  if (owner.belongsElsewhere(CONTAINER, DIR)) {
+    throw new Error(
+      `Geçici test sunucusunun adı (${CONTAINER}) başka bir checkout'un container'ında: ` +
+        `${owner.inspect(CONTAINER).dir}. Hiçbir şeye dokunulmadı; E2E_FRESH_CONTAINER ve E2E_FRESH_PROJECT ile kendi adlarını ver.`,
+    );
   }
   if (!exists()) {
     copyTree();
@@ -320,19 +327,37 @@ async function openDashboard(browser, testInfo, { withKey = true } = {}) {
   return dashboard;
 }
 
-/** Kopyayı tamamen siler: container, ağ, volume ve dizin. */
+/**
+ * Kopyayı tamamen siler: container, ağ, volume ve dizin — yalnızca BU checkout'un
+ * kurduklarını. Aynı compose projesinde ya da aynı container adında başka bir
+ * checkout'un container'ı varsa ona dokunmaz (`compose down` projeyi adıyla
+ * indirir, `docker rm -f` adıyla siler: ikisi de başkasınınkini silebilirdi).
+ */
 async function destroy() {
-  if (exists()) {
-    try {
-      compose(['down', '-v', '--remove-orphans']);
-    } catch {
-      /* zaten yok */
+  const elsewhere = owner.projectFoldersElsewhere(PROJECT, DIR);
+  const foreign = owner.belongsElsewhere(CONTAINER, DIR);
+  if (elsewhere.length || foreign) {
+    console.warn(
+      `[e2e] Geçici test sunucusu silinmedi: proje ${PROJECT} / container ${CONTAINER} başka bir checkout'un ` +
+        `(${[...new Set([...elsewhere, ...(foreign ? [owner.inspect(CONTAINER).dir] : [])])].join(', ')}). Yalnızca ${DIR} dizini siliniyor.`,
+    );
+  } else {
+    if (exists()) {
+      try {
+        compose(['down', '-v', '--remove-orphans']);
+      } catch {
+        /* zaten yok */
+      }
     }
-  }
-  try {
-    execFileSync('docker', ['rm', '-f', CONTAINER], { stdio: 'ignore', timeout: 60_000 });
-  } catch {
-    /* container yok */
+    // A container left over from an earlier copy of OUR folder (compose down ran in a
+    // folder that has since been deleted). Never one of another checkout: checked above.
+    if (owner.belongsHere(CONTAINER, DIR)) {
+      try {
+        execFileSync('docker', ['rm', '-f', CONTAINER], { stdio: 'ignore', timeout: 60_000 });
+      } catch {
+        /* container yok */
+      }
+    }
   }
   fs.rmSync(DIR, { recursive: true, force: true });
 }
