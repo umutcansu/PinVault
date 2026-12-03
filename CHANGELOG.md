@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.14.0 — unreleased — the bridges take relaxations and five block values only from the native security file
+## 2.14.0 — 2026-12-03 — the bridges take relaxations and five block values only from the native security file
 
 **Breaking for React Native / Flutter release builds that ship a native security
 file** (see [MIGRATION.md](MIGRATION.md#upgrading-from-2130-to-2140)). Native

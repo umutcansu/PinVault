@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.14.0 — unreleased
+## 2.14.0 — 2026-12-03
 
 Needs the 2.14.0 core. **Breaking for release builds that ship a native
 security file**; debug builds and apps without the file are not affected. What

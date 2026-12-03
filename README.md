@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.13.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.14.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,16 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.13.0** — an app can start from a security file
+> **Latest release: 2.14.0** — React Native and Flutter release builds take the
+> last trust-related values from the native security file: a relaxation the file
+> states (`allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`)
+> needs the app's native acknowledgement, and a block's four endpoints and its
+> client certificate label are new optional file keys that the bundle can only
+> repeat. Native apps that start from the file use those keys too. Bridge apps:
+> read [MIGRATION.md](MIGRATION.md) before upgrading (a release build may refuse
+> to start).
+>
+> **2.13.0** — an app can start from a security file
 > (`pinvault_security.json`, the bridges' native file format) instead of a config
 > built in code, and a security review of that reader, of the server's backup pins
 > and of the React Native / Flutter bridges: one file means the same on every
@@ -166,7 +175,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.13.0")
+    implementation("io.github.umutcansu:pinvault:2.14.0")
 }
 ```
 
@@ -179,7 +188,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.13.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.14.0")
 ```
 
 iOS 16+, Swift 6, no third-party dependencies. Info.plist keys for background
