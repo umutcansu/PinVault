@@ -648,6 +648,23 @@ class DefaultCertificateConfigApiTest {
     }
 
     @Test
+    fun `a clientCertEndpoint with a trailing slash never yields a double slash`() = runTest {
+        val api = DefaultCertificateConfigApi(
+            configUrl = server.url("/").toString(),
+            clientCertEndpoint = "x/",
+            bootstrapPins = listOf(HostPin("test.com", listOf("h1", "h2"))),
+            sslManager = sslManager
+        )
+        server.enqueue(MockResponse().setBody(chainJson))
+        api.renewClientCert("dev-1", csr, null)
+        assertEquals("/x/renew", server.takeRequest().path)
+
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(byteArrayOf(0x01))).setHeader("Content-Type", "application/octet-stream"))
+        api.downloadHostClientCert("api.example.com")
+        assertEquals("/x/api.example.com/download", server.takeRequest().path)
+    }
+
+    @Test
     fun `renewClientCert maps 403 reenroll_required, 404 unsupported and other codes to failures`() = runTest {
         val api = createApi()
 

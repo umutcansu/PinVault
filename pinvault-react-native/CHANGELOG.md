@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Needs the matching core. What to change: MIGRATION.md, "Upgrading from 2.14.0
+to 2.15.0".
+
+- A block's `clientCertLabel` in the JS config is held to the label rule in
+  every build (1–128 printable ASCII, not starting with `host_`: host
+  certificates are stored as `host_<hostname>` in the same store); `start` is
+  refused with `E_INVALID_CONFIG` naming the key. The core refuses such a block
+  at start too.
+- `clientCertEndpoint` in the native security file must not end with `/`.
+- iOS: `PinVaultAcceptFileRelaxations`, `PinVaultAllowNoNativeSecurityFile` and `PinVaultPinReactNativeNetworking` are
+  read from the unlocalized Info.plist (`infoDictionary`), so an
+  `InfoPlist.strings` value can no longer make the verdict depend on the
+  device's language.
+
 ## 2.14.0 — 2026-12-03
 
 Needs the 2.14.0 core. **Breaking for release builds that ship a native

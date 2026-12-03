@@ -844,21 +844,13 @@ enum SecurityFile {
     }
 
     /// The longest `clientCertLabel` the file accepts (the bridges' label rule uses the same bound).
-    static let maxClientCertLabelLength = 128
+    static let maxClientCertLabelLength = ConfigApiBlock.maxClientCertLabelLength
 
-    /// Nil, or why `label` (already printable ASCII by the parser) cannot be a
-    /// block's `clientCertLabel`: empty, longer than 128, or starting with
-    /// `host_` — host identities are stored as `host_<hostname>`, so such a
-    /// label would make the block present (or overwrite) a host's certificate.
+    /// Nil, or why `label` cannot be a block's `clientCertLabel`: the block's
+    /// own rule (``ConfigApiBlock/clientCertLabelProblem(_:)``), which every
+    /// builder and initializer-made block is held to at start as well.
     static func clientCertLabelProblem(_ label: String) -> String? {
-        let bytes = Array(label.utf8)
-        if bytes.isEmpty || bytes.count > maxClientCertLabelLength {
-            return "must be 1 to \(maxClientCertLabelLength) characters"
-        }
-        if bytes.starts(with: Array("host_".utf8)) {
-            return "must not start with 'host_' (host identities are stored under that prefix)"
-        }
-        return nil
+        ConfigApiBlock.clientCertLabelProblem(label)
     }
 
     /// One of the four request paths a block may give (`configEndpoint`,
@@ -867,11 +859,25 @@ enum SecurityFile {
     /// purpose (new keys, so nothing existing breaks): only `A-Z a-z 0-9 . _ ~ - /`,
     /// because `?`, `#` and `%` resolve differently on the two platforms; no
     /// leading `/` (it would drop the URL's path), no `.`, `..` or empty
-    /// segment; a single trailing `/` is fine.
+    /// segment; a single trailing `/` is fine, except on `clientCertEndpoint`
+    /// (``clientCertEndpointProblem(_:)``).
     private static func pathEndpoint(_ f: SecurityFileFields, _ key: String) throws -> String? {
         guard let v = try f.string(key, maxLength: 512) else { return nil }
-        if let problem = endpointPathProblem(v) { throw SecurityFileError.at(f.path(key), problem) }
+        let problem = key == "clientCertEndpoint" ? clientCertEndpointProblem(v) : endpointPathProblem(v)
+        if let problem { throw SecurityFileError.at(f.path(key), problem) }
         return v
+    }
+
+    /// ``endpointPathProblem(_:)``, and no trailing `/`: the library appends
+    /// `/renew` and `/<host>/download` to `clientCertEndpoint`, so `certs/`
+    /// would ask for `certs//renew` — a backend that does not answer that path
+    /// turns renewal into "unsupported" and the certificate quietly runs out.
+    static func clientCertEndpointProblem(_ path: String) -> String? {
+        if let problem = endpointPathProblem(path) { return problem }
+        if path.utf8.last == UInt8(ascii: "/") {
+            return "must not end with '/' (the library appends '/renew' and '/<host>/download' to it)"
+        }
+        return nil
     }
 
     /// Nil when `path` is a relative path of the shape ``pathEndpoint(_:_:)`` describes, else what is wrong.

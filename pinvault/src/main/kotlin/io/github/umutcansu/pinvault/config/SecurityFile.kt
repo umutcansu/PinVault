@@ -764,14 +764,29 @@ internal object SecurityFile {
      * before breaks: only `A-Z a-z 0-9 . _ ~ - /`, because `?`, `#` and `%`
      * resolve differently on Android and iOS and one file must mean one
      * request; not empty, no root, no `.` / `..` / empty segment (a single
-     * trailing `/` is fine). A bridge release build takes these from the file
-     * alone, so a changed bundle cannot move where the token is posted.
+     * trailing `/` is fine, except on `clientCertEndpoint`:
+     * [clientCertEndpointProblem]). A bridge release build takes these from
+     * the file alone, so a changed bundle cannot move where the token is posted.
      */
     private fun pathEndpoint(f: Fields, key: String): String? {
         val v = f.string(key, 512) ?: return null
-        endpointPathProblem(v)?.let { throw StrictJsonException(StrictJson.child(f.path, key), it) }
+        val problem = if (key == "clientCertEndpoint") clientCertEndpointProblem(v) else endpointPathProblem(v)
+        problem?.let { throw StrictJsonException(StrictJson.child(f.path, key), it) }
         return v
     }
+
+    /**
+     * [endpointPathProblem], and no trailing `/`: the library appends `/renew`
+     * and `/<host>/download` to `clientCertEndpoint`, so `certs/` would ask for
+     * `certs//renew` — a backend that does not answer that path turns renewal
+     * into "unsupported" and the certificate quietly runs out.
+     */
+    internal fun clientCertEndpointProblem(path: String): String? =
+        endpointPathProblem(path) ?: if (path.endsWith("/")) {
+            "must not end with '/' (the library appends '/renew' and '/<host>/download' to it)"
+        } else {
+            null
+        }
 
     /** Null when [path] is a relative endpoint path by [pathEndpoint]'s rule, else what is wrong. */
     internal fun endpointPathProblem(path: String): String? {
@@ -801,17 +816,15 @@ internal object SecurityFile {
         return v
     }
 
-    /** Null when [label] is a client certificate label by [certLabel]'s rule, else what is wrong. */
-    internal fun labelProblem(label: String): String? = when {
-        label.isEmpty() -> "must not be empty (leave the key out for the label '${PinVaultConfig.DEFAULT_CERT_LABEL}')"
-        label.length > MAX_LABEL_CHARS -> "must be at most $MAX_LABEL_CHARS characters"
-        label.any { it.code !in 0x20..0x7e } -> "must be printable ASCII"
-        label.startsWith(HOST_LABEL_PREFIX) -> "must not start with '$HOST_LABEL_PREFIX' (host identities are stored under that prefix)"
-        else -> null
-    }
+    /**
+     * Null when [label] is a client certificate label, else what is wrong: the
+     * block's own rule ([ConfigApiBlock.clientCertLabelProblem]), which every
+     * builder and constructor-made block is held to at init as well.
+     */
+    internal fun labelProblem(label: String): String? = ConfigApiBlock.clientCertLabelProblem(label)
 
-    const val MAX_LABEL_CHARS = 128
-    const val HOST_LABEL_PREFIX = "host_"
+    const val MAX_LABEL_CHARS = ConfigApiBlock.MAX_CLIENT_CERT_LABEL_CHARS
+    const val HOST_LABEL_PREFIX = ConfigApiBlock.HOST_IDENTITY_LABEL_PREFIX
 
     /** iOS `UserAuthStrength` raw values (`pinvault-ios/Sources/PinVault/Model/UserAuth.swift`). */
     private val USER_AUTH_STRENGTHS = listOf("DEVICE_OWNER", "BIOMETRIC_CURRENT_SET")

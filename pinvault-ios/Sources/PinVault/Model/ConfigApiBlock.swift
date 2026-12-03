@@ -191,6 +191,33 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
             return "Config API '\(id)': signaturePublicKey is missing — without it no config is verified, so whoever " +
                 "answers for the Config API decides the pins. Call allowUnsigned() to accept that (tests, demos)."
         }
+        return clientCertLabelError()
+    }
+
+    /// The label rule (``clientCertLabelProblem(_:)``) for this block, or nil:
+    /// checked by ``Builder/build()`` and ``configurationError()``, so an
+    /// initializer-made block (and every bridge path) is held to it at start.
+    func clientCertLabelError() -> String? {
+        Self.clientCertLabelProblem(clientCertLabel).map { "ConfigApi '\(id)': clientCertLabel \($0)." }
+    }
+
+    /// The longest ``clientCertLabel``.
+    static let maxClientCertLabelLength = 128
+
+    /// Nil when `label` may be a block's ``clientCertLabel``, else what is
+    /// wrong: 1–128 printable ASCII bytes, not starting with `host_`. Host
+    /// identities live in the same store as `host_<hostname>`, so such a label
+    /// would make the block present, overwrite or delete that host's
+    /// certificate. The one copy of the rule: the block's checks and the
+    /// security file reader both call it.
+    static func clientCertLabelProblem(_ label: String) -> String? {
+        let bytes = Array(label.utf8)
+        if bytes.isEmpty { return "must not be empty (leave it out for the label '\(PinVaultConfig.defaultCertLabel)')" }
+        if bytes.count > maxClientCertLabelLength { return "must be at most \(maxClientCertLabelLength) characters" }
+        if !bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) { return "must be printable ASCII" }
+        if bytes.starts(with: Array("host_".utf8)) {
+            return "must not start with 'host_' (host identities are stored under that prefix)"
+        }
         return nil
     }
 
@@ -531,6 +558,9 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
             guard !configUrl.isBlank else { throw PinVaultError.invalidConfiguration("ConfigApi configUrl must not be blank") }
             guard !tokenProof || attestationEnabled else {
                 throw PinVaultError.invalidConfiguration("ConfigApi '\(id)': proofOfPossession() proves the attestation token, so it needs attestation().")
+            }
+            if let problem = ConfigApiBlock.clientCertLabelProblem(clientCertLabel) {
+                throw PinVaultError.invalidConfiguration("ConfigApi '\(id)': clientCertLabel \(problem).")
             }
             guard !signaturePublicKeys.isEmpty || unsignedAllowed else {
                 throw PinVaultError.invalidConfiguration(

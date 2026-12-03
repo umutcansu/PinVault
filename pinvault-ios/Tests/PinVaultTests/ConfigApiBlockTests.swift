@@ -50,6 +50,37 @@ final class ConfigApiBlockTests: XCTestCase {
         XCTAssertNil(ConfigApiBlock(id: "api", configUrl: url, bootstrapPins: pins, allowUnsigned: true).configurationError())
     }
 
+    // A host identity lives in the same store as `host_<hostname>`: a block
+    // labelled that way presented, overwrote or deleted the host's
+    // certificate. The rule used to live only in the file reader.
+    func testTheBuilderAndTheInitializerRefuseALabelThatIsNotABlockLabel() {
+        let url = "https://config.example.com/"
+        for (bad, expected) in [
+            ("host_api.bank.com", "must not start with 'host_'"),
+            ("host_x", "must not start with 'host_'"),
+            ("", "must not be empty"),
+            (String(repeating: "a", count: 129), "at most 128"),
+            ("kimlik-ç", "printable ASCII"),
+            ("tab\there", "printable ASCII"),
+        ] {
+            XCTAssertThrowsError(try builder().clientCertLabel(bad).build(), bad) { error in
+                let message = ErrorMessage.of(error) ?? "\(error)"
+                XCTAssertTrue(message.contains("clientCertLabel") && message.contains(expected), message)
+            }
+            let made = ConfigApiBlock(id: "api", configUrl: url, bootstrapPins: pins, signaturePublicKey: key, clientCertLabel: bad)
+            XCTAssertTrue(made.configurationError()?.contains(expected) == true, "\(bad): \(made.configurationError() ?? "accepted")")
+        }
+        for good in ["default", "acme", String(repeating: "a", count: 128), "Host_x", "x host_", "my label"] {
+            XCTAssertEqual(try builder().clientCertLabel(good).build().clientCertLabel, good)
+            let made = ConfigApiBlock(id: "api", configUrl: url, bootstrapPins: pins, signaturePublicKey: key, clientCertLabel: good)
+            XCTAssertNil(made.configurationError(), good)
+        }
+        // The file reader's rule is this one.
+        for label in ["host_x", "", String(repeating: "a", count: 129), "é", "acme"] {
+            XCTAssertEqual(SecurityFile.clientCertLabelProblem(label), ConfigApiBlock.clientCertLabelProblem(label))
+        }
+    }
+
     func testAllowUnpinnedConfigApiDoesNotExcuseTheMissingSigningKey() {
         // The pin rules used to return early for such a block, before anything after them was looked at.
         let unpinned = ConfigApiBlock(id: "api", configUrl: "http://10.0.2.2:8090/", bootstrapPins: [], allowUnpinnedConfigApi: true)

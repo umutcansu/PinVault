@@ -44,7 +44,7 @@ internal class DefaultCertificateConfigApi(
     private val configUrl: String,
     private val configEndpoint: String = "api/v1/certificate-config",
     private val healthEndpoint: String = "health",
-    private val clientCertEndpoint: String = "api/v1/client-certs",
+    clientCertEndpoint: String = "api/v1/client-certs",
     private val enrollmentEndpoint: String = "api/v1/client-certs/enroll",
     private val vaultReportEndpoint: String = "api/v1/vault/report",
     /** Single-key shorthand, used when [signatureTrust] is not given. */
@@ -85,6 +85,13 @@ internal class DefaultCertificateConfigApi(
     private val verifier: SignedConfigVerifier? = trust?.let { SignedConfigVerifier(it, serverScope) }
 
     private val bootstrapPins: List<HostPin> = bootstrapPins
+
+    /**
+     * `/renew` and `/<host>/download` are appended to it, so a trailing `/`
+     * (`clientCertEndpoint("certs/")`) would ask for `certs//renew`. The
+     * security file refuses that shape; code mode is forgiven here.
+     */
+    private val clientCertEndpoint: String = clientCertEndpoint.trimEnd('/')
 
     /**
      * The pinned client every call here goes through. Its handshakes present

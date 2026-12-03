@@ -167,4 +167,19 @@ final class ConfigParserTests: XCTestCase {
         XCTAssertThrowsError(try ConfigParser.unlockPrompt(#"{"title":"x","encoding":"hex"}"#))
         XCTAssertThrowsError(try ConfigParser.unlockPrompt(#"{"titel":"x"}"#))
     }
+
+    // Host identities are stored as host_<hostname>: such a block would present, overwrite or
+    // delete that host's certificate. The library refuses it at start too; here the path is named.
+    func testABlockLabelThatNamesAHostIdentityIsRefusedAtParseInADebugBuildToo() throws {
+        for (label, fragment) in [
+            ("host_api.bank.com", "must not start with 'host_'"),
+            ("", "configApis[0].clientCertLabel"),
+            (String(repeating: "a", count: 129), "configApis[0].clientCertLabel"),
+            ("kimlik-ç", "printable ASCII"),
+        ] {
+            assertRefused(#"{"configApis":[\#(api(#","clientCertLabel":"\#(label)""#))]}"#, "configApis[0].clientCertLabel", fragment)
+        }
+        let parsed = try parse(#"{"configApis":[\#(api(#","clientCertLabel":"acme""#))]}"#)
+        XCTAssertEqual(parsed.config.configApis["default"]?.clientCertLabel, "acme")
+    }
 }

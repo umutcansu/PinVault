@@ -696,15 +696,23 @@ internal object LabelPolicy {
     const val MAX_CHARS = 128
     const val HOST_PREFIX = "host_"
 
+    /**
+     * Why [label] cannot name a client identity in any build, or null: 1-128 printable ASCII,
+     * not starting with `host_`. The library holds every block to the same rule at init
+     * (`ConfigApiBlock.clientCertLabelProblem`, internal to it); [ConfigParser] applies this
+     * to a block's `clientCertLabel` as well, so the refusal names the config path.
+     */
+    fun shapeProblem(label: String): String? = when {
+        label.isEmpty() || label.length > MAX_CHARS || label.any { it.code !in 0x20..0x7e } ->
+            "must be 1 to $MAX_CHARS printable ASCII characters"
+        label.startsWith(HOST_PREFIX) -> "must not start with '$HOST_PREFIX' (host identities are stored under that prefix)"
+        else -> null
+    }
+
     /** Throws [BridgeInputException] (the methods' invalid-argument error) when [label] is refused. */
     fun check(label: String?, native: NativeSecurity?, release: Boolean) {
         if (label == null) return
-        if (label.isEmpty() || label.length > MAX_CHARS || label.any { it.code !in 0x20..0x7e }) {
-            throw BridgeInputException("label: must be 1 to $MAX_CHARS printable ASCII characters")
-        }
-        if (label.startsWith(HOST_PREFIX)) {
-            throw BridgeInputException("label: must not start with '$HOST_PREFIX' (host identities are stored under that prefix)")
-        }
+        shapeProblem(label)?.let { throw BridgeInputException("label: $it") }
         if (release && native != null) {
             val labels = native.blocks.values.map { it.clientCertLabel ?: PinVaultConfig.DEFAULT_CERT_LABEL }.distinct()
             if (label !in labels) {

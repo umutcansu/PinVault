@@ -26,6 +26,35 @@ final class FileRelaxationsTests: XCTestCase {
         }
     }
 
+    // MARK: the Info.plist values are read unlocalized
+
+    /// `object(forInfoDictionaryKey:)` prefers a value from `InfoPlist.strings`, so the
+    /// acknowledgement (and the no-file opt-out) could depend on the device's language. Both are
+    /// read from the bundle's unlocalized Info.plist.
+    func testTheInfoPlistValuesAreReadUnlocalized() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pv-plist-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Contents")
+        let lproj = contents.appendingPathComponent("Resources/en.lproj")
+        try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "test.pinvault.plist",
+            "CFBundleDevelopmentRegion": "en",
+            "CFBundlePackageType": "BNDL",
+            FileRelaxations.infoKey: "a:allowUnsigned",
+            NativeSecurity.noFileInfoKey: true,
+        ]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        try "\"\(FileRelaxations.infoKey)\" = \"b:allowUnpinnedConfigApi\";\n\"\(NativeSecurity.noFileInfoKey)\" = \"NO\";\n"
+            .write(to: lproj.appendingPathComponent("InfoPlist.strings"), atomically: true, encoding: .utf8)
+        let bundle = try XCTUnwrap(Bundle(url: root))
+
+        XCTAssertEqual(FileRelaxations.raw(bundle) as? String, "a:allowUnsigned")
+        XCTAssertEqual(FileRelaxations.entries(FileRelaxations.raw(bundle)), ["a:allowUnsigned"])
+        XCTAssertTrue(NativeSecurity.noFileAllowed(bundle))
+    }
+
     // MARK: the shared cases
 
     func testTheSharedCases() throws {

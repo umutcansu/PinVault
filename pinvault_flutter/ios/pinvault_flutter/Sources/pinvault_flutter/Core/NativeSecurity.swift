@@ -194,9 +194,11 @@ public struct NativeSecurity {
     /// `ios.resolve` (logical host → connection address); nil when the file has none.
     var resolve: [String: String]? = nil
 
-    /// True when the app's Info.plist accepts a release start without the file.
+    /// True when the app's Info.plist accepts a release start without the file. Read from the
+    /// unlocalized Info.plist (`infoDictionary`): `object(forInfoDictionaryKey:)` prefers an
+    /// `InfoPlist.strings` value, so the verdict could depend on the device's language.
     public static func noFileAllowed(_ bundle: Bundle = .main) -> Bool {
-        (bundle.object(forInfoDictionaryKey: noFileInfoKey) as? Bool) == true
+        (bundle.infoDictionary?[noFileInfoKey] as? Bool) == true
     }
 
     /// The file from the app's main bundle; nil when the app ships none. A broken file throws
@@ -539,6 +541,21 @@ public enum LabelPolicy {
     /// The longest label, the same bound as the file's `clientCertLabel`.
     public static let maxLength = 128
 
+    /// Why `label` cannot name a client identity in any build, or nil: 1–128 printable ASCII
+    /// bytes, not starting with `host_`. The library holds every block to the same rule at start
+    /// (`ConfigApiBlock.clientCertLabelProblem`, internal to it); ``ConfigParser`` applies this to
+    /// a block's `clientCertLabel` as well, so the refusal names the config path.
+    public static func shapeProblem(_ label: String) -> String? {
+        let bytes = Array(label.utf8)
+        if bytes.isEmpty || bytes.count > maxLength || !bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) {
+            return "must be 1 to \(maxLength) printable ASCII characters"
+        }
+        if BridgeText.hasPrefix(label, "host_") {
+            return "must not start with 'host_' (host identities are stored under that prefix)"
+        }
+        return nil
+    }
+
     /// Nil when `label` may go to the library, else why not (the method rejects with its usual
     /// invalid-argument error). Absent is always fine (the library's default block). In every
     /// build: 1–128 printable ASCII bytes, not starting with `host_`. In a release build with a
@@ -546,13 +563,7 @@ public enum LabelPolicy {
     /// the file declares. Scanned and compared on the bytes: Dart text is not the file.
     public static func problem(_ label: String?, native: NativeSecurity?, release: Bool) -> String? {
         guard let label else { return nil }
-        let bytes = Array(label.utf8)
-        if bytes.isEmpty || bytes.count > maxLength || !bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) {
-            return "label: must be 1 to \(maxLength) printable ASCII characters"
-        }
-        if BridgeText.hasPrefix(label, "host_") {
-            return "label: must not start with 'host_' (host identities are stored under that prefix)"
-        }
+        if let problem = shapeProblem(label) { return "label: \(problem)" }
         guard release, let native else { return nil }
         let labels = native.blockIds.compactMap { native.declared($0)?.block.effectiveClientCertLabel }
         if labels.contains(where: { BridgeText.same($0, label) }) { return nil }
@@ -582,9 +593,11 @@ public enum FileRelaxations {
     public static let refusalPrefix = "config: the native security file's relaxations and the app's native acknowledgement "
         + "(Info.plist \(infoKey)) do not agree: "
 
-    /// The raw Info.plist value (nil = not declared).
+    /// The raw Info.plist value (nil = not declared), from the unlocalized Info.plist
+    /// (`infoDictionary`): `object(forInfoDictionaryKey:)` prefers an `InfoPlist.strings` value,
+    /// so the verdict could depend on the device's language.
     public static func raw(_ bundle: Bundle = .main) -> Any? {
-        bundle.object(forInfoDictionaryKey: infoKey)
+        bundle.infoDictionary?[infoKey]
     }
 
     /// The entries of the raw value, in order; nil when it is not text. An array of strings, or one

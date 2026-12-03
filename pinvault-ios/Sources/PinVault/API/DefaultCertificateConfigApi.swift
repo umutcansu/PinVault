@@ -81,7 +81,12 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
         self.configUrl = configUrl
         self.configEndpoint = configEndpoint
         self.healthEndpoint = healthEndpoint
-        self.clientCertEndpoint = clientCertEndpoint
+        // `/renew` and `/<host>/download` are appended to it, so a trailing `/`
+        // (`clientCertEndpoint("certs/")`) would ask for `certs//renew`. The
+        // security file refuses that shape; code mode is forgiven here.
+        var certEndpoint = Substring(clientCertEndpoint)
+        while certEndpoint.hasSuffix("/") { certEndpoint = certEndpoint.dropLast() }
+        self.clientCertEndpoint = String(certEndpoint)
         self.enrollmentEndpoint = enrollmentEndpoint
         self.vaultReportEndpoint = vaultReportEndpoint
         self.bootstrapPins = bootstrapPins

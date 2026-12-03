@@ -217,6 +217,7 @@ data class ConfigApiBlock @JvmOverloads constructor(
      * or use one key in both roles.
      */
     internal fun keyRulesError(): String? {
+        clientCertLabelProblem(clientCertLabel)?.let { return "ConfigApi '$id': clientCertLabel $it." }
         if (tokenProof && !attestationEnabled) {
             return "ConfigApi '$id': proofOfPossession() proves the attestation token, so it needs attestation()."
         }
@@ -807,6 +808,30 @@ data class ConfigApiBlock @JvmOverloads constructor(
 
         /** Longest client-certificate lifetime accepted unless the block says otherwise (days). */
         const val DEFAULT_MAX_CLIENT_CERT_LIFETIME_DAYS: Int = 825
+
+        /** The longest [clientCertLabel]. */
+        internal const val MAX_CLIENT_CERT_LABEL_CHARS: Int = 128
+
+        /** The prefix host identities are stored under (`host_<hostname>`): never a block's [clientCertLabel]. */
+        internal const val HOST_IDENTITY_LABEL_PREFIX: String = "host_"
+
+        /**
+         * Null when [label] may be a block's [clientCertLabel], else what is
+         * wrong: 1–128 printable ASCII characters, not starting with `host_`.
+         * Host identities live in the same store as `host_<hostname>`, so such
+         * a label would make the block present, overwrite or delete that
+         * host's certificate. The one copy of the rule: [keyRulesError] (every
+         * builder, constructor-made block and bridge) and the security file
+         * reader both call it.
+         */
+        internal fun clientCertLabelProblem(label: String): String? = when {
+            label.isEmpty() -> "must not be empty (leave it out for the label '${PinVaultConfig.DEFAULT_CERT_LABEL}')"
+            label.length > MAX_CLIENT_CERT_LABEL_CHARS -> "must be at most $MAX_CLIENT_CERT_LABEL_CHARS characters"
+            label.any { it.code !in 0x20..0x7e } -> "must be printable ASCII"
+            label.startsWith(HOST_IDENTITY_LABEL_PREFIX) ->
+                "must not start with '$HOST_IDENTITY_LABEL_PREFIX' (host identities are stored under that prefix)"
+            else -> null
+        }
 
         /**
          * Strips PEM armour and whitespace so a key pasted as a PEM block, or

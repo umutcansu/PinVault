@@ -451,7 +451,12 @@ public enum ConfigParser {
         let enrollmentEndpoint = try relEndpoint(b, "enrollmentEndpoint", maxLength: 512)
         let clientCertEndpoint = try relEndpoint(b, "clientCertEndpoint", maxLength: 512)
         let vaultReportEndpoint = try relEndpoint(b, "vaultReportEndpoint", maxLength: 512)
-        let clientCertLabel = try b.string("clientCertLabel", maxLength: 128)
+        let clientCertLabel = try b.string("clientCertLabel", maxLength: LabelPolicy.maxLength)
+        // Never a host identity's entry (`host_<hostname>`), in any build: the library refuses
+        // such a block at start too, this names the path.
+        if let clientCertLabel, let problem = LabelPolicy.shapeProblem(clientCertLabel) {
+            throw BridgeInputError("\(b.path).clientCertLabel: \(problem)")
+        }
         let wantPinsFor = try b.stringList("wantPinsFor", maxItems: 256, maxLength: 255)
         let renewalUrl = try httpsUrl(b, "renewalUrl")
         let enrollmentUrl = try httpsUrl(b, "enrollmentUrl")

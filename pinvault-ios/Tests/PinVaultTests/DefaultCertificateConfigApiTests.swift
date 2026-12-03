@@ -448,6 +448,22 @@ final class DefaultCertificateConfigApiTests: XCTestCase {
         guard case .issued = response else { return XCTFail("\(response)") }
     }
 
+    func testAClientCertEndpointWithATrailingSlashNeverYieldsADoubleSlash() async throws {
+        let api = DefaultCertificateConfigApi(
+            configUrl: server.baseURL,
+            clientCertEndpoint: "x/",
+            bootstrapPins: configApiServerPins,
+            sslManager: testManager()
+        )
+        server.enqueue(.status(200, chainJSON))
+        _ = try await api.renewClientCert(clientId: "dev-1", csrDer: csr, recoveryUrl: nil)
+        XCTAssertEqual(server.takeRequest()?.path, "/x/renew")
+
+        server.enqueue(TestServer.Response(status: 200, headers: ["Content-Type": "application/octet-stream"], body: Data([0x01])))
+        _ = try await api.downloadHostClientCert(hostname: "api.example.com")
+        XCTAssertEqual(server.takeRequest()?.path, "/x/api.example.com/download")
+    }
+
     func testRenewClientCertMapsTheStatuses() async throws {
         let api = api()
         server.enqueue(.status(403, #"{"error":"reenroll_required","message":"revoked"}"#))

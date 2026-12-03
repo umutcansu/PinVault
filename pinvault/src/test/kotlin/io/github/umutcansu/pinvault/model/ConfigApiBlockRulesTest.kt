@@ -89,6 +89,42 @@ class ConfigApiBlockRulesTest {
         }
     }
 
+    // ── clientCertLabel: never a host identity's entry ──────────────────
+
+    @Test
+    fun `the builder and the constructor refuse a label that is not a block label`() {
+        for ((bad, expected) in listOf(
+            "host_api.bank.com" to "must not start with 'host_'",
+            "host_x" to "must not start with 'host_'",
+            "" to "must not be empty",
+            "a".repeat(129) to "at most 128",
+            "kimlik-ç" to "printable ASCII",
+            "tab\there" to "printable ASCII",
+        )) {
+            try {
+                builder().clientCertLabel(bad).build()
+                fail("the builder accepted '$bad'")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message, e.message!!.contains("clientCertLabel") && e.message!!.contains(expected))
+            }
+            val error = constructed().copy(clientCertLabel = bad).configurationError()
+            assertTrue("constructor accepted '$bad': $error", error != null && error.contains(expected))
+            assertNotNull(ConfigApiClient.configurationError(constructed().copy(clientCertLabel = bad), null))
+        }
+        // What the rule allows: any other printable ASCII label up to 128, the default included.
+        for (good in listOf("default", "acme", "a".repeat(128), "Host_x", "x host_", "my label")) {
+            assertEquals(good, builder().clientCertLabel(good).build().clientCertLabel)
+            assertNull(constructed().copy(clientCertLabel = good).configurationError())
+        }
+    }
+
+    @Test
+    fun `the file reader's label rule is the block's`() {
+        for (label in listOf("host_x", "", "a".repeat(129), "é", "acme")) {
+            assertEquals(ConfigApiBlock.clientCertLabelProblem(label), io.github.umutcansu.pinvault.config.SecurityFile.labelProblem(label))
+        }
+    }
+
     // ── https and bootstrap pins ────────────────────────────────────────
 
     @Test

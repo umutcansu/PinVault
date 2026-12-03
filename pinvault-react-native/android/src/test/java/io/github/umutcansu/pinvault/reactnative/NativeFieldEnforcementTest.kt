@@ -68,7 +68,7 @@ class NativeFieldEnforcementTest {
         put("$api.enrollmentEndpoint", At.BLOCK to """"enrollmentEndpoint":"api/v1/other/enroll"""")
         put("$api.clientCertEndpoint", At.BLOCK to """"clientCertEndpoint":"api/v1/other/certs"""")
         put("$api.vaultReportEndpoint", At.BLOCK to """"vaultReportEndpoint":"api/v1/other/report"""")
-        put("$api.clientCertLabel", At.BLOCK to """"clientCertLabel":"host_h.example"""")
+        put("$api.clientCertLabel", At.BLOCK to """"clientCertLabel":"other"""")
         put("config.vaultFiles[].signaturePublicKey", At.VAULT to """"signaturePublicKey":"$key2"""")
         put("config.vaultFiles[].encryption", At.VAULT to """"encryption":"PLAIN"""")
         put("config.vaultFiles[].userAuth", At.VAULT to """"userAuth":"NONE"""")

@@ -241,5 +241,19 @@ class ConfigParserTest {
         }
     }
 
+    @Test fun `a block label that names a host identity is refused at parse, in a debug build too`() {
+        // Host identities are stored as host_<hostname>: such a block would present, overwrite or
+        // delete that host's certificate. The library refuses it at init too; here the path is named.
+        for ((label, fragment) in listOf(
+            "host_api.bank.com" to "must not start with 'host_'",
+            "" to "configApis[0].clientCertLabel",
+            "a".repeat(129) to "configApis[0].clientCertLabel",
+            "kimlik-ç" to "printable ASCII",
+        )) {
+            refused("""{"configApis":[${api(""","clientCertLabel":"$label"""")}]}""", "configApis[0].clientCertLabel", fragment)
+        }
+        assertEquals("acme", parse("""{"configApis":[${api(""","clientCertLabel":"acme"""")}]}""").config.configApis.getValue("default").clientCertLabel)
+    }
+
     @Suppress("unused") private val op = GuardedOperation.INIT
 }

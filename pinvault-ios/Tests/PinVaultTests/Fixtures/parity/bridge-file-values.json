@@ -1,5 +1,5 @@
 {
-  "_about": "Bridges (React Native, Flutter; Android and iOS), 2.14.0: values a release build takes from the native security file. `baseFile` is the native file every case starts from (one block, `default-tls`); `fileBlock` keys are merged into that block, `fileVault` (when given) is the file's only `vaultFiles` entry. Each bridge's test builds its own minimal valid JS / Dart config for that file (the block with its id, and whatever else its parser needs to start), merges `jsBlock` into the config's block and, when `jsVault` is given, sends it as the config's only vault file. Rule for `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint`, `clientCertLabel`: the effective value is the file's, else the library default; a JS / Dart value equal to the effective value (exact bytes) is accepted, any other is refused; the value handed to the library is the file's own string (or nothing, so the default applies). A value the file gives is fixed in every build; 'the file is silent, JS may not supply it' holds in release builds only. `expect.refused` / `errorContains` describe `ConfigParser.parse`; `expect.block` lists values of the block the library receives. A vault entry's `endpoint` follows the same pattern, and in a release build the entry must give it. `labelArgument` cases are about the `label` argument of the bridge's enrollment methods (enroll, unenroll, isEnrolled and the like), checked by the bridge's label rule against the same file: in every build a label is 1-128 printable ASCII and does not start with `host_`; in a release build with a file it is absent or the effective label of a declared block.",
+  "_about": "Bridges (React Native, Flutter; Android and iOS), 2.14.0: values a release build takes from the native security file. `baseFile` is the native file every case starts from (one block, `default-tls`); `fileBlock` keys are merged into that block, `fileVault` (when given) is the file's only `vaultFiles` entry. Each bridge's test builds its own minimal valid JS / Dart config for that file (the block with its id, and whatever else its parser needs to start), merges `jsBlock` into the config's block and, when `jsVault` is given, sends it as the config's only vault file. Rule for `configEndpoint`, `enrollmentEndpoint`, `clientCertEndpoint`, `vaultReportEndpoint`, `clientCertLabel`: the effective value is the file's, else the library default; a JS / Dart value equal to the effective value (exact bytes) is accepted, any other is refused; the value handed to the library is the file's own string (or nothing, so the default applies). A value the file gives is fixed in every build; 'the file is silent, JS may not supply it' holds in release builds only. `expect.refused` / `errorContains` describe `ConfigParser.parse`; `expect.block` lists values of the block the library receives. A vault entry's `endpoint` follows the same pattern, and in a release build the entry must give it. `labelArgument` cases are about the `label` argument of the bridge's enrollment methods (enroll, unenroll, isEnrolled and the like), checked by the bridge's label rule against the same file: in every build a label is 1-128 printable ASCII and does not start with `host_`; in a release build with a file it is absent or the effective label of a declared block. A block's JS / Dart `clientCertLabel` is held to the same 1-128 printable ASCII, not-`host_` rule in every build, before the file rule (the library refuses such a block at start too).",
   "baseFile": {
     "configApis": [
       {
@@ -605,6 +605,20 @@
         "block": {
           "clientCertLabel": "other"
         }
+      }
+    },
+    {
+      "name": "clientCertLabel: debug build, the file is silent, JS names a host identity: refused in every build",
+      "release": false,
+      "jsBlock": {
+        "clientCertLabel": "host_api.bank.com"
+      },
+      "expect": {
+        "refused": true,
+        "errorContains": [
+          "clientCertLabel",
+          "host_"
+        ]
       }
     },
     {

@@ -10,9 +10,10 @@ public final class PinVaultReactNetworking: NSObject {
 
     /// Info.plist `PinVaultPinReactNativeNetworking` = NO hands https back to
     /// React Native's own (unpinned) handler — a native opt-out, which a JS
-    /// bundle cannot flip. Default: on.
+    /// bundle cannot flip. Default: on. Read from the unlocalized Info.plist
+    /// (`infoDictionary`), never through an `InfoPlist.strings` value.
     @objc public static let enabled: Bool =
-        (Bundle.main.object(forInfoDictionaryKey: "PinVaultPinReactNativeNetworking") as? Bool) ?? true
+        (Bundle.main.infoDictionary?["PinVaultPinReactNativeNetworking"] as? Bool) ?? true
 
     /// A release build of the app: no plain http / ws through React Native's
     /// networking (Core/ReactNetworking.swift, Android's rule). The same

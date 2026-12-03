@@ -326,7 +326,10 @@ internal object ConfigParser {
         val enrollmentEndpoint = relEndpoint(b, "enrollmentEndpoint", 512)
         val clientCertEndpoint = relEndpoint(b, "clientCertEndpoint", 512)
         val vaultReportEndpoint = relEndpoint(b, "vaultReportEndpoint", 512)
-        val clientCertLabel = b.string("clientCertLabel", 128)
+        val clientCertLabel = b.string("clientCertLabel", LabelPolicy.MAX_CHARS)
+        // Never a host identity's entry (`host_<hostname>`), in any build: the library refuses
+        // such a block at init too, this names the path.
+        clientCertLabel?.let(LabelPolicy::shapeProblem)?.let { throw BridgeInputException("${b.path}.clientCertLabel: $it") }
         val wantPinsFor = b.stringList("wantPinsFor", 256, 255)
         val renewalUrl = httpsUrl(b, "renewalUrl")
         val enrollmentUrl = httpsUrl(b, "enrollmentUrl")
