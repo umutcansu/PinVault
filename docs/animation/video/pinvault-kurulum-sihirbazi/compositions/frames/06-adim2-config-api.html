@@ -420,12 +420,13 @@
 
       <!-- Bootstrap tab: button strip + note -->
       <div id="06-adim2-config-api-strip">
-        <div id="06-adim2-config-api-sb1" class="06-adim2-config-api-sb">Yedek Anahtara Geç</div>
-        <div id="06-adim2-config-api-sb2" class="06-adim2-config-api-sb">Sertifikayı Yenile</div>
-        <div id="06-adim2-config-api-sb3" class="06-adim2-config-api-sb">JKS Yükle</div>
-        <div id="06-adim2-config-api-sb4" class="06-adim2-config-api-sb">URL'den Al</div>
+        <div id="06-adim2-config-api-sb1" class="06-adim2-config-api-sb">Süresini Uzat (aynı anahtar)</div>
+        <div id="06-adim2-config-api-sb2" class="06-adim2-config-api-sb">Yedek Anahtara Geç</div>
+        <div id="06-adim2-config-api-sb3" class="06-adim2-config-api-sb">Yeni Anahtarla Üret</div>
+        <div id="06-adim2-config-api-sb4" class="06-adim2-config-api-sb">JKS Yükle</div>
+        <div id="06-adim2-config-api-sb5" class="06-adim2-config-api-sb">URL'den Al</div>
       </div>
-      <div id="06-adim2-config-api-snote">Sertifika değişirse uygulama güncellemesi gerekir; yedek anahtara geçiş gerekmez.</div>
+      <div id="06-adim2-config-api-snote">Aynı anahtarla uzatınca pin'ler değişmez, uygulama güncellemesi gerekmez; sunucu bunu bitişten 30 gün önce kendisi de yapar. Yeni anahtar pin'leri değiştirir.</div>
 
       <!-- NEDEN strip -->
       <div id="06-adim2-config-api-why">
@@ -474,11 +475,11 @@
         tl.fromTo($("bs3"), { scale: 1 }, { scale: 0.92, duration: 0.1, ease: "power2.in" }, 8.2);
         tl.fromTo($("bs3fill"), { opacity: 0 }, { opacity: 1, duration: 0.1, ease: "none" }, 8.25);
         tl.to($("bs3"), { scale: 1, duration: 0.4, ease: SOFT }, 8.3);
-        ["sb1", "sb2", "sb3", "sb4"].forEach(function (n, i) {
+        ["sb1", "sb2", "sb3", "sb4", "sb5"].forEach(function (n, i) {
           tl.fromTo($(n), { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.45, ease: SOFT }, 8.6 + i * 0.15);
         });
-        tl.fromTo($("sb2"), { borderColor: "#0f0f0f" }, { borderColor: "#f5c518", duration: 0.15, ease: "none" }, 9.4);
-        tl.to($("sb2"), { borderColor: "#0f0f0f", duration: 0.3, ease: "none" }, 10.0);
+        tl.fromTo($("sb1"), { borderColor: "#0f0f0f" }, { borderColor: "#f5c518", duration: 0.15, ease: "none" }, 9.4);
+        tl.to($("sb1"), { borderColor: "#0f0f0f", duration: 0.3, ease: "none" }, 10.0);
         tl.fromTo($("snote"), { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.6, ease: SOFT }, 10.2);
 
         // ---------- Scene 5 (11.0–15.0): NEDEN strip, hold ----------

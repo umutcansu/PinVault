@@ -1,37 +1,37 @@
 WEBVTT
 
 1
-00:00:00.004 --> 00:00:40.639
+00:00:00.000 --> 00:00:40.620
 Start: the address and the API key
 
 2
-00:00:40.639 --> 00:01:09.870
-1 · Server: the checklist and the order of work
+00:00:40.620 --> 00:01:19.680
+1 · Server: the checklist, the order of work, moving settings
 
 3
-00:01:09.870 --> 00:02:01.569
+00:01:19.680 --> 00:02:11.411
 "How to" and the Settings card
 
 4
-00:02:01.569 --> 00:02:39.137
+00:02:11.411 --> 00:02:48.970
 2 · Certificates: four cards
 
 5
-00:02:39.137 --> 00:03:20.937
-The server's own certificate (Bootstrap tab)
+00:02:48.970 --> 00:03:58.519
+The server's own certificate: renewal and backups
 
 6
-00:03:20.937 --> 00:04:21.243
+00:03:58.519 --> 00:04:58.817
 Adding your own API host and the backup pin
 
 7
-00:04:21.243 --> 00:04:52.076
+00:04:58.817 --> 00:05:30.697
 An enrollment token for a phone (mTLS)
 
 8
-00:04:52.076 --> 00:05:24.458
+00:05:30.697 --> 00:06:03.058
 3 · App: the protections
 
 9
-00:05:24.458 --> 00:05:56.320
+00:06:03.058 --> 00:06:34.880
 4 · Code: copy and next steps

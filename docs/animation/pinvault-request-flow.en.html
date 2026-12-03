@@ -382,7 +382,7 @@ const Q_SRC_SRV=`~// certs/demo-server.jks (on first start)
 +subject: CN=localhost, O=PinVault Demo
 key: RSA 2048
 issuer: itself (self-signed)
-validity: 365 days
+validity: 365 days, renewed itself over the same key
 SAN: localhost, 127.0.0.1, 10.0.2.2,
      the machine's IPs (192.168.1.10)
 
@@ -1706,9 +1706,9 @@ const S_REC_REPLAY=`403 Forbidden
 {"error":"reenroll_required",
  "message":"This identity cannot
    be renewed. Enroll again."}
-~// the server keeps the hash of the last CSR it
-~// accepted (last_renewal_csr_sha256);
-~// the same one does not pass twice`;
+~// the server keeps every CSR a renewal
+~// accepted (client_renewal_csrs);
+~// none of them passes twice`;
 
 const Q_SUM=`~// never leaves the device:
 +the private key in the Keystore
@@ -1773,10 +1773,13 @@ Host: 192.168.1.10:8090
 Content-Type: application/json
 
 {
-+  "url": "https://api.example.com"
++  "url": "https://api.example.com",
+!  "trustIssuer": true
 }
 ~// on Create in the "Fetch from URL" tab;
-~// the server connects to that address and reads its certificate`;
+~// the server connects to that address and reads its certificate
+~// "Second pin" left empty → backup = the issuing CA's pin;
+~// with one: "backupPin": "…" instead of trustIssuer`;
 const S_HOST_ADD=`200 OK
 {
   "hostname": "api.example.com",
@@ -1785,7 +1788,7 @@ const S_HOST_ADD=`200 OK
   "version": 1
 }
 ~// pin 1: the certificate the server presents now
-~// pin 2: the issuing certificate above it`;
+~// pin 2: the issuing CA's ("Second pin" left empty)`;
 const Q_PINCHG=`~// the app sends a request to its own server:
 GET https://api.example.com/veri
 !pin of the server's new certificate: Zt5…
@@ -2527,7 +2530,7 @@ const S=[
  mv:[sc({hot:'kayit'}),sc({hot:null,msg:0,phone:'dialog',paste:''}),sc({paste:TOK7}),sc({hot:'dlg'}),sc({hot:null,phone:'enrolling'}),...tls('d1'),m('d1',0,BL,'POST enroll + token','s')],mk:[DM("✓ token sent in the enrollment request")],
  rows:[[`User`,`Taps Enroll in the app, pastes the token into the dialog that opens, taps Enroll. That is all.`],
   [`App`,`Gives the token to PinVault.enrollForResult (the variant of enroll that also reports the outcome). The library uses it only in this enrollment request and writes it nowhere.`,'ok'],
-  [`In your own app`,`This dialog exists in the demo app. You put something similar into your own app, or get the token automatically at login (a few steps later).`]]},
+  [`In your own app`,`This dialog exists in the demo app. You put something similar into your own app, or get the token automatically at login (a few steps later). The token can also arrive as a link, pinvault://enroll?token=…, or in a QR code; EnrollmentLink.parse (2.13.0) takes only the token out of it.`]]},
 {c:2,k:'t',t:`Token: enrollment done, token used up`,d:`The server recognises the token, marks it "used" and issues the phone certificate. The same token does not work again.`,hl:['g-dev','g91','g-db'],
  sx:{tag:'TLS',cls:'tls',title:`8091 · the server checks the token and uses it up`,rows:[[`Server does`,`looks up the hash, sets "used" in one step`,`→ the same token again: 401`,null,'ok'],[`Device gets`,`its own certificate`,`→ this is its identity from now on`,null,'ok']]},
  scr:{panel:'list',typed:'tablet-07',rows:[R7P],phone:'enrolling'},tq:`Request · device → 8091`,q:Q_ENR,ts:`On the server`,s:S_TOK_USE,
@@ -2663,14 +2666,14 @@ const S=[
   [`Other rules`,`Enrollment only with a CSR: a P12 request where the server generates the key gets 403 csr_required. If deviceUid differs from deviceId, 400 device_uid_mismatch. If the identity was revoked, 403 revoked.`,'ok'],
   [`Status`,`Intentional: open is only for demos. The default mode is token; in production it should stay that way.`,'wr']]},
 
-{c:4,k:'t',t:`In the dashboard: add the server (host) and its pins`,d:`The certificates of the app's own servers change over time; the new pins have to reach the phones without an APK update. The admin prepares the pin list in the dashboard: two pins per server (host). With "Fetch from URL" the dashboard connects to that server and extracts the pins itself.`,act:ADMIN,hl:['g-att','g90','g-db'],
- sx:{tag:'8090',cls:'tok',title:`Config API page · "+ New Host"`,rows:[ADMROW,[`Entered`,`the server address or name and its two pins`,`→ "Fetch from URL" extracts the pins itself`,null,''],[`Result`,`the list is saved with a new version`,`→ devices get it on the next update`,null,'ok']]},
+{c:4,k:'t',t:`In the dashboard: add the server (host) and its pins`,d:`The certificates of the app's own servers change over time; the new pins have to reach the phones without an APK update. The admin prepares the pin list in the dashboard: two pins per server (host). With "Fetch from URL" the dashboard connects to that server and reads its pin itself; the second pin is best the site's own backup key.`,act:ADMIN,hl:['g-att','g90','g-db'],
+ sx:{tag:'8090',cls:'tok',title:`Config API page · "+ New Host"`,rows:[ADMROW,[`Entered`,`the server address, and the site's second pin if you have one`,`→ left empty: the backup is the issuing CA's pin`,null,''],[`Result`,`the list is saved with a new version`,`→ devices get it on the next update`,null,'ok']]},
  scr:{panel:'addhost',url:''},tq:`The request the dashboard sends behind the scenes`,q:Q_HOST_ADD,ts:`Response · 8090 → dashboard`,s:S_HOST_ADD,
  mv:[sc({url:'https://api.example.com'}),sc({hot:'mk'}),m('a0',0,BL,'POST fetch-from-url','q'),m('b0',0,BL,''),m('b0',1,TE,''),m('a0',1,TE,'two pins','s'),sc({hot:null,done:1})],mk:[AMK('host added: api.example.com','ok'),BMK('pin list: new version','ok')],
  rows:[[`Where`,`On the Config API page, "+ New Host" in the host list. The "Add New Host" screen that opens has four tabs.`],
-  [`Fetch from URL`,`You type the server address and press Create. The PinVault server connects to that address, looks at its certificate and extracts the two pins itself.`],
+  [`Fetch from URL`,`You type the server address. If you have a second pin of the site (its backup key or its next certificate), you put it in "Second pin (optional)"; then Create. The PinVault server connects to that address and takes the pin of the certificate it presents; as backup, the pin you entered, or the issuing CA's if you left the box empty.`],
   [`Other tabs`,`Manual: you type the Hostname, Primary Pin and Backup Pin yourself. Generate Cert and Upload File: for servers whose certificate PinVault generates or you upload.`],
-  [`Why two pins`,`The Primary Pin is the pin of the certificate the server presents now. The Backup Pin, with "Fetch from URL", is the pin of the issuing certificate above it: when the certificate is renewed from the same authority the list does not break. The two pins cannot be the same (the same pin twice is no backup; both the server and the phone reject it). On a connection that passes on the issuer pin, the phone additionally checks that the certificate name matches the host.`,'ok'],
+  [`Why two pins`,`The Primary Pin is the pin of the certificate the server presents now. The Backup Pin is best a second key of the site itself. Leaving the box empty is the choice to pin the issuing CA instead, and the dialog warns about it: the list survives a renewal from the same CA, but if that CA's key is stolen, a forged certificate signed with it passes the pins too. A "second pin" that is really a CA's is refused by the server (backup_is_ca). The two pins cannot be the same (the same pin twice is no backup; both the server and the phone reject it). On a connection that passes on a CA pin, the phone additionally checks that the certificate name matches the host.`,'ok'],
   [`Naming rules`,`A host name consists of letters, digits and hyphens; it may start with a single *. and end with :port. A wildcard like *.com, or a pin that is not a 44-character hash, gets 400; the phone also rejects a list that breaks the same rules in its entirety.`],
   [`Then`,`The list is saved and the host version goes up; devices get the new list on the next update. If two-person approval is on (PIN_CHANGE_APPROVALS=2), the change waits for a second admin to approve.`]]},
 {c:4,k:'n',t:`The phone asks for the pin list`,d:`On every start the phone asks for the current pin list. Only the version number of the list it holds goes in the request.`,cx:'92',ex:[[`With the TLS config API`,`the same request goes to 8091`,`→ no device certificate is shown; anyone who reaches the server gets the list`,null,'']],hl:['g-dev','g92'],tq:`Request · device → 8092`,q:Q_CFG,ts:`Response`,s:null,
@@ -3015,7 +3018,7 @@ const S=[
   [`Connection`,`mTLS, with the still-valid certificate; SSL pinning as always.`]]},
 {c:10,k:'n',t:`The server issues the new certificate`,d:`The server checks that the key and the identity match the record and issues a new 90-day certificate. The user sees nothing.`,cx:'92',hl:['g92','g-db','g-dev'],tq:`Request · device → 8092`,q:Q_REN,ts:`Response · 8092 → device`,s:S_REN,
  mv:[m('b2',0,BL,''),m('b2',1,TE,''),m('d2',1,TE,'200 new certificate','s')],mk:[DM("✓ valid until 2027-02-28")],
- rows:[[`What the server checks`,`It reads the identity from the certificate on the connection; it ignores the clientId in the body. Three keys must match: the one in the certificate, the one in the CSR and the one in the server's identity record. The identity must not be revoked. If the very same CSR accepted at the last renewal comes a second time, 403.`],
+ rows:[[`What the server checks`,`It reads the identity from the certificate on the connection; it ignores the clientId in the body. Three keys must match: the one in the certificate, the one in the CSR and the one in the server's identity record. The identity must not be revoked. A CSR that an earlier renewal already accepted is refused if it comes again: 403.`],
   [`What the device checks`,`Is the new certificate for its own key, does it come from the CA that issued the current one (if clientCaPins was given, is it signed by one of those pins), are there at least two certificates in the chain, does its lifetime exceed 825 days. It rejects one that does not fit.`,'ok'],
   [`Afterwards`,`Clients built by the library and by the app with applyTo show the new certificate on the next connection (2.1.1); connections still open at that moment carry on with the old one until they close.`],
   [`If something fails`,`403 reenroll_required (revoked, unknown identity, key mismatch) · 429 too many attempts.`]]},
@@ -3043,11 +3046,11 @@ const S=[
  rows:[[`What it tries`,`Getting a certificate on behalf of tablet-07 with its own key.`],
   [`Why it fails`,`The key in the CSR does not match the record on the server; without the tablet-07 key the right signature cannot be made.`],
   [`Extra measures`,`Unknown, revoked or mismatched: the same 403 for all, so it cannot learn which identities exist. After 10 rejections from one address in 10 minutes, 429; successful renewals are limited per identity too. The body is at most 64 KB. Rejections are written to the audit log as client_cert_auth_failed: the first of a minute on its own line, the rest in a single summary line.`,'ok']]},
-{c:11,k:'x',t:`Attack: resending the device's last certificate request`,d:`Someone captures the device's last renewal request and sends it again to the recovery port. The server recognises the last request it accepted and rejects it; 403.`,cx:'93',cl:[`Another device shows`,`nothing`,`→ the CSR signature holds, but the same CSR does not pass twice`,null,'bad'],att:[`Another device`,`holds an old CSR`],hl:['g-att','g93','g-db'],tq:`Request · another device → 8093`,q:Q_REC_REPLAY,ts:`Response · 8093 → another device`,s:S_REC_REPLAY,
- mv:[...tls('a3','recovery cert + CA'),m('a3',0,RD,'POST renew','q'),m('b3',0,RD,''),m('b3',1,RD,''),m('a3',1,RD,'403','s')],mk:[AMK('✗ 403: same CSR a second time'),BMK('last_renewal_csr_sha256','ok')],
+{c:11,k:'x',t:`Attack: resending the device's last certificate request`,d:`Someone captures the device's last renewal request and sends it again to the recovery port. The server recognises every request it has already accepted and rejects it; 403.`,cx:'93',cl:[`Another device shows`,`nothing`,`→ the CSR signature holds, but the same CSR does not pass twice`,null,'bad'],att:[`Another device`,`holds an old CSR`],hl:['g-att','g93','g-db'],tq:`Request · another device → 8093`,q:Q_REC_REPLAY,ts:`Response · 8093 → another device`,s:S_REC_REPLAY,
+ mv:[...tls('a3','recovery cert + CA'),m('a3',0,RD,'POST renew','q'),m('b3',0,RD,''),m('b3',1,RD,''),m('a3',1,RD,'403','s')],mk:[AMK('✗ 403: same CSR a second time'),BMK('client_renewal_csrs','ok')],
  rows:[[`What used to happen`,`The recovery port asks for no certificate; the proof is the CSR signature. When a captured CSR was sent again, the server issued a new certificate. Since the certificate is for the device key it was useless to the attacker, but each time it produced a new signature, an audit log entry and a notification.`,'bd'],
-  [`Now`,`For each identity the server keeps the hash of the last CSR it accepted; if the same one comes again, 403 reenroll_required. Since the library's identity key is EC, every CSR signature is different; the real device is not affected.`,'ok'],
-  [`An older CSR`,`The server still issues a certificate, but it is for the tablet-07 key; without the key nobody can connect with it. In the audit log client_cert_renewed shows up from a foreign IP.`,'wr']]},
+  [`Now`,`For each identity the server keeps every CSR a renewal accepted (client_renewal_csrs, 2.12.0); if one comes again, 403 reenroll_required. Checking and recording are one step, so two copies sent at once cannot both pass. Since the library's identity key is EC, every CSR signature is different; the real device is not affected.`,'ok'],
+  [`An older CSR`,`Refused as well (before 2.12.0 it still got a certificate). An older copy, or a copy whose signature was reshaped but still checks out, counts as the same request. Forgetting the identity deletes the list.`,'ok']]},
 
 {c:12,k:'t',t:`In the dashboard: revoke the device`,d:`The admin revokes a lost, stolen or retired device from the dashboard. Revocation is immediate: the device cannot get in on its next request.`,act:ADMIN,hl:['g-att','g90','g-db'],
  sx:{tag:'8090',cls:'tok',title:`Client Certificates tab · Registered Client Certificates · "Revoke"`,rows:[ADMROW,[`Revoked`,`the identity (tablet-07)`,`→ its certificate, renewal and recovery stop together`,null,'ok'],[`Cannot be undone`,`the identity stays revoked`,`→ for re-enrollment, a new identity or "Forget identity"`,null,'warn']]},
@@ -3092,7 +3095,8 @@ const S=[
  rows:[[`What it is`,`8091 and 8092 show the same certificate on the connection.`],
   [`Where it comes from`,`demo-server generates it itself on first start: RSA 2048, self-signed, 365 days. At the same time it generates a backup key and sets it aside. All the server keystore files are named .jks, but since 2.3.0 they are in PKCS12 format (the old SHA-1 key protection of JKS was dropped); an old JKS file is converted on first start.`],
   [`How the device recognises it`,`It does not look at a CA. It compares the hash of the certificate's key (the pin) with the list in the APK; this is called SSL pinning. Both pins are shown in the dashboard and in the certs/demo-server.pins file; the developer writes them into bootstrapPins.`,'ok'],
-  [`When renewing`,`Press "Switch to backup key" in the dashboard and restart the server; from then on 8091 and 8092 start with the backup key. Since devices already know the backup pin, no APK update is needed; the pin of the new backup is added to the next release.`,'wr']]},
+  [`When renewing`,`Nothing to do by hand: 30 days before the end (CONFIG_API_CERT_RENEW_DAYS) the server signs the certificate again over the same key and restarts 8091 and 8092 itself. It checks a minute after start, then every 12 hours; CONFIG_API_CERT_AUTO_RENEW=false turns this off. The pins do not change, so no APK update. "Renew (same key)" in the dashboard does the same by hand (then restart the server).`,'ok'],
+  [`If the key is lost or stolen`,`"Switch to Backup Key": the server moves to the backup key, whose pin the app already carries; restart the server and add the new backup's pin to the next release. If the server's disk is taken, the backup there is gone too: the "Offline Backups" card holds the pins of keys kept in a safe (made with offline-keygen.sh tls <name>, also written into the app). "Regenerate with a New Key" changes the pins: older apps cannot connect until they are updated.`,'wr']]},
 {c:13,id:'rec',k:'s',t:`The 8093 certificate and the server CA`,d:`The recovery port has its own certificate, signed by the server's own certificate authority (CA). For this port the app carries that authority pin.`,hl:['g93','g-db'],
  src:{t:`The recovery port certificate`,r:[[`Generated by`,`demo-server: first the server CA, then the port certificate`,`→ server-ca.jks, recovery.jks`],[`Used by`,`only 8093`,``],[`Device recognises it`,`by the CA pin in the APK`,`→ only for 192.168.1.10:8093`]],use:[11]},
  tq:`Generated on the server`,q:Q_SRC_REC,ts:`Pins → APK`,s:S_SRC_REC,
@@ -3226,6 +3230,8 @@ function addHostHtml(st){
   } else {
     h+='<div class="pm-lbl">URL</div>'+(st.url?'<div class="pm-in">'+esc(st.url)+'</div>':'<div class="pm-in ph">https://api.example.com</div>');
     h+='<div class="pm-hint">Performs a TLS handshake and extracts the certificate pins automatically. e.g. https://api.example.com</div>';
+    h+='<div class="pm-hint pm-warn">The backup pin will be the issuing CA\'s. If that CA\'s key is stolen, a forged certificate passes the pins too.</div>';
+    h+='<div class="pm-lbl">Second pin (optional)</div><div class="pm-in ph">AAAA…=</div>';
     h+='<div>'+btn('Create',st.hot==='mk',1)+' '+btn('Cancel')+'</div>';
   }
   return h+'</div></div>';

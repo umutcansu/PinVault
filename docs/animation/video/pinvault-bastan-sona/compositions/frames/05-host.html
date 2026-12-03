@@ -194,7 +194,7 @@
       [id="05-host-fieldlabel"] {
         position: absolute;
         left: 28px;
-        top: 152px;
+        top: 140px;
         font-family: "Space Grotesk", sans-serif;
         font-size: 24px;
         line-height: 1.3;
@@ -202,7 +202,7 @@
       [id="05-host-input"] {
         position: absolute;
         left: 28px;
-        top: 190px;
+        top: 172px;
         width: 620px;
         height: 60px;
         border: 3px solid #0f0f0f;
@@ -230,7 +230,7 @@
       [id="05-host-button"] {
         position: absolute;
         left: 668px;
-        top: 190px;
+        top: 172px;
         width: 276px;
         height: 60px;
         border: 4px solid #0f0f0f;
@@ -284,10 +284,51 @@
       [id="05-host-note"] {
         position: absolute;
         left: 28px;
-        top: 392px;
+        top: 400px;
+        width: 916px;
+        border-left: 6px solid #e85a1f;
+        padding-left: 14px;
         font-family: "Space Grotesk", sans-serif;
         font-size: 24px;
         line-height: 1.3;
+      }
+      [id="05-host-label2"] {
+        position: absolute;
+        left: 28px;
+        top: 244px;
+        font-family: "Space Grotesk", sans-serif;
+        font-size: 24px;
+        line-height: 1.3;
+        white-space: nowrap;
+      }
+      [id="05-host-input2"] {
+        position: absolute;
+        left: 28px;
+        top: 278px;
+        width: 620px;
+        height: 52px;
+        border: 3px solid #0f0f0f;
+        background: #e4dcc4;
+      }
+      [id="05-host-paste"] {
+        position: absolute;
+        left: 15px;
+        top: 0;
+        height: 46px;
+        display: flex;
+        align-items: center;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 26px;
+        white-space: pre;
+      }
+      [id="05-host-hint2"] {
+        position: absolute;
+        left: 668px;
+        top: 276px;
+        width: 280px;
+        font-family: "Space Grotesk", sans-serif;
+        font-size: 22px;
+        line-height: 28px;
         white-space: nowrap;
       }
 
@@ -574,15 +615,18 @@
           <div id="05-host-caret"></div>
         </div>
         <div id="05-host-button">Oluştur<div id="05-host-buttonfill">Oluştur</div></div>
-        <div id="05-host-row1" class="05-host-row" style="top: 276px">
+        <div id="05-host-label2">İkinci pin (isteğe bağlı)</div>
+        <div id="05-host-input2"><div id="05-host-paste">Xm4tR9wE…</div></div>
+        <div id="05-host-hint2">← sitenin kendi<br>yedek anahtarı</div>
+        <div id="05-host-row1" class="05-host-row" style="top: 344px">
           <span class="05-host-rowlabel">Primary Pin  </span>
           <span class="05-host-pin" style="left: 189px; top: 3px">q8Hs2LkP…</span>
         </div>
-        <div id="05-host-row2" class="05-host-row" style="top: 332px">
+        <div id="05-host-row2" class="05-host-row" style="top: 344px; left: 400px">
           <span class="05-host-rowlabel">Backup Pin  </span>
           <span class="05-host-pin" style="left: 189px; top: 3px">Xm4tR9wE…</span>
         </div>
-        <div id="05-host-note">Panel sunucuya bağlanır; sitenin ve onu imzalayan CA'nın pin'ini kendisi çıkarır.</div>
+        <div id="05-host-note">Boş bırakırsanız yedek pin, sertifikayı veren CA'nın pini olur. Bunu bilerek seçin: CA pini, o CA'nın verdiği her sertifikayı pinlerden geçirir.</div>
       </div>
 
       <!-- your API server -->
@@ -653,6 +697,8 @@
         tl.fromTo($("tabsel"), { opacity: 0 }, { opacity: 1, duration: 0.25, ease: SOFT }, 2.45);
         tl.fromTo($("fieldlabel"), { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: SOFT }, 2.6);
         tl.fromTo([$("input"), $("button")], { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: SOFT }, 2.7);
+        tl.fromTo([$("label2"), $("input2"), $("hint2")], { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: SOFT }, 2.8);
+        tl.fromTo($("paste"), { opacity: 0 }, { opacity: 1, duration: 0.01 }, 4.25);
         tl.fromTo($("buttonfill"), { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
         // letter-by-letter typing; caret steps one mono advance (0.6em of 26px) per char
         var chars = $$("ch");
@@ -663,7 +709,7 @@
           tl.to($("caret"), { x: (i + 1) * 15.6, duration: 0.01, ease: "none" }, at);
         });
         // press: the button sinks briefly and turns ink
-        tl.to($("caret"), { opacity: 0, duration: 0.01 }, 4.45);
+        tl.to($("caret"), { opacity: 0, duration: 0.01 }, 4.2);
         tl.to($("button"), { scale: 0.92, duration: 0.09, ease: "power2.in" }, 4.5);
         tl.to($("buttonfill"), { opacity: 1, duration: 0.09, ease: "none" }, 4.5);
         tl.to($("button"), { scale: 1, duration: 0.3, ease: SOFT }, 4.59);
@@ -682,10 +728,10 @@
 
         // ---------- Scene 4 (8.0–11.0): pins slide into the signed list card, İMZALI stamp ----------
         tl.fromTo($("card"), { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.6, ease: SOFT }, 8.0);
-        // flyers start exactly over the panel pin chips (panel chip at 320,612 / 320,668; card slots at 1362,572 / 1542,572)
-        tl.fromTo($("fly1"), { opacity: 0, x: -1042, y: 40 }, { opacity: 1, duration: 0.15, ease: "none" }, 8.55);
+        // flyers start exactly over the panel pin chips (panel chip at 320,682 / 692,682; card slots at 1362,572 / 1542,572)
+        tl.fromTo($("fly1"), { opacity: 0, x: -1042, y: 110 }, { opacity: 1, duration: 0.15, ease: "none" }, 8.55);
         tl.to($("fly1"), { x: 0, y: 0, duration: 0.9, ease: TRAVEL }, 8.65);
-        tl.fromTo($("fly2"), { opacity: 0, x: -1222, y: 96 }, { opacity: 1, duration: 0.15, ease: "none" }, 8.85);
+        tl.fromTo($("fly2"), { opacity: 0, x: -850, y: 110 }, { opacity: 1, duration: 0.15, ease: "none" }, 8.85);
         tl.to($("fly2"), { x: 0, y: 0, duration: 0.9, ease: TRAVEL }, 8.95);
         tl.fromTo($("cardsep"), { opacity: 0 }, { opacity: 1, duration: 0.3, ease: SOFT }, 9.8);
         tl.fromTo(

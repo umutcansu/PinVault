@@ -268,6 +268,8 @@ async function record(lang, workDir) {
     await tour.say('order');
     await tour.focus('#setup-view .card:has(> table.data-table)');
     await tour.say('checks');
+    await tour.focus('#settings-transfer-card');
+    await tour.say('transfer');
     await tour.quiet();
 
     // 4. Nasıl yapılır (.env'den değişen satır).
@@ -310,12 +312,19 @@ async function record(lang, workDir) {
     step('bootstrap sekmesi', 'bootstrap');
     await tour.click('#host-list [data-action="toggleApiTree"][data-arg0="default-tls"]');
     await tour.click('button.tab-btn[data-action="setConfigApiTab"][data-arg0="bootstrap"][data-arg1="default-tls"]');
-    await tour.loc('[data-action="regenerateBootstrapCert"]').waitFor({ state: 'visible', timeout: 30_000 });
+    // Same-key renewal is offered for the self-signed certificate a fresh server makes.
+    await tour.loc('[data-action="renewBootstrapCert"]').waitFor({ state: 'visible', timeout: 30_000 });
     await tour.say('bootstrapWhere');
     await tour.focus('#content .card:has(.hash-box)');
     await tour.say('bootstrapPins');
-    await tour.focus('[data-action="regenerateBootstrapCert"]');
+    await tour.focus('[data-action="renewBootstrapCert"]');
     await tour.say('bootstrapRenew');
+    await tour.focus('[data-action="rotateBootstrapToBackup"]');
+    await tour.say('bootstrapBackup');
+    await tour.focus('[data-action="regenerateBootstrapCert"]');
+    await tour.say('bootstrapRegenerate');
+    await tour.focus('#bootstrap-offline-card');
+    await tour.say('bootstrapOffline');
     await tour.click('[data-action="toggleBootstrapUpload"]');
     await tour.focus('#bootstrap-upload-form');
     await tour.say('bootstrapUpload');
@@ -353,10 +362,11 @@ async function record(lang, workDir) {
     await tour.say('mtlsIntro');
     await tour.type('#enrollment-client-id', T.clientId);
     await tour.click('form[data-action-submit="generateEnrollmentToken"] button[type="submit"]');
-    await tour.loc('#tour-alert .ta-box').waitFor({ state: 'visible', timeout: 30_000 });
-    await tour.focus('#tour-alert .ta-box');
+    // The token is shown once in the panel's own dialog, with a Copy button.
+    await tour.loc('#pv-input-dialog').waitFor({ state: 'visible', timeout: 30_000 });
+    await tour.focus('#pv-input-dialog');
     await tour.say('tokenOnce');
-    await tour.click('#tour-alert-ok');
+    await tour.click('#pv-input-dialog-ok');
     await tour.quiet();
 
     // 10. 3 · Uygulama.

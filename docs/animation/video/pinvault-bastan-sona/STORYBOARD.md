@@ -184,7 +184,7 @@ keyMessage: APK'ya PinVault sunucusunun adresi, pin'leri ve kayıt/kurtarma adre
 Ekran metni:
 - üst çubuk hap: "HALKA 2 / 10"
 - zincir: şu anki hücre "2 APK"
-- kicker: "KİM: GELİŞTİRİCİ · NEREDE: PANEL → KURULUM SİHİRBAZI → 3 · KOD"
+- kicker: "KİM: GELİŞTİRİCİ · NEREDE: PANEL → KURULUM SİHİRBAZI → 4 · KOD"
 - başlık (display-head): "APK HAZIRLANIR"
 - kod (mono, 12 satır, girintili):
   ".configApi(\"mtls-8092\", \"https://192.168.1.10:8092/\") {"
@@ -206,7 +206,7 @@ Ekran metni:
 - benzetme: "Yeni çalışana binanın adresi ve kapı mührünün resmi verilir; henüz kartı yok."
 - künye: "APK"
 
-Compose. Yerleşim: solda (%64) kod paneli (krem-2 zemin, ink çerçeve, üst şeridinde mono "Kurulum Sihirbazı · 3 · Kod"); sağda (%36) APK kutusu ve not.
+Compose. Yerleşim: solda (%64) kod paneli (krem-2 zemin, ink çerçeve, üst şeridinde mono "Kurulum Sihirbazı · 4 · Kod"); sağda (%36) APK kutusu ve not.
 Scene 1 (0.0–1.5s): Zincir, kicker, başlık.
 Scene 2 (1.5–6.0s): Kod paneli açılır; satırlar yukarıdan aşağı ≈0,3 sn arayla yazılır (`discrete-text-sequence` biçiminde satır satır).
 Scene 3 (6.0–9.0s): bootstrapPins'in ilk HostPin satırları yeşil kenarla çerçevelenir ve not 1 belirir; ikinci HostPin satırları çerçevelenir ve not 2; enrollmentUrl satırı sarı kenarla çerçevelenir ve not 3.
@@ -239,10 +239,11 @@ Ekran metni:
 - panel başlığı (mono): "Panel · 8090 · mtls-8092 · Yeni Host Ekle"
 - sekmeler (mono): "Elle Gir" "Sertifika Üret" "Dosya Yükle" "URL'den Al" (seçili)
 - alan etiketi: "Sunucu adresi" / değer (mono): "api.ornek.com"
+- ikinci alan etiketi: "İkinci pin (isteğe bağlı)" / değer (mono, yapıştırılır): "Xm4tR9wE…" / yanında: "← sitenin kendi yedek anahtarı"
 - düğme: "Oluştur"
 - sonuç satırı 1 (mono): "Primary Pin  q8Hs2LkP…"
 - sonuç satırı 2 (mono): "Backup Pin  Xm4tR9wE…"
-- sonuç notu (body-md): "Panel sunucuya bağlanır; sitenin ve onu imzalayan CA'nın pin'ini kendisi çıkarır."
+- sonuç notu (body-md, turuncu çizgili uyarı): "Boş bırakırsanız yedek pin, sertifikayı veren CA'nın pini olur. Bunu bilerek seçin: CA pini, o CA'nın verdiği her sertifikayı pinlerden geçirir."
 - imzalı liste kartı (mono): "PİN LİSTESİ · mtls-8092" / "api.ornek.com · q8Hs2LkP… · Xm4tR9wE…" / sarı mühür "İMZALI"
 - alt bölüm başlığı (mono): "API SUNUCUNUZ İÇİN BİR KEZ"
 - alt bölüm satırı (body-md): "PinVault-Token'ın açık anahtarını herkese açık JWKS adresinden yükler; token'ı sonra kendisi doğrular."
@@ -251,8 +252,8 @@ Ekran metni:
 
 Compose. Yerleşim: solda (%58) panel ekranı; sağda (%42) üstte api.ornek.com kutusu, ortada imzalı liste kartı, altta "bir kez" bölümü.
 Scene 1 (0.0–1.5s): Zincir, kicker, başlık.
-Scene 2 (1.5–5.0s): Panel ekranı açılır; sekmeler görünür, "URL'den Al" sekmesi seçilir (ink dolgu); "Sunucu adresi" alanına "api.ornek.com" harf harf yazılır; "Oluştur"a basılır.
-Scene 3 (5.0–8.0s): Sağda api.ornek.com kutusu belirir; panelden ona ince kesik çizgi uzanır ve geri döner (bağlanıp sertifikayı okuma); panelde iki pin satırı sırayla belirir; altında sonuç notu.
+Scene 2 (1.5–5.0s): Panel ekranı açılır; sekmeler görünür, "URL'den Al" sekmesi seçilir (ink dolgu); "Sunucu adresi" alanına "api.ornek.com" harf harf yazılır; "İkinci pin" alanına sitenin kendi yedek anahtarının pini yapıştırılır; "Oluştur"a basılır.
+Scene 3 (5.0–8.0s): Sağda api.ornek.com kutusu belirir; panelden ona ince kesik çizgi uzanır ve geri döner (bağlanıp sertifikayı okuma); panelde iki pin satırı yan yana sırayla belirir; altında sonuç notu (CA pini yalnızca bilerek seçilen bir yedektir).
 Scene 4 (8.0–11.0s): İki pin satırı panelden sağdaki imzalı liste kartına kayar; liste kartına sarı "İMZALI" mührü basılır (karenin tek sert gölgesi).
 Scene 5 (11.0–15.0s): "API SUNUCUNUZ İÇİN BİR KEZ" bölümü gelir; küçük sarı PinVault-Token simgesi panelden api.ornek.com kutusuna kayar. Benzetme şeridi. Tutma.
 

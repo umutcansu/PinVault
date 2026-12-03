@@ -160,7 +160,7 @@ them: [`docs/animation/`](docs/animation/README.md).
 | Explainer (2:49): the problem, the three layers, a certificate's lifetime | [▶ watch](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#how-it-works) | [▶ izle](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#nasil-calisir) |
 | End to end (3:16): from the server's first start to the first protected call | [▶ watch](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#end-to-end) | [▶ izle](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#bastan-sona) |
 | Setup wizard (3:32): the four-step production checklist, row by row, with the reason for each | [▶ watch](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#setup-wizard) | [▶ izle](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#kurulum-sihirbazi) |
-| Setup in the dashboard (5:56): the real panel, click by click, from the API key to the generated code | [▶ watch](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#setup-in-the-dashboard) | [▶ izle](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#panelde-kurulum) |
+| Setup in the dashboard (6:35): the real panel, click by click, from the API key to the generated code | [▶ watch](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#setup-in-the-dashboard) | [▶ izle](https://raw.githack.com/umutcansu/PinVault/main/docs/animation/films.html#panelde-kurulum) |
 
 ## Quick start
 

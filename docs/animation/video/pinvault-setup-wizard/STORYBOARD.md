@@ -309,8 +309,8 @@ Ekran metni:
 - satır 2: rozet "HAZIR" · "Sertifikanın kaynağı" · "self-signed, pinli" · düğme "Bootstrap sekmesi"
 - satır 3: rozet "UYARI" · "Yedek anahtar" · "yok" · düğme "Bootstrap sekmesi"
 - satır 4: rozet "HAZIR" · "Telefonların bağlandığı ad sertifikada" · "192.168.1.10" · düğme "Bootstrap sekmesi"
-- Bootstrap şeridi (mono düğmeler, satır 3'ün düğmesine basılınca açılır): "Yedek Anahtara Geç" · "Sertifikayı Yenile" · "JKS Yükle" · "URL'den Al"
-- Bootstrap şeridi notu (body-md): "Sertifika değişirse uygulama güncellemesi gerekir; yedek anahtara geçiş gerekmez."
+- Bootstrap şeridi (mono düğmeler, satır 3'ün düğmesine basılınca açılır): "Süresini Uzat (aynı anahtar)" (ana düğme) · "Yedek Anahtara Geç" · "Yeni Anahtarla Üret" · "JKS Yükle" · "URL'den Al"
+- Bootstrap şeridi notu (body-md): "Aynı anahtarla uzatınca pin'ler değişmez, uygulama güncellemesi gerekmez; sunucu bunu bitişten 30 gün önce kendisi de yapar. Yeni anahtar pin'leri değiştirir."
 - NEDEN şeridi: "Telefon adı değil pin'i doğrular: self-signed sertifika üretimde geçerlidir. Yedek anahtar yoksa anahtar çalındığında yeni sertifika ve uygulama güncellemesi gerekir."
 - künye: "Adım 2 · Config API"
 
@@ -327,8 +327,8 @@ English screen text:
 - row 2: "READY" · "Where the certificate is from" · "self-signed, pinned" · "Bootstrap tab"
 - row 3: "WARNING" · "Backup key" · "none" · "Bootstrap tab"
 - row 4: "READY" · "The name phones connect to is in the certificate" · "192.168.1.10" · "Bootstrap tab"
-- Bootstrap strip: "Switch to Backup Key" · "Renew Certificate" · "Upload JKS" · "Fetch from URL"
-- strip note: "A new certificate needs an app update; a switch to the backup key does not."
+- Bootstrap strip: "Renew (same key)" (primary) · "Switch to Backup Key" · "Regenerate with a New Key" · "Upload JKS" · "Fetch from URL"
+- strip note: "Renewing over the same key keeps the pins, so no app update; the server also does it by itself 30 days before expiry. A new key changes the pins."
 - WHY strip: "The phone checks the pin, not the name: a self-signed certificate is fine in production. Without a backup key, a stolen key means a new certificate and an app update."
 - footer: "Step 2 · Config API"
 
@@ -336,7 +336,7 @@ Compose. Yerleşim: başlık altında geniş panel (x ≈ 96–1824, y ≈ 290�
 Scene 1 (0.0–1.2s): Şerit durur (2. adım şu anki); başlık.
 Scene 2 (1.2–3.5s): Panel oturur; kart başlığı; üç bilgi satırı ≈0,5 sn arayla.
 Scene 3 (3.5–8.0s): Dört satır ≈0,9 sn arayla, rozetler 0,2 sn sonra; UYARI satırı sarı rozetiyle ve krem-2 zeminle hafifçe öne çıkar.
-Scene 4 (8.0–11.0s): Satır 3'ün "Bootstrap sekmesi" düğmesi basılır (8,2 sn); altta dört düğmeli şerit soldan sağa açılır; "Sertifikayı Yenile" düğmesi 0,6 sn sarı kenarla vurgulanır; not gelir.
+Scene 4 (8.0–11.0s): Satır 3'ün "Bootstrap sekmesi" düğmesi basılır (8,2 sn); altta beş düğmeli şerit soldan sağa açılır; "Süresini Uzat (aynı anahtar)" düğmesi 0,6 sn sarı kenarla vurgulanır; not gelir.
 Scene 5 (11.0–15.0s): NEDEN şeridi. Tutma.
 
 ## Frame 7 — Adım 2: cihaz kartlarını kim basar?

@@ -382,7 +382,7 @@ const Q_SRC_SRV=`~// certs/demo-server.jks (ilk açılışta)
 +konu: CN=localhost, O=PinVault Demo
 anahtar: RSA 2048
 imzalayan: kendisi (kendinden imzalı)
-geçerlilik: 365 gün
+geçerlilik: 365 gün, aynı anahtarla kendisi yenilenir
 SAN: localhost, 127.0.0.1, 10.0.2.2,
      makinenin IP'leri (192.168.1.10)
 
@@ -1706,9 +1706,9 @@ const S_REC_REPLAY=`403 Forbidden
 {"error":"reenroll_required",
  "message":"This identity cannot
    be renewed. Enroll again."}
-~// sunucu son kabul ettiği CSR'ın özetini
-~// tutar (last_renewal_csr_sha256);
-~// aynısı ikinci kez geçmez`;
+~// sunucu yenilemede kabul ettiği her CSR'ı
+~// saklar (client_renewal_csrs);
+~// hiçbiri ikinci kez geçmez`;
 
 const Q_SUM=`~// cihazdan hiç çıkmaz:
 +Keystore'daki özel anahtar
@@ -1773,10 +1773,13 @@ Host: 192.168.1.10:8090
 Content-Type: application/json
 
 {
-+  "url": "https://api.ornek.com"
++  "url": "https://api.ornek.com",
+!  "trustIssuer": true
 }
 ~// "URL'den Al" sekmesinde Oluştur'a basınca;
-~// sunucu o adrese bağlanıp sertifikasına bakar`;
+~// sunucu o adrese bağlanıp sertifikasına bakar
+~// "İkinci pin" boş → yedek = sertifikayı veren CA'nın pin'i;
+~// doluysa trustIssuer yerine "backupPin": "…"`;
 const S_HOST_ADD=`200 OK
 {
   "hostname": "api.ornek.com",
@@ -1785,7 +1788,7 @@ const S_HOST_ADD=`200 OK
   "version": 1
 }
 ~// 1. pin: sunucunun şu an sunduğu sertifika
-~// 2. pin: onu imzalayan üst sertifika`;
+~// 2. pin: sertifikayı veren CA'nın ("İkinci pin" boş)`;
 const Q_PINCHG=`~// uygulama kendi sunucusuna istek atıyor:
 GET https://api.ornek.com/veri
 !sunucunun yeni sertifikasının pin'i: Zt5…
@@ -2527,7 +2530,7 @@ const S=[
  mv:[sc({hot:'kayit'}),sc({hot:null,msg:0,phone:'dialog',paste:''}),sc({paste:TOK7}),sc({hot:'dlg'}),sc({hot:null,phone:'enrolling'}),...tls('d1'),m('d1',0,BL,'POST enroll + token','s')],mk:[DM("✓ token kayıt isteğinde gitti")],
  rows:[[`Kullanıcı`,`Uygulamada Kayıt Ol'a basar, açılan pencereye token'ı yapıştırır, Kayıt Ol'a basar. Hepsi bu.`],
   [`Uygulama`,`Token'ı PinVault.enrollForResult'a verir (enroll'ün sonucu da söyleyen hâli). Kütüphane onu yalnızca bu kayıt isteğinde kullanır, hiçbir yere yazmaz.`,'ok'],
-  [`Kendi uygulamanızda`,`Bu pencere demo uygulamada var. Kendi uygulamanıza benzerini koyarsınız ya da token'ı girişte otomatik alırsınız (birkaç adım sonra).`]]},
+  [`Kendi uygulamanızda`,`Bu pencere demo uygulamada var. Kendi uygulamanıza benzerini koyarsınız ya da token'ı girişte otomatik alırsınız (birkaç adım sonra). Token bir bağlantı (pinvault://enroll?token=…) ya da QR kod olarak da gelebilir; EnrollmentLink.parse (2.13.0) içinden yalnızca token'ı alır.`]]},
 {c:2,k:'t',t:`Token: kayıt tamam, token harcandı`,d:`Sunucu token'ı tanır, "kullanıldı" diye işaretler ve telefonun sertifikasını verir. Aynı token bir daha işe yaramaz.`,hl:['g-dev','g91','g-db'],
  sx:{tag:'TLS',cls:'tls',title:`8091 · sunucu token'ı kontrol eder ve harcar`,rows:[[`Sunucu yapar`,`özeti arar, tek adımda "kullanıldı" yapar`,`→ aynı token bir daha 401`,null,'ok'],[`Cihaz alır`,`kendi sertifikasını`,`→ bundan sonra kimliği bu`,null,'ok']]},
  scr:{panel:'list',typed:'tablet-07',rows:[R7P],phone:'enrolling'},tq:`İstek · cihaz → 8091`,q:Q_ENR,ts:`Sunucuda`,s:S_TOK_USE,
@@ -2663,14 +2666,14 @@ const S=[
   [`Diğer kurallar`,`Yalnızca CSR ile kayıt: sunucunun anahtar ürettiği P12 isteği 403 csr_required. deviceUid deviceId'den farklıysa 400 device_uid_mismatch. Kimlik iptal edilmişse 403 revoked.`,'ok'],
   [`Durum`,`Bilerek böyle: open yalnızca demo içindir. Varsayılan mod token; üretimde öyle kalmalı.`,'wr']]},
 
-{c:4,k:'t',t:`Panelde: sunucuyu (host) ve pin'lerini ekle`,d:`Uygulamanın kendi sunucularının sertifikaları zamanla değişir; yeni pin'leri APK güncellemeden telefonlara ulaştırmak gerekir. Pin listesini yönetici panelde hazırlar: her sunucu (host) için iki pin. "URL'den Al" ile panel pin'leri o sunucuya bağlanıp kendisi çıkarır.`,act:ADMIN,hl:['g-att','g90','g-db'],
- sx:{tag:'8090',cls:'tok',title:`Config API'nin sayfası · "+ Yeni Host"`,rows:[ADMROW,[`Girilen`,`sunucunun adresi ya da adı ve iki pin'i`,`→ "URL'den Al" pin'leri kendisi çıkarır`,null,''],[`Sonuç`,`liste yeni sürümle kaydedilir`,`→ cihazlar bir sonraki güncellemede alır`,null,'ok']]},
+{c:4,k:'t',t:`Panelde: sunucuyu (host) ve pin'lerini ekle`,d:`Uygulamanın kendi sunucularının sertifikaları zamanla değişir; yeni pin'leri APK güncellemeden telefonlara ulaştırmak gerekir. Pin listesini yönetici panelde hazırlar: her sunucu (host) için iki pin. "URL'den Al" ile panel o sunucuya bağlanıp pin'ini kendisi çıkarır; ikinci pin'in sitenin kendi yedek anahtarından gelmesi en iyisidir.`,act:ADMIN,hl:['g-att','g90','g-db'],
+ sx:{tag:'8090',cls:'tok',title:`Config API'nin sayfası · "+ Yeni Host"`,rows:[ADMROW,[`Girilen`,`sunucunun adresi, varsa sitenin ikinci pin'i`,`→ boş kalırsa yedek, sertifikayı veren CA'nın pin'i olur`,null,''],[`Sonuç`,`liste yeni sürümle kaydedilir`,`→ cihazlar bir sonraki güncellemede alır`,null,'ok']]},
  scr:{panel:'addhost',url:''},tq:`Panelin arkada gönderdiği istek`,q:Q_HOST_ADD,ts:`Cevap · 8090 → panel`,s:S_HOST_ADD,
  mv:[sc({url:'https://api.ornek.com'}),sc({hot:'mk'}),m('a0',0,BL,'POST fetch-from-url','q'),m('b0',0,BL,''),m('b0',1,TE,''),m('a0',1,TE,'iki pin','s'),sc({hot:null,done:1})],mk:[AMK('host eklendi: api.ornek.com','ok'),BMK('pin listesi: yeni sürüm','ok')],
  rows:[[`Nerede`,`Config API'nin sayfasında, host listesindeki "+ Yeni Host". Açılan "Yeni Host Ekle" ekranında dört sekme var.`],
-  [`URL'den Al`,`Sunucunun adresini yazıp Oluştur'a basarsınız. PinVault sunucusu o adrese bağlanır, sertifikasına bakar ve iki pin'i kendisi çıkarır.`],
+  [`URL'den Al`,`Sunucunun adresini yazarsınız. Sitenin ikinci bir pin'i elinizdeyse (yedek anahtarı ya da sıradaki sertifikası) "İkinci pin (isteğe bağlı)" kutusuna girersiniz; sonra Oluştur. PinVault sunucusu o adrese bağlanır ve sunduğu sertifikanın pin'ini alır; yedek olarak sizin girdiğiniz pin'i, kutu boşsa sertifikayı veren CA'nın pin'ini.`],
   [`Diğer sekmeler`,`Elle Gir: Hostname, Primary Pin ve Backup Pin'i siz yazarsınız. Sertifika Üret ve Dosya Yükle: sertifikasını PinVault'un ürettiği ya da sizin yüklediğiniz sunucular için.`],
-  [`Neden iki pin`,`Primary Pin, sunucunun şu an sunduğu sertifikanın pin'i. Backup Pin, "URL'den Al"da onu imzalayan üst sertifikanın pin'i: sertifika aynı kurumdan yenilendiğinde liste bozulmaz. İki pin aynı olamaz (aynı pin iki kez yedek değildir; sunucu da telefon da reddeder). Üst sertifikanın pin'iyle geçen bağlantıda telefon ayrıca sertifikanın adının host'la eşleştiğine bakar.`,'ok'],
+  [`Neden iki pin`,`Primary Pin, sunucunun şu an sunduğu sertifikanın pin'i. Backup Pin için en iyisi sitenin kendi ikinci anahtarıdır. Kutuyu boş bırakmak, onun yerine sertifikayı veren CA'yı pinlemeyi seçmektir; pencere bunun için uyarır: site aynı CA'dan yenilense de liste bozulmaz, ama o CA'nın anahtarı çalınırsa, çalınan anahtarla imzalanan sahte sertifika da pin'lerden geçer. Aslında bir CA'ya ait olan "ikinci pin"i sunucu reddeder (backup_is_ca). İki pin aynı olamaz (aynı pin iki kez yedek değildir; sunucu da telefon da reddeder). CA pin'iyle geçen bağlantıda telefon ayrıca sertifikanın adının host'la eşleştiğine bakar.`,'ok'],
   [`Ad kuralları`,`Host adı harf, rakam ve tirelerden oluşur; başta tek bir *. olabilir, sonda :port olabilir. *.com gibi bir joker ya da her pin'in 44 karakterlik özet olmaması 400 alır; telefon da aynı kurallara uymayan listeyi bütünüyle reddeder.`],
   [`Sonra`,`Liste kaydedilir ve host'un sürümü artar; cihazlar yeni listeyi bir sonraki güncellemede alır. İki kişi onayı açıksa (PIN_CHANGE_APPROVALS=2) değişiklik ikinci bir yöneticinin onayını bekler.`]]},
 {c:4,k:'n',t:`Telefon pin listesini ister`,d:`Telefon her açılışta güncel pin listesini ister. İstekte yalnızca elindeki listenin sürüm numarası gider.`,cx:'92',ex:[[`TLS config API'de`,`aynı istek 8091'e gider`,`→ cihaz sertifikası gösterilmez; listeyi sunucuya ulaşan herkes alır`,null,'']],hl:['g-dev','g92'],tq:`İstek · cihaz → 8092`,q:Q_CFG,ts:`Cevap`,s:null,
@@ -3015,7 +3018,7 @@ const S=[
   [`Bağlantı`,`mTLS, hâlâ geçerli olan sertifikayla; SSL pinning her zamanki gibi.`]]},
 {c:10,k:'n',t:`Sunucu yeni sertifikayı verir`,d:`Sunucu anahtarın ve kimliğin kayıttakiyle aynı olduğunu kontrol edip yeni 90 günlük sertifikayı verir. Kullanıcı hiçbir şey görmez.`,cx:'92',hl:['g92','g-db','g-dev'],tq:`İstek · cihaz → 8092`,q:Q_REN,ts:`Cevap · 8092 → cihaz`,s:S_REN,
  mv:[m('b2',0,BL,''),m('b2',1,TE,''),m('d2',1,TE,'200 yeni sertifika','s')],mk:[DM("✓ 2027-02-28'e kadar geçerli")],
- rows:[[`Sunucu ne kontrol eder`,`Kimliği bağlantıdaki sertifikadan okur; gövdedeki clientId'ye bakmaz. Üç anahtar aynı olmalı: sertifikadaki, CSR'daki ve sunucunun kimlik kaydındaki. Kimlik iptal edilmiş olmamalı. Son yenilemede kabul edilen CSR'ın aynısı ikinci kez gelirse 403.`],
+ rows:[[`Sunucu ne kontrol eder`,`Kimliği bağlantıdaki sertifikadan okur; gövdedeki clientId'ye bakmaz. Üç anahtar aynı olmalı: sertifikadaki, CSR'daki ve sunucunun kimlik kaydındaki. Kimlik iptal edilmiş olmamalı. Daha önceki bir yenilemede kabul edilmiş bir CSR yeniden gelirse 403.`],
   [`Cihaz ne kontrol eder`,`Yeni sertifika kendi anahtarı üzerine mi, eldekini veren CA'dan mı geliyor (clientCaPins verildiyse o pin'lerden biriyle mi imzalı), zincirde en az iki sertifika var mı, ömrü 825 günü aşıyor mu. Uymayanı reddeder.`,'ok'],
   [`Sonrası`,`Kütüphanenin ve uygulamanın applyTo ile kurduğu istemciler bir sonraki bağlantıda yeni sertifikayı gösterir (2.1.1); o sırada açık kalmış bağlantılar kapanana kadar eskisiyle sürer.`],
   [`Hata olursa`,`403 reenroll_required (iptal, bilinmeyen kimlik, anahtar uyuşmuyor) · 429 çok deneme.`]]},
@@ -3043,11 +3046,11 @@ const S=[
  rows:[[`Ne dener`,`tablet-07 adına kendi anahtarıyla sertifika almak.`],
   [`Neden olmaz`,`CSR'daki anahtar sunucudaki kayıtla uyuşmaz; tablet-07'nin anahtarı olmadan doğru imza atılamaz.`],
   [`Ek önlemler`,`Bilinmeyen, iptal edilmiş ya da uyuşmayan: hepsine aynı 403, hangi kimliklerin var olduğu öğrenilemez. Bir adresten 10 dakikada 10 retten sonra 429; başarılı yenilemeler de kimlik başına sınırlı. Gövde en fazla 64 KB. Retler denetim kaydına client_cert_auth_failed olarak yazılır: dakikanın ilki ayrı satır, sonrakiler tek bir özet satırında.`,'ok']]},
-{c:11,k:'x',t:`Saldırı: cihazın son sertifika isteğini tekrar göndermek`,d:`Biri cihazın son yenileme isteğini ele geçirip kurtarma kapısına yeniden gönderir. Sunucu son kabul ettiği isteği tanır ve reddeder; 403.`,cx:'93',cl:[`Başka cihaz gösterir`,`hiçbir şey`,`→ CSR'ın imzası tutar ama aynı CSR ikinci kez geçmez`,null,'bad'],att:[`Başka bir cihaz`,`eski CSR elinde`],hl:['g-att','g93','g-db'],tq:`İstek · başka cihaz → 8093`,q:Q_REC_REPLAY,ts:`Cevap · 8093 → başka cihaz`,s:S_REC_REPLAY,
- mv:[...tls('a3','kurtarma sert. + CA'),m('a3',0,RD,'POST renew','q'),m('b3',0,RD,''),m('b3',1,RD,''),m('a3',1,RD,'403','s')],mk:[AMK('✗ 403: aynı CSR ikinci kez'),BMK('last_renewal_csr_sha256','ok')],
+{c:11,k:'x',t:`Saldırı: cihazın son sertifika isteğini tekrar göndermek`,d:`Biri cihazın son yenileme isteğini ele geçirip kurtarma kapısına yeniden gönderir. Sunucu daha önce kabul ettiği her isteği tanır ve reddeder; 403.`,cx:'93',cl:[`Başka cihaz gösterir`,`hiçbir şey`,`→ CSR'ın imzası tutar ama aynı CSR ikinci kez geçmez`,null,'bad'],att:[`Başka bir cihaz`,`eski CSR elinde`],hl:['g-att','g93','g-db'],tq:`İstek · başka cihaz → 8093`,q:Q_REC_REPLAY,ts:`Cevap · 8093 → başka cihaz`,s:S_REC_REPLAY,
+ mv:[...tls('a3','kurtarma sert. + CA'),m('a3',0,RD,'POST renew','q'),m('b3',0,RD,''),m('b3',1,RD,''),m('a3',1,RD,'403','s')],mk:[AMK('✗ 403: aynı CSR ikinci kez'),BMK('client_renewal_csrs','ok')],
  rows:[[`Ne oluyordu`,`Kurtarma kapısı sertifika istemez; kanıt CSR'ın imzasıdır. Ele geçirilen bir CSR yeniden gönderilince sunucu yeni bir sertifika veriyordu. Sertifika cihazın anahtarı üzerine olduğu için saldırgana yaramıyordu, ama her seferinde yeni bir imza, denetim kaydı ve bildirim üretiyordu.`,'bd'],
-  [`Şimdi`,`Sunucu her kimlik için son kabul ettiği CSR'ın özetini saklar; aynısı yeniden gelirse 403 reenroll_required. Kütüphanenin kimlik anahtarı EC olduğu için her CSR'ın imzası farklıdır; gerçek cihaz etkilenmez.`,'ok'],
-  [`Daha eski bir CSR`,`Sunucu yine sertifika verir, ama sertifika tablet-07'nin anahtarı üzerinedir; anahtarı olmayan onunla bağlantı kuramaz. Denetim kaydında yabancı bir IP'den client_cert_renewed görünür.`,'wr']]},
+  [`Şimdi`,`Sunucu her kimlik için yenilemede kabul ettiği bütün CSR'ları saklar (client_renewal_csrs, 2.12.0); biri yeniden gelirse 403 reenroll_required. Kontrol ve kayıt tek adımdır; aynı anda gönderilen iki kopyanın ikisi birden geçemez. Kütüphanenin kimlik anahtarı EC olduğu için her CSR'ın imzası farklıdır; gerçek cihaz etkilenmez.`,'ok'],
+  [`Daha eski bir CSR`,`O da reddedilir (2.12.0'dan önce yine sertifika alıyordu). Daha eski bir kopya da, imzasıyla oynanmış ama hâlâ geçerli bir kopya da aynı istek sayılır. Kimlik unutulunca liste silinir.`,'ok']]},
 
 {c:12,k:'t',t:`Panelde: cihazı iptal et`,d:`Kaybolan, çalınan ya da artık kullanılmayan bir cihazı yönetici panelden iptal eder. İptal anında geçerlidir: cihaz bir sonraki isteğinde içeri giremez.`,act:ADMIN,hl:['g-att','g90','g-db'],
  sx:{tag:'8090',cls:'tok',title:`Client Sertifikaları sekmesi · Kayıtlı Client Sertifikaları · "İptal Et"`,rows:[ADMROW,[`İptal edilen`,`kimlik (tablet-07)`,`→ sertifikası, yenilemesi ve kurtarması birlikte durur`,null,'ok'],[`Geri alınmaz`,`kimlik iptal edilmiş kalır`,`→ yeniden kayıt için yeni kimlik ya da "Kimliği unut"`,null,'warn']]},
@@ -3092,7 +3095,8 @@ const S=[
  rows:[[`Nedir`,`8091 ve 8092 bağlantıda aynı sertifikayı gösterir.`],
   [`Nereden gelir`,`demo-server ilk açılışta kendisi üretir: RSA 2048, kendinden imzalı, 365 gün. Aynı anda yedek bir anahtar üretip kenara koyar. Sunucunun bütün keystore dosyaları .jks adını taşır ama 2.3.0'dan beri PKCS12 biçimindedir (JKS'in eski SHA-1 anahtar koruması bırakıldı); eski bir JKS dosyası ilk açılışta çevrilir.`],
   [`Cihaz nasıl tanır`,`Bir CA'ya bakmaz. Sertifikanın anahtarının özetini (pin) APK'daki listeyle karşılaştırır; buna SSL pinning denir. İki pin de panelde ve certs/demo-server.pins dosyasında görünür; geliştirici bunları bootstrapPins'e yazar.`,'ok'],
-  [`Yenilerken`,`Panelde "Yedek Anahtara Geç"e basılır ve sunucu yeniden başlatılır; 8091 ve 8092 bundan sonra yedek anahtarla açılır. Cihazlar yedeğin pin'ini zaten bildiği için APK güncellemesi gerekmez; yeni yedeğin pin'i sonraki sürüme eklenir.`,'wr']]},
+  [`Yenilerken`,`Elle bir şey gerekmez: bitişine 30 gün kala (CONFIG_API_CERT_RENEW_DAYS) sunucu sertifikayı aynı anahtarla yeniden imzalar ve 8091 ile 8092'yi kendisi yeniden başlatır. Açılıştan bir dakika sonra, sonra 12 saatte bir bakar; CONFIG_API_CERT_AUTO_RENEW=false bunu kapatır. Pin'ler değişmez, APK güncellemesi gerekmez. Paneldeki "Süresini Uzat (aynı anahtar)" aynısını elle yapar (ardından sunucu yeniden başlatılır).`,'ok'],
+  [`Anahtar kaybolur ya da çalınırsa`,`"Yedek Anahtara Geç": sunucu, pin'i uygulamada zaten olan yedek anahtara geçer; sunucu yeniden başlatılır, yeni yedeğin pin'i sonraki sürüme eklenir. Sunucunun diski ele geçirilirse oradaki yedek de gitmiş sayılır: "Çevrimdışı Yedekler" kartı, kasada duran anahtarların pin'lerini tutar (offline-keygen.sh tls <ad> ile üretilir, pin'leri uygulamaya da yazılır). "Yeni Anahtarla Üret" pin'leri değiştirir: eski uygulamalar güncellenene kadar bağlanamaz.`,'wr']]},
 {c:13,id:'rec',k:'s',t:`8093'ün sertifikası ve sunucu CA'sı`,d:`Kurtarma kapısının kendi sertifikası vardır; onu sunucunun kendi sertifika kurumu (CA) imzalar. Uygulama bu kapı için o kurumun pin'ini taşır.`,hl:['g93','g-db'],
  src:{t:`Kurtarma kapısının sertifikası`,r:[[`Üretir`,`demo-server: önce sunucu CA'sı, sonra kapı sertifikası`,`→ server-ca.jks, recovery.jks`],[`Kullanan`,`yalnızca 8093`,``],[`Cihaz tanır`,`APK'daki CA pin'iyle`,`→ yalnızca 192.168.1.10:8093 için`]],use:[11]},
  tq:`Sunucuda üretilen`,q:Q_SRC_REC,ts:`Pin'ler → APK`,s:S_SRC_REC,
@@ -3226,6 +3230,8 @@ function addHostHtml(st){
   } else {
     h+='<div class="pm-lbl">URL</div>'+(st.url?'<div class="pm-in">'+esc(st.url)+'</div>':'<div class="pm-in ph">https://api.example.com</div>');
     h+='<div class="pm-hint">TLS el sıkışması yapılıp sertifika pin\'leri otomatik çıkarılır. Örn: https://api.example.com</div>';
+    h+='<div class="pm-hint pm-warn">Yedek pin, sertifikayı veren CA\'nın pini olur. O CA\'nın anahtarı çalınırsa sahte sertifika da pinlerden geçer.</div>';
+    h+='<div class="pm-lbl">İkinci pin (isteğe bağlı)</div><div class="pm-in ph">AAAA…=</div>';
     h+='<div>'+btn('Oluştur',st.hot==='mk',1)+' '+btn('İptal')+'</div>';
   }
   return h+'</div></div>';
