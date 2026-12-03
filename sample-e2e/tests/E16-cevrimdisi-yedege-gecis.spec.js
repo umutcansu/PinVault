@@ -12,6 +12,8 @@
 // değerleriyle yeniden derlenip kurulur.
 const fs = require('fs');
 const os = require('os');
+const tls = require('tls');
+const crypto = require('crypto');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { test, expect } = require('../lib/fixtures');
@@ -75,6 +77,20 @@ test('Sunucu: disk ele geçirilince çevrimdışı yedeğe geçiliyor, aynı uyg
       );
       expect(key.pin).toMatch(/^[A-Za-z0-9+/]{43}=$/);
       expect(fs.statSync(key.p12).mode & 0o077).toBe(0);
+    });
+
+    await test.step('Web: bir sertifika otoritesinin pin\'i çevrimdışı yedek olarak eklenmez (backup_is_ca)', async () => {
+      // İnceleme 2026-12-03: uygulama bootstrap pin'lerini sunulan zincir boyunca eşler; bir
+      // CA'nın pin'i "yedek" olsaydı o CA'nın bu adres için verdiği her sertifika kabul edilirdi.
+      const root = tls.rootCertificates.map((pem) => new crypto.X509Certificate(pem)).find((c) => c.subject.includes('ISRG Root X1'));
+      expect(root, 'ISRG Root X1 Node\'un kök listesinde').toBeTruthy();
+      const caPin = crypto.createHash('sha256').update(root.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
+      const before = await dashboard.offlinePins('default-tls');
+      const toast = await dashboard.addOfflinePin('default-tls', caPin);
+      await attachText(testInfo, 'CA pin\'i reddedildi', [`pin: ${caPin} (ISRG Root X1)`, `toast: ${toast}`].join('\n'));
+      expect(toast).toMatch(/sertifika otoritesi|certificate authority/i);
+      expect(toast).toContain('ISRG Root X1');
+      expect(await dashboard.offlinePins('default-tls')).toEqual(before);
     });
 
     await test.step('Web: "Bootstrap Pin" → Çevrimdışı Yedekler → pin eklenir', async () => {

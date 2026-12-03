@@ -132,7 +132,8 @@ test('Web+Terminal: iki kişi onayıyla ayar içe aktarma — kart tabanı gevş
 
     const base = await exportFile();
     const before = await hostVersion();
-    const good = edited(base, [served, hostApi.randomPin()], { floor: true });
+    const extraPin = hostApi.randomPin();
+    const good = edited(base, [served, extraPin], { floor: true });
     const goodPath = testInfo.outputPath('y08-dosya.json');
     fs.writeFileSync(goodPath, JSON.stringify(good, null, 2));
 
@@ -171,6 +172,11 @@ test('Web+Terminal: iki kişi onayıyla ayar içe aktarma — kart tabanı gevş
       expect(card.summary).toContain('LOWERS the attestation floor');
       await page.click('#nav-approvals');
       await expect(page.locator('#content')).toContainText('Import settings', { timeout: 30_000 });
+      // İnceleme 2026-12-03: kartın satırları kesilmez — bob pin'leri TAM görür
+      // (önceden her pin 12 karakter + "…" idi, uzun satırlar 200 karakterde kesiliyordu).
+      const detail = page.locator(`#cr-detail-${requestId}`);
+      await expect(detail).toContainText(served);
+      await expect(detail).toContainText(extraPin);
       await dashboard.snap('Onaylar: içe aktarma kartı ikinci yöneticiyi bekliyor');
 
       const approved = await hostApi.approveChange(requestId, keys.bob);
