@@ -252,7 +252,6 @@ signature. Ship them natively as well, in `pinvault_security.json`:
     "wantPinsFor": ["api.example.com", "cdn.example.com"], "optional": false,
     "allowUnsigned": false, "allowUnpinnedConfigApi": false, "allowServerGeneratedKey": false
   }],
-  "staticPins": { "pins": [ … ], "version": 1 },
   "ios": { "resolve": { "api.example.com": "10.0.0.12" } },
   "require": {
     "requireUnlockedDevice": true, "requireUnlockedDeviceAllowFallback": false,
@@ -275,7 +274,31 @@ signature. Ship them natively as well, in `pinvault_security.json`:
 
 The keys are the JS config's (a subset of `configApis[]` and `vaultFiles[]`,
 plus `staticPins`, `require` and `ios.resolve`), parsed as strictly; a broken file rejects `start` with `E_INVALID_CONFIG`
-(fail closed). When the file is there:
+(fail closed). An app that pins offline declares `"staticPins": { "pins": [ … ], "version": 1 }`
+INSTEAD of `configApis`: a file with both is refused (static pins start offline
+and the blocks would never be used).
+
+**2.13.0: the library judges the file first**, in debug builds too, with the rules
+a native app's security file has, so one file means the same to every platform:
+
+- strict JSON — a repeated key, a comment, a trailing comma or content after the
+  object is refused (Android's and iOS's JSON libraries used to read such a file
+  differently) — and printable ASCII only;
+- `url`, `enrollmentUrl`, `renewalUrl` are `https://host[:port][/path]`: no user
+  info, query, fragment, backslash or percent escape;
+- `requireCaTrust`, `wantPinsFor` and `ios.resolve` names follow the pin host
+  rules; `clientCertHosts`, `requireCaTrust` and `wantPinsFor` are never empty
+  lists (leave the key out); bootstrap and static pins are checked for format;
+- `maxClientCertLifetimeDays` is at most 825.
+
+Also from 2.13.0: the **default Config API** (the one RN's networking and
+`PinVault.fetch` use) is the file's FIRST block, whatever order the JS config
+lists them in; a fixed value handed to the library is the file's own string,
+never the JS copy; and strings from JS must be ASCII, except `deviceAlias`, the
+unlock prompt's texts and a fetch body (percent-encode a `PinVault.fetch` URL
+that holds other characters). Each start logs the file's SHA-256.
+
+When the file is there:
 
 - every Config API of the JS config must be declared in it (a bundle cannot add
   a block with keys of its own), and JS `staticPins` must be declared too;

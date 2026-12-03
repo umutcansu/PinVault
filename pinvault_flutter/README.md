@@ -92,6 +92,21 @@ Dart OTA update or an edited bundle must not be able to change them. Ship
 }
 ```
 
+**2.13.0: the library judges the file first**, in debug builds too, with the rules
+a native app's security file has, so one file means the same to every platform:
+strict JSON (a repeated key, a comment or a trailing comma is refused) in
+printable ASCII; `url`, `enrollmentUrl`, `renewalUrl` are
+`https://host[:port][/path]` with no user info, query, fragment or percent
+escape; `requireCaTrust`, `wantPinsFor` and `ios.resolve` names follow the pin
+host rules; `clientCertHosts`, `requireCaTrust` and `wantPinsFor` are never empty
+lists; `maxClientCertLifetimeDays` is at most 825; `staticPins` (offline mode)
+and `configApis` do not go in one file. The **default Config API** (the one
+`PinVault.fetch` uses) is the file's FIRST block, whatever order Dart lists them
+in; a fixed value handed to the library is the file's own string; and strings
+from Dart must be ASCII, except `deviceAlias`, the unlock prompt's texts and a
+fetch body (percent-encode a fetch URL that holds other characters). Each start
+logs the file's SHA-256.
+
 An app that deliberately accepts Dart-only anchors opts out natively — Android
 `<meta-data android:name="io.github.umutcansu.pinvault.ALLOW_NO_NATIVE_SECURITY_FILE" android:value="true"/>`
 in the manifest, iOS `PinVaultAllowNoNativeSecurityFile` = `YES` in `Info.plist`.

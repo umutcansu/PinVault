@@ -66,6 +66,29 @@ let (data, response) = try await PinVault.shared.session().data(from: URL(string
 `start` fails closed: until it returns `.ready`, every pinned session refuses.
 The panel's setup wizard writes this code with your server's values (choose *Swift (iOS)*).
 
+### Or start from a security file (2.13.0)
+
+Instead of a config built in code, ship `pinvault_security.json` (the format of
+the React Native / Flutter bridges' native security file) at the top of the app
+bundle and start from it:
+
+```swift
+guard case .ready = await PinVault.shared.start() else { return }
+// with options: PinVault.shared.start(options: SecurityFileOptions(includeOptional: ["default-mtls"]))
+```
+
+Pins, signing keys, URLs, scope and the `require` protections come only from the
+file; `SecurityFileOptions` carries what is not a trust anchor (device alias,
+listeners, guard, `includeOptional` for a block marked `"optional": true`). The
+file is plain ASCII and its URLs are `https://host[:port][/path]`; a missing or
+broken file fails the start with the JSON path it refused. A block the file
+relaxes (`allowUnsigned`, `allowUnpinnedConfigApi`, `allowServerGeneratedKey`)
+starts in a release build only when the code names it:
+`SecurityFileOptions(acceptFileRelaxationsInRelease: ["block-id"])` — "release"
+means the library was compiled without `DEBUG`. A token that arrives by QR code
+or link goes through `EnrollmentLink.parse(text)`. Details and the Android
+counterpart: the repository [README](../README.md#or-start-from-a-file).
+
 ### Your own URLSession configuration
 
 ```swift
