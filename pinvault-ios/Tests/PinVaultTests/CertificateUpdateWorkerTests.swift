@@ -295,6 +295,59 @@ final class CertificateUpdateWorkerTests: XCTestCase {
         scheduler.cancel()
     }
 
+    // A phone whose clock ran two days ahead is corrected: the last run then
+    // lies in the future. The wait used to restart at every look, so nothing
+    // ran until the clock had passed the old time — two days without updates.
+    func testAClockSetBackBehindTheLastRunCostsOneIntervalNotTheWholeDifference() async throws {
+        let time = FakeTime()
+        let gate = Locked(false)
+        // The loop's timer "fires" only when the test opens the gate.
+        let scheduler = scheduler(sleep: { ms in
+            time.waits.withLock { $0.append(ms) }
+            while !gate.get() { try? await Task.sleep(nanoseconds: 2_000_000) }
+            gate.set(false)
+        }, clock: time.clock)
+        scheduler.schedule(intervalMinutes: 15)
+        _ = await eventually { self.target.notified.get().count == 1 && time.waits.get().count == 1 }
+
+        // The clock is corrected by two days; the loop's 15-minute timer fires.
+        time.now.withLock { $0 += 15 * 60_000 - 2 * 86_400_000 }
+        gate.set(true)
+        let waitedAgain = await eventually { time.waits.get().count == 2 }
+        XCTAssertTrue(waitedAgain)
+        XCTAssertEqual(time.waits.get().last, 15 * 60_000, "the wait restarts from the corrected clock")
+        XCTAssertEqual(target.notified.get().count, 1)
+
+        // One interval after that the update runs, two days before the clock passes the old time.
+        time.now.withLock { $0 += 15 * 60_000 }
+        gate.set(true)
+        let ranAgain = await eventually { self.target.notified.get().count == 2 }
+        XCTAssertTrue(ranAgain, "a clock set back delays the next update by one interval at most")
+        scheduler.cancel()
+    }
+
+    func testAfterAClockSetBackTheAppComingToTheFrontStillCatchesUp() async throws {
+        let time = FakeTime()
+        let center = NotificationCenter()
+        let scheduler = scheduler(sleep: time.sleepForEver, clock: time.clock, activationCenter: center)
+        scheduler.schedule(intervalMinutes: 15)
+        _ = await eventually { self.target.notified.get().count == 1 && scheduler.tasks().last?.state == .enqueued }
+        let active = Notification.Name("UIApplicationDidBecomeActiveNotification")
+
+        // Corrected by two days, in front five minutes later: nothing is due yet.
+        time.now.withLock { $0 += 5 * 60_000 - 2 * 86_400_000 }
+        center.post(name: active, object: nil)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(target.notified.get().count, 1)
+
+        // In front again an hour later: overdue by the corrected clock.
+        time.now.withLock { $0 += 3_600_000 }
+        center.post(name: active, object: nil)
+        let caughtUp = await eventually { self.target.notified.get().count == 2 }
+        XCTAssertTrue(caughtUp, "the update does not wait for the clock to pass the old time")
+        scheduler.cancel()
+    }
+
     func testWhereBackgroundTasksRefuseTheInProcessSchedulerRuns() async throws {
         struct Unavailable: Error {}
         let submitter = PeriodicUpdateScheduler.BackgroundSubmitter(submit: { _ in throw Unavailable() }, cancel: {})

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — a clock set back no longer stalls the iOS periodic update
+
+- **iOS: a clock set back behind the last update no longer stops the periodic
+  update.** A phone whose clock ran ahead and was then corrected (by hand or
+  by the network) had its last run in the future; the scheduler answered "one
+  more interval" at every look without remembering it, so nothing ran until
+  the clock had passed the old time — as long as the clock had been ahead,
+  while the app stayed alive (a restart always updated). A server certificate
+  changed in that time could leave the app unable to connect. Now the wait
+  restarts once from the corrected clock: the next update is late by one
+  interval at most. In 2.15.1 only (the in-process schedule that release
+  added); Android uses WorkManager and is not affected.
+
 ## 2.15.1 — 2026-12-04 — iOS: the periodic update runs while the app is open
 
 - **iOS: the periodic update runs while the app is open.** On a device whose

@@ -59,11 +59,19 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
         var nextDelayMs: Int64 = 0
 
         /// Milliseconds until the next run is due at `now` (0 or less = due).
-        func untilDue(_ now: Int64) -> Int64 {
-            guard let lastRunEndedMs else { return 0 }
-            // A wall clock set back must not postpone the job for ever.
-            if now < lastRunEndedMs { return min(nextDelayMs, intervalMs) }
-            return lastRunEndedMs + nextDelayMs - now
+        ///
+        /// A wall clock found behind the last run (a phone whose clock ran
+        /// ahead and was corrected) restarts the wait from `now`, and that is
+        /// remembered: the job is then late by one delay at most. Answering
+        /// "one more delay" without remembering it gave the same answer at
+        /// every look, so nothing ran until the clock had passed the old time.
+        mutating func untilDue(_ now: Int64) -> Int64 {
+            guard let last = lastRunEndedMs else { return 0 }
+            if now < last {
+                lastRunEndedMs = now
+                return nextDelayMs
+            }
+            return last + nextDelayMs - now
         }
     }
 
@@ -202,7 +210,8 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     func appBecameActive() {
         let now = clock()
         let due = state.withLock { state -> String? in
-            guard let current = state.current, current.info.state != .running, current.untilDue(now) <= 0 else { return nil }
+            guard let current = state.current, current.info.state != .running,
+                  let wait = state.current?.untilDue(now), wait <= 0 else { return nil }
             return current.info.id
         }
         guard let due else { return }
@@ -233,8 +242,8 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     private func runLoop(id: String) async {
         while !Task.isCancelled {
             guard let wait = state.withLock({ state -> Int64? in
-                guard let current = state.current, current.info.id == id else { return nil }
-                return current.untilDue(clock())
+                guard state.current?.info.id == id else { return nil }
+                return state.current?.untilDue(clock())
             }) else { return }
             if wait > 0 {
                 await sleep(wait)
@@ -263,8 +272,8 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
         if onlyIfDue {
             let now = clock()
             let due: Bool = state.withLock { state -> Bool in
-                guard let current = state.current else { return false }
-                return current.info.id == id && current.untilDue(now) <= 0
+                guard state.current?.info.id == id, let wait = state.current?.untilDue(now) else { return false }
+                return wait <= 0
             }
             if !due { return nil }
         }
