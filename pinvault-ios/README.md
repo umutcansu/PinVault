@@ -31,9 +31,17 @@ Info.plist:
 
 | Key | Why |
 |---|---|
-| `BGTaskSchedulerPermittedIdentifiers` = `io.github.umutcansu.pinvault.refresh` | periodic config updates (`schedulePeriodicUpdates`) |
+| `BGTaskSchedulerPermittedIdentifiers` = `io.github.umutcansu.pinvault.refresh` | periodic config updates while the app is in the background (`schedulePeriodicUpdates`) |
 | `UIBackgroundModes` = `fetch` | the same |
 | `NSFaceIDUsageDescription` | vault files locked behind the screen lock (`userAuth`) |
+
+While the app runs, the periodic update needs neither key: it runs once per
+interval, and at once when the app comes to the front with an update overdue.
+The two keys add the time the app spends in the background, and there iOS
+decides when (often hours later, never for an app the user swiped away): the
+interval is exact only while the app is open. Before 2.15.1 a device whose
+background request was accepted updated once at start and then only when iOS
+ran the background task.
 
 Keep App Transport Security on (no `NSAllowsArbitraryLoads`): PinVault only speaks HTTPS.
 For App Attest add the *App Attest* capability (`com.apple.developer.devicecheck.appattest-environment`).
@@ -296,7 +304,7 @@ what such a tool exposes.
 | Encrypted stores | Keystore AES / HMAC keys, `shared_prefs` XML | Keychain keys (`ThisDeviceOnly`, wrapped by the Secure Enclave), plist under Application Support |
 | Replay watermarks | in the encrypted store (a restored store sets them back; the server's `config_rollback` flag sees it) | also mirrored in the Keychain, outside the container |
 | Vault device key | Keystore RSA, OAEP MGF1-SHA1 | Keychain RSA, OAEP MGF1-SHA256 |
-| Periodic updates | WorkManager | `BGTaskScheduler`; an in-process scheduler where it is unavailable (simulator) |
+| Periodic updates | WorkManager | in the process while the app runs (every interval, and when it comes to the front with one overdue), `BGTaskScheduler` while it is in the background |
 | 403 on mTLS listeners | read as is | URLSession hides it; the library asks for `409` + `X-PinVault-Status: 403` (`forbidden-as-409`) |
 | Custom DNS | OkHttp `Dns` | `resolve(host:to:)` |
 

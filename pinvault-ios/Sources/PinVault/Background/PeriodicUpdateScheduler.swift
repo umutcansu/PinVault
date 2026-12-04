@@ -6,13 +6,24 @@ import BackgroundTasks
 /// Schedules the periodic certificate update (the WorkManager periodic job of
 /// Android, unique work `ssl_cert_update`, policy REPLACE).
 ///
-/// On a device the job is a `BGAppRefreshTaskRequest` with
-/// ``PinVault/backgroundTaskIdentifier`` (the app calls
-/// `PinVault.registerBackgroundTask()` at launch); every run submits the next
-/// one. Where `submit` throws — always on the simulator, or without the
-/// Info.plist entry or the registered handler — an in-process scheduler runs
-/// the same work: a task that sleeps for the interval, runs the job, and
-/// retries a failed run with backoff while the app process lives.
+/// Two roads run the same job, and one run at a time:
+///
+/// - **In the process**, always: the first run right away, then one per
+///   interval while the app runs, a failed run retried with backoff. When the
+///   app becomes active again (``appBecameActive()``, wired to the platform's
+///   notification) a run that is overdue by the wall clock starts at once: a
+///   timer does not count the time the device slept.
+/// - **In the background**, where the platform takes the request: a
+///   `BGAppRefreshTaskRequest` with ``PinVault/backgroundTaskIdentifier`` (the
+///   app calls `PinVault.registerBackgroundTask()` at launch); every run
+///   submits the next one. `submit` throws on the simulator, and without the
+///   Info.plist entry or the registered handler.
+///
+/// Until 2.15.0 a device whose request was accepted ran the job once and then
+/// left everything to the background road. iOS starts that task only while
+/// the app is in the background, and when it chooses to (often hours later, or
+/// never for an app the user swiped away), so an app that stayed open never
+/// updated again.
 ///
 /// ``tasks()`` reports the job the way `getScheduledWorkInfo` does: ENQUEUED
 /// between runs, RUNNING during one, CANCELLED after ``cancel()`` or when a new
@@ -39,8 +50,21 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     private struct Entry {
         var info: ScheduledTaskInfo
         let intervalMs: Int64
+        /// False where the background road took the request (it is cancelled with the job).
         let inProcess: Bool
         var loop: Task<Void, Never>?
+        /// When the last run ended (wall clock), by whichever road; nil = never ran.
+        var lastRunEndedMs: Int64?
+        /// How long after that the next one is due: the interval, or the backoff after a run that asks for a retry.
+        var nextDelayMs: Int64 = 0
+
+        /// Milliseconds until the next run is due at `now` (0 or less = due).
+        func untilDue(_ now: Int64) -> Int64 {
+            guard let lastRunEndedMs else { return 0 }
+            // A wall clock set back must not postpone the job for ever.
+            if now < lastRunEndedMs { return min(nextDelayMs, intervalMs) }
+            return lastRunEndedMs + nextDelayMs - now
+        }
     }
 
     private struct State {
@@ -55,25 +79,46 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     private let onChange: @Sendable () -> Void
     private let backgroundSubmitter: @Sendable () -> BackgroundSubmitter?
     private let sleep: @Sendable (_ milliseconds: Int64) async -> Void
+    private let clock: @Sendable () -> Int64
+    private let activation = Locked<(center: NotificationCenter, tokens: [any NSObjectProtocol])?>(nil)
+
+    /// The notifications that say the app is in front again (UIKit, AppKit); by
+    /// name, so the library needs neither framework.
+    static let activationNotifications = [
+        Notification.Name("UIApplicationDidBecomeActiveNotification"),
+        Notification.Name("NSApplicationDidBecomeActiveNotification")
+    ]
 
     /// - Parameters:
     ///   - backgroundSubmitter: the BGTaskScheduler road, asked at every
     ///     schedule; nil = in-process only (tests, macOS, no registered handler).
     ///   - onChange: called whenever ``tasks()`` changes (the E2E report).
+    ///   - clock: wall-clock milliseconds, for "is a run overdue".
+    ///   - activationCenter: where ``activationNotifications`` are observed; nil = not observed.
     init(
         work: @escaping Work,
         onChange: @escaping @Sendable () -> Void = {},
         backgroundSubmitter: @escaping @Sendable () -> BackgroundSubmitter? = { nil },
-        sleep: @escaping @Sendable (_ milliseconds: Int64) async -> Void = { try? await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) }
+        sleep: @escaping @Sendable (_ milliseconds: Int64) async -> Void = { try? await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
+        clock: @escaping @Sendable () -> Int64 = { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) },
+        activationCenter: NotificationCenter? = nil
     ) {
         self.work = work
         self.onChange = onChange
         self.backgroundSubmitter = backgroundSubmitter
         self.sleep = sleep
+        self.clock = clock
+        if let activationCenter {
+            let tokens = Self.activationNotifications.map { name in
+                activationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.appBecameActive() }
+            }
+            activation.set((activationCenter, tokens))
+        }
     }
 
     deinit {
         state.withLock { $0.current?.loop?.cancel() }
+        if let activation = activation.get() { activation.tokens.forEach(activation.center.removeObserver) }
     }
 
     // MARK: Scheduling
@@ -102,15 +147,11 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
             return previous
         }
         replaced?.loop?.cancel()
-        // A new WorkManager periodic job runs once right away; on a device the
-        // background requests take over after that one.
+        // A new WorkManager periodic job runs once right away, then one per
+        // interval while the app runs — also where the background road took the
+        // request: that one only covers the time the app is not in front.
         let loop = Task { [weak self] () -> Void in
-            guard let self else { return }
-            if inProcess {
-                await self.runLoop(id: info.id, intervalMs: intervalMs)
-            } else {
-                _ = await self.runOnce(id: info.id)
-            }
+            await self?.runLoop(id: info.id)
         }
         state.withLock { state in
             if state.current?.info.id == info.id { state.current?.loop = loop } else { loop.cancel() }
@@ -153,6 +194,22 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
         _ = await runOnce(id: id)
     }
 
+    /// The app is in front again: a run that is overdue by the wall clock
+    /// starts now. The loop's timer cannot be trusted with that (it does not
+    /// count the time the device slept), and the background road is the
+    /// platform's to grant. Nothing when no job is scheduled, one is running,
+    /// or the next is not due yet.
+    func appBecameActive() {
+        let now = clock()
+        let due = state.withLock { state -> String? in
+            guard let current = state.current, current.info.state != .running, current.untilDue(now) <= 0 else { return nil }
+            return current.info.id
+        }
+        guard let due else { return }
+        Self.log.d("App became active and the periodic update is overdue — running it now")
+        Task { [weak self] in _ = await self?.runOnce(id: due, onlyIfDue: true) }
+    }
+
     /// A background launch of the job (`BGAppRefreshTask`): the next request
     /// is submitted first, then the job runs. Returns whether it succeeded.
     func runFromBackground() async -> Bool {
@@ -168,15 +225,25 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     }
 
     /// The in-process schedule: the first run right away (a new WorkManager
-    /// periodic job runs as soon as it is enqueued), then one per interval.
-    private func runLoop(id: String, intervalMs: Int64) async {
-        var delay: Int64 = 0
+    /// periodic job runs as soon as it is enqueued), then one whenever the
+    /// next is due — an interval after the last run by ANY road, or the backoff
+    /// after a run that asks for a retry. A run another road made meanwhile
+    /// (a background launch, the app becoming active, ``runNow()``) moves the
+    /// due time, so the loop sleeps what is left instead of running twice.
+    private func runLoop(id: String) async {
         while !Task.isCancelled {
-            if delay > 0 { await sleep(delay) }
-            if Task.isCancelled || state.withLock({ $0.current?.info.id != id }) { return }
-            let result = await runOnce(id: id)
-            let attempts = state.withLock { $0.current?.info.runAttemptCount ?? 0 }
-            delay = result == .retry ? min(Self.backoffBaseMs << min(max(attempts - 1, 0), 20), intervalMs) : intervalMs
+            guard let wait = state.withLock({ state -> Int64? in
+                guard let current = state.current, current.info.id == id else { return nil }
+                return current.untilDue(clock())
+            }) else { return }
+            if wait > 0 {
+                await sleep(wait)
+                if Task.isCancelled { return }
+            }
+            guard await runOnce(id: id, onlyIfDue: true) != nil else {
+                if state.withLock({ $0.current?.info.id != id }) { return }
+                continue
+            }
         }
     }
 
@@ -184,16 +251,38 @@ final class PeriodicUpdateScheduler: @unchecked Sendable {
     /// retry count (WorkManager's `runAttemptCount`: reset by a success or a failure).
     @discardableResult
     private func runOnce(id: String) async -> CertificateUpdateWorker.Result {
+        await runOnce(id: id, onlyIfDue: false) ?? .failure
+    }
+
+    /// ``runOnce(id:)``; with `onlyIfDue` nothing runs (nil) when, once it is
+    /// this caller's turn, the job is no longer due — another road ran it while
+    /// this one waited. Nil also when `id` is not the current job.
+    private func runOnce(id: String, onlyIfDue: Bool) async -> CertificateUpdateWorker.Result? {
         await runGate.lock()
         defer { runGate.unlock() }
+        if onlyIfDue {
+            let now = clock()
+            let due: Bool = state.withLock { state -> Bool in
+                guard let current = state.current else { return false }
+                return current.info.id == id && current.untilDue(now) <= 0
+            }
+            if !due { return nil }
+        }
         guard let attempts = updateState(id, { info in
             info.state = .running
-        }) else { return .failure }
+        }) else { return nil }
         onChange()
         let result = await work(attempts)
-        _ = updateState(id) { info in
-            info.state = .enqueued
-            info.runAttemptCount = result == .retry ? info.runAttemptCount + 1 : 0
+        let ended = clock()
+        state.withLock { state in
+            guard var entry = state.current, entry.info.id == id else { return }
+            entry.info.state = .enqueued
+            entry.info.runAttemptCount = result == .retry ? entry.info.runAttemptCount + 1 : 0
+            entry.lastRunEndedMs = ended
+            entry.nextDelayMs = result == .retry
+                ? min(Self.backoffBaseMs << min(max(entry.info.runAttemptCount - 1, 0), 20), entry.intervalMs)
+                : entry.intervalMs
+            state.current = entry
         }
         onChange()
         return result

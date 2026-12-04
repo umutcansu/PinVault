@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **iOS: the periodic update runs while the app is open.** On a device whose
+  `BGTaskScheduler` request was accepted, the library updated once at start
+  and left everything after that to the background task, which iOS starts only
+  while the app is in the background and when it chooses to: an app kept in
+  front for 40 minutes at a 15-minute interval never updated again (seen on a
+  real iPhone; the simulator refuses the request and always had the in-process
+  schedule, so tests did not show it). Now the update runs once per interval
+  while the app runs, and at once when the app becomes active with one overdue
+  by the wall clock; the background task stays for the time in the background,
+  and a run by one road moves the next of the other instead of running twice.
+  Everything the periodic job does follows: other Config APIs, vault file
+  sync, pending enrollment pickup, certificate renewal, attestation. React
+  Native and Flutter apps on iOS get it with the core.
+
 ## 2.15.0 — 2026-12-04 — security review: honest settings import card, one label rule for every block
 
 Security review 2026-12-03 (no high finding).

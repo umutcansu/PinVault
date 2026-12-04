@@ -786,9 +786,11 @@ public final class PinVault: @unchecked Sendable {
         }
     }
 
-    /// Schedules the periodic update (`BGTaskScheduler`, or the in-process
-    /// scheduler where `submit` is unavailable, e.g. the simulator). A new
-    /// schedule replaces the previous one and runs the update once right away.
+    /// Schedules the periodic update. While the app runs it updates once per
+    /// interval, and right away when the app comes to the front with an update
+    /// overdue; where ``registerBackgroundTask()`` was called, `BGTaskScheduler`
+    /// also covers the time the app is in the background (when iOS grants it).
+    /// A new schedule replaces the previous one and runs the update once right away.
     /// `updateIntervalMinutes` of the config wins over hours when set.
     /// - Parameter intervalHours: nil = the config's `updateIntervalHours`.
     /// - Returns: whether the task was scheduled.
@@ -827,7 +829,9 @@ public final class PinVault: @unchecked Sendable {
                     return await self.runPeriodicWork(runAttemptCount: attempts)
                 },
                 onChange: { [weak self] in self?.notifyScheduledTasksChanged() },
-                backgroundSubmitter: { [weak self] in self?.backgroundSubmitter() }
+                backgroundSubmitter: { [weak self] in self?.backgroundSubmitter() },
+                // An overdue update runs when the app comes to the front again.
+                activationCenter: .default
             )
             slot = made
             return made
