@@ -266,7 +266,10 @@ open class AndroidKeyAttestation(
             val chain = decode(chainBase64)
             check(chain, chain.first().publicKey, "", Profile.FRESH, expectedChallenge)
         } catch (r: Refusal) {
-            Verdict(false, r.reason, r.securityLevel, facts = r.facts)
+            // Security review 2026-12-03 (G-01): a fresh key's leaf is any key, so the challenge is the only thing that
+            // ties the chain to this round and this device. A chain made for another round (or on another phone) says
+            // nothing about this device: no facts, so the round does not count and the record keeps what it said.
+            Verdict(false, r.reason, r.securityLevel, facts = r.facts.takeUnless { r.reason == "challenge_mismatch" })
         } catch (e: Exception) {
             Verdict(false, "extension_malformed")
         }

@@ -1019,6 +1019,31 @@ class AttestationRoutesTest {
     }
 
     @Test
+    fun `a fresh chain made for another round neither counts nor replaces what the record says`() = testApplication {
+        // Security review 2026-12-03 (G-01): a hardware chain from elsewhere, with facts of its own, refused for its challenge.
+        app(service(fresh = freshOn))
+        policies.put(scope, AttestationPolicy.strict(revealReasons = true), "test")
+        val key = ecKey()
+        val clean = TestAttestationChains.identityDescription("px-6")
+        register("px-6", key, clean)
+        now += day * 1000
+        val elsewhere = challenge()
+        val nonce = challenge()
+        val replayed = attestJson(body(nonce, "px-6", key, report(),
+            freshChain = freshChain(elsewhere, "px-6", key, clean.copy(osPatchLevel = 202610))))
+        assertEquals(listOf("fresh_attestation_failed"), replayed.strings("rejectionReasons"))
+        assertTrue(replayed.due(), "still due")
+        val record = devices.get(scope, "px-6")!!
+        assertEquals("challenge_mismatch", record.freshResult)
+        assertNull(record.freshFacts, "the registration's facts stand")
+        assertNull(record.freshAttestedAt, "the refused round did not reset the clock")
+        // So past the grace the device is overdue, as if that round had not been.
+        now += 3 * day * 1000
+        val later = attestJson(body(challenge(), "px-6", key, report()))
+        assertTrue("fresh_attestation_overdue" in later.strings("rejectionReasons"), later.toString())
+    }
+
+    @Test
     fun `a revoked certificate in the fresh chain raises key_revoked`() = testApplication {
         val serial = pki.intermediate.serialNumber.toString(16)
         var revoked = false
