@@ -203,8 +203,24 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 .package(url: "https://github.com/umutcansu/PinVault.git", from: "2.15.1")
 ```
 
-iOS 16+, Swift 6, no third-party dependencies. Info.plist keys for background
+iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background
 refresh and Face ID: [`pinvault-ios/README.md`](pinvault-ios/README.md#install).
+Xcode 27 builds apps for iOS 15 and later; an app that keeps iOS 14 builds with
+Xcode 26. A native app that takes PinVault through CocoaPods (`PinVault.podspec`
+says iOS 14) on Xcode 27 lets the pod inherit the app's target, or Xcode refuses
+the pod:
+
+```ruby
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings.delete 'IPHONEOS_DEPLOYMENT_TARGET'
+    end
+  end
+end
+```
+
+Flutter and React Native Podfiles do this already.
 
 </details>
 
@@ -232,7 +248,7 @@ Details: [`pinvault-react-native/README.md`](pinvault-react-native/README.md#ins
 flutter pub add pinvault_flutter
 ```
 
-Flutter 3.44+ (Dart 3.12), Android API 24, iOS 16. The native libraries come
+Flutter 3.44+ (Dart 3.12), Android API 24, iOS 15. The native libraries come
 with the plugin. `unlockFile` needs `FlutterFragmentActivity` on Android and
 `NSFaceIDUsageDescription` on iOS; background updates on iOS need
 `SwiftPinVaultFlutterPlugin.registerBackgroundTask()` in `AppDelegate`.
@@ -1023,9 +1039,9 @@ Complete apps that use every feature against one server (their READMEs are in Tu
 | Platform | Minimum |
 |---|---|
 | Android | minSdk 24 (Android 7.0), Kotlin 1.9+ consumers, AGP 8.2, JDK 17, OkHttp 4 |
-| iOS | iOS 16, Swift 6 (Xcode 16+) |
+| iOS | iOS 14, Swift 6 (Xcode 16+; Xcode 27 builds apps for iOS 15 and later) |
 | React Native | 0.81 with the New Architecture, Hermes |
-| Flutter | 3.44+ (Dart 3.12); Android minSdk 24, iOS 16 |
+| Flutter | 3.44+ (Dart 3.12); Android minSdk 24, iOS 15 |
 
 ## License
 

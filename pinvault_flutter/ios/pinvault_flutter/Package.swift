@@ -11,7 +11,7 @@ import PackageDescription
 let package = Package(
     name: "pinvault_flutter",
     platforms: [
-        .iOS("16.0")
+        .iOS("15.0")
     ],
     products: [
         .library(name: "pinvault-flutter", targets: ["pinvault_flutter"])

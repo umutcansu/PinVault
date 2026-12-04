@@ -17,7 +17,7 @@ Pod::Spec.new do |s|
   s.author           = { 'Umut Cansu' => 'umutcansu@gmail.com' }
   s.source           = { :git => 'https://github.com/umutcansu/PinVault.git', :tag => "v#{s.version}" }
 
-  s.platform         = :ios, '16.0'
+  s.platform         = :ios, '14.0'
   s.source_files     = 'pinvault-ios/Sources/PinVault/**/*.swift'
   s.swift_version    = '6.0'
 

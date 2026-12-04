@@ -726,7 +726,7 @@ final class DynamicSSLManager: @unchecked Sendable {
     /// be appended). No network fetch. A certificate the parser cannot read ends the chain.
     static func presentedChain(_ trust: SecTrust) -> [X509Certificate] {
         SecTrustSetNetworkFetchAllowed(trust, false)
-        let certificates = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
+        let certificates = TrustChain.certificates(trust)
         var chain: [X509Certificate] = []
         for certificate in certificates {
             guard let parsed = try? X509Certificate(certificate: certificate) else { break }

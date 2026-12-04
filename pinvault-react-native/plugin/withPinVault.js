@@ -49,7 +49,7 @@ const pkg = require('../package.json');
 
 const SECURITY_FILE = 'pinvault_security.json';
 const BG_TASK_ID = 'io.github.umutcansu.pinvault.refresh';
-const MIN_IOS = '16.0';
+const MIN_IOS = '15.1';
 const ALLOW_NO_FILE_META = 'io.github.umutcansu.pinvault.ALLOW_NO_NATIVE_SECURITY_FILE';
 const NETWORKING_PROVIDER = 'io.github.umutcansu.pinvault.reactnative.PinVaultNetworkingInitializer';
 // PinVault's own backup rules (pinvault/src/main/res/xml): what must never
@@ -407,7 +407,7 @@ function withPinVault(config, options) {
     warnings.forEach((w) => console.warn(`[${pkg.name}] ${w}`));
   };
 
-  // iOS 16: the PinVault Swift package's minimum.
+  // iOS 15.1: React Native's own minimum (the PinVault Swift package needs 14).
   config = withPodfileProperties(config, (c) => {
     const current = c.modResults['ios.deploymentTarget'];
     if (!current || versionLess(current, MIN_IOS)) c.modResults['ios.deploymentTarget'] = MIN_IOS;

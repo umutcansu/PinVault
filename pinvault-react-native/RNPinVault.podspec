@@ -18,7 +18,7 @@ Pod::Spec.new do |s|
   s.license      = package["license"]
   s.authors      = package["author"]
 
-  s.platforms    = { :ios => "16.0" }
+  s.platforms    = { :ios => "15.1" }
   s.source       = { :git => pinvault_url, :tag => "v#{s.version}" }
   s.source_files = "ios/*.{h,mm,swift}", "ios/Core/*.swift"
   s.private_header_files = "ios/*.h"

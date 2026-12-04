@@ -10,7 +10,7 @@ require Pod::Executable.execute_command('node', ['-p',
 # git tag instead, as an app outside the repository does (RNPinVault.podspec).
 ENV['PINVAULT_IOS_PACKAGE_PATH'] = File.expand_path('../..', __dir__) unless ENV.key?('PINVAULT_IOS_PACKAGE_PATH')
 
-# PinVault needs iOS 16.
+# The sample targets iOS 16; PinVault needs 14, React Native 15.1.
 platform :ios, '16.0'
 prepare_react_native_project!
 

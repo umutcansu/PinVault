@@ -8,7 +8,7 @@ import PackageDescription
 
 let package = Package(
     name: "PinVault",
-    platforms: [.iOS(.v16), .macOS(.v13)],
+    platforms: [.iOS(.v14), .macOS(.v13)],
     products: [
         .library(name: "PinVault", targets: ["PinVault"]),
         // Test-control glue for E2E builds of the sample app only.

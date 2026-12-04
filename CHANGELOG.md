@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — a clock set back no longer stalls the iOS periodic update
+## Unreleased — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
 
 - **iOS: a clock set back behind the last update no longer stops the periodic
   update.** A phone whose clock ran ahead and was then corrected (by hand or
@@ -12,6 +12,20 @@
   restarts once from the corrected clock: the next update is late by one
   interval at most. In 2.15.1 only (the in-process schedule that release
   added); Android uses WorkManager and is not affected.
+- **iOS: the library supports iOS 14 (was 16).** Nothing in it needed iOS 16;
+  the one iOS 15 call (`SecTrustCopyCertificateChain`, reading the path an
+  issuer pin was checked against) falls back to `SecTrustGetCertificateAtIndex`
+  on iOS 14, and a test holds both readers to the same path. `Package.swift`
+  says `.iOS(.v14)`, the podspec `:ios, '14.0'`. Xcode 27 builds apps for
+  iOS 15 and later only (an iOS 14 app target is refused), so an app that keeps
+  iOS 14 builds with Xcode 26. On Xcode 27 the Swift package builds as before
+  (Xcode raises it to the app's target); through CocoaPods Xcode refuses the
+  pod's iOS 14 target unless the Podfile lets pods inherit the app's (the
+  README has the `post_install` lines; Flutter's and React Native's Podfiles do
+  it already). Not run on an iOS 14 or 15 device: the oldest
+  runtime tested is the iOS 18.0 simulator. React Native and Flutter follow
+  their frameworks' own minimums: the React Native bridge and its Expo plugin
+  now ask for iOS 15.1, the Flutter plugin for iOS 15.
 
 ## 2.15.1 — 2026-12-04 — iOS: the periodic update runs while the app is open
 

@@ -64,7 +64,8 @@ struct SecTrustCaCheck: ServerCaCheck, TrustAnchorResolver {
             let reason = error.map { CFErrorCopyDescription($0) as String? ?? "\($0)" } ?? "not trusted"
             throw PinVaultError.certificate(message: reason)
         }
-        return (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? certificates
+        let built = TrustChain.certificates(trust)
+        return built.isEmpty ? certificates : built
     }
 }
 

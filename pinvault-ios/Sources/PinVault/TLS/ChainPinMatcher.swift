@@ -84,7 +84,7 @@ enum ChainPinMatcher {
         guard SecTrustEvaluateWithError(trust, nil) else { return false }
 
         // Exactly the given path, ending at the pinned certificate.
-        let built = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
+        let built = TrustChain.certificates(trust)
         let expected = chain[0...anchor].map(\.der)
         return built.map { SecCertificateCopyData($0) as Data } == expected
     }

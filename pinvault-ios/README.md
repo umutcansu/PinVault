@@ -5,7 +5,7 @@ signed, remotely updated pin config, mTLS enrollment with a Secure Enclave key,
 signed and encrypted vault files, and device attestation — against the same
 server and wire protocol as Android ([`SERVER_IMPLEMENTATION_GUIDE.md`](../SERVER_IMPLEMENTATION_GUIDE.md)).
 
-- Swift 6, iOS 16+ (macOS 13+ builds too, for the tests). No third-party dependencies.
+- Swift 6, iOS 14+ (macOS 13+ builds too, for the tests). No third-party dependencies.
 - Same names as Android: `PinVault`, `PinVaultConfig`, `ConfigApiBlock`, `VaultFileConfig`,
   `InitResult`, `ClientCertEnrollmentResult`, … Kotlin `suspend` functions are `async`.
 - How each Android piece maps to iOS, and every wire addition: [`PORTING.md`](PORTING.md).

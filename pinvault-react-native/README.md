@@ -17,7 +17,7 @@ ones (`InitResult`, `ClientCertEnrollmentResult`, `VaultFileResult`, …), so th
 
 - React Native **0.81+** (built and tested on 0.81.6 and 0.87.1), New
   Architecture only (TurboModule, codegen), Hermes.
-- Android minSdk 24; iOS 16+.
+- Android minSdk 24; iOS 15.1+ (React Native's own minimum).
 - No runtime dependencies: `react` and `react-native` are peers.
 
 ## Install

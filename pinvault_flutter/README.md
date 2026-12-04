@@ -15,7 +15,7 @@ dependencies:
   pinvault_flutter: ^2.15.1
 ```
 
-Flutter 3.44 or later (Dart 3.12), Android API 24, iOS 16.
+Flutter 3.44 or later (Dart 3.12), Android API 24, iOS 15.
 
 ### Android
 
@@ -29,7 +29,7 @@ class MainActivity : FlutterFragmentActivity()
 
 ### iOS
 
-iOS 16 or later. With Flutter's Swift Package Manager support (the default)
+iOS 15 or later (Flutter's own minimum). With Flutter's Swift Package Manager support (the default)
 the plugin brings PinVault from its git tag. With CocoaPods, add PinVault to
 the `Runner` target of the Podfile — it is not on CocoaPods trunk:
 

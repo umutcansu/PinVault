@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+iOS minimum lowered from 16 to 15.1, React Native's own minimum (the PinVault
+core now supports iOS 14). The Expo plugin raises a lower deployment target to
+15.1 instead of 16.0.
+
 ## 2.15.1 — 2026-12-04
 
 Needs the 2.15.1 core. iOS: the periodic update (`schedulePeriodicUpdates`)

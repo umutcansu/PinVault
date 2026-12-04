@@ -10,7 +10,7 @@ import PackageDescription
 
 let package = Package(
     name: "RNPinVaultCoreTests",
-    platforms: [.iOS(.v16), .macOS(.v13)],
+    platforms: [.iOS(.v15), .macOS(.v13)],
     dependencies: [
         .package(name: "PinVault", path: "../../.."),
     ],

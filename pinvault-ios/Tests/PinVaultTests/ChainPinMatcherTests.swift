@@ -203,6 +203,30 @@ final class ChainPinMatcherTests: XCTestCase {
         XCTAssertFalse(ChainPinMatcher.chainsTo([leaf, intermediate], 1, now: earlier))
     }
 
+    /// iOS 14 reads the built path through the index API; it must give the
+    /// same certificates, in the same order, as `SecTrustCopyCertificateChain`
+    /// — after an evaluation with a pinned anchor (issuer pins, CA check) and on
+    /// a trust nobody evaluated yet (`presentedChain` on a handshake's trust).
+    func testTheIOS14ChainReaderGivesTheSamePathAsTheCurrentOne() throws {
+        let der: ([SecCertificate]) -> [Data] = { $0.map { SecCertificateCopyData($0) as Data } }
+
+        let evaluated = try serverTrust([leaf, intermediate, root])
+        XCTAssertEqual(SecTrustSetAnchorCertificates(evaluated, [try XCTUnwrap(root.secCertificate())] as CFArray), errSecSuccess)
+        XCTAssertEqual(SecTrustSetAnchorCertificatesOnly(evaluated, true), errSecSuccess)
+        XCTAssertEqual(SecTrustSetNetworkFetchAllowed(evaluated, false), errSecSuccess)
+        XCTAssertEqual(SecTrustSetVerifyDate(evaluated, now as CFDate), errSecSuccess)
+        XCTAssertTrue(SecTrustEvaluateWithError(evaluated, nil))
+        let legacy = der(TrustChain.legacyCertificates(evaluated))
+        XCTAssertEqual(legacy, [leaf, intermediate, root].map(\.der))
+        XCTAssertEqual(legacy, der(TrustChain.certificates(evaluated)))
+
+        let current = der(TrustChain.certificates(try serverTrust([leaf, intermediate])))
+        let unevaluated = try serverTrust([leaf, intermediate])
+        SecTrustSetNetworkFetchAllowed(unevaluated, false)
+        XCTAssertEqual(der(TrustChain.legacyCertificates(unevaluated)), current)
+        XCTAssertEqual(current.first, leaf.der)
+    }
+
     /// A `SecTrust` over `chain`, as a handshake would hand it over.
     private func serverTrust(_ chain: [X509Certificate]) throws -> SecTrust {
         var trust: SecTrust?

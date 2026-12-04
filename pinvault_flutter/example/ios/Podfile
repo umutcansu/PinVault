@@ -1,4 +1,4 @@
-# PinVault requires iOS 16+ (the podspec sets :ios, '16.0').
+# The example targets iOS 16; the plugin needs iOS 15 (podspec :ios, '15.0').
 platform :ios, '16.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.

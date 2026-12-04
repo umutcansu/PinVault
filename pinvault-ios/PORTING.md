@@ -32,7 +32,7 @@ Kotlin files are grouped (results, small enums).
 
 ## 2. Language and API rules
 
-- Swift 6 language mode, strict concurrency. Platforms: iOS 16+, macOS 13+ (macOS only so that
+- Swift 6 language mode, strict concurrency. Platforms: iOS 14+, macOS 13+ (macOS only so that
   `swift test` runs the pure-logic suites on the Mac; iOS-only APIs behind `#if os(iOS)` /
   `#if canImport(UIKit)`).
 - Frameworks allowed: Foundation, Security, CryptoKit, CommonCrypto (PKCS#12 re-wrap),

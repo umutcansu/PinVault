@@ -1578,7 +1578,7 @@ Works with any language: Python, Node.js, Go, .NET, etc.
 | JDK                   | 17      |
 | OkHttp                | 4.x     |
 
-iOS: iOS 16+, Swift 6 toolchain (Xcode 16 or newer), no third-party dependencies.
+iOS: iOS 14+, Swift 6 toolchain (Xcode 16 or newer), no third-party dependencies.
 
 PinVault `2.0.0+` is compiled with Kotlin 2.1 but emits Kotlin 1.9
 metadata, so projects on Kotlin 1.9.x through 2.x can depend on it without

@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.source           = { :path => '.' }
   s.source_files = 'pinvault_flutter/Sources/pinvault_flutter/**/*'
   s.dependency 'Flutter'
-  s.platform = :ios, '16.0'
+  s.platform = :ios, '15.0'
 
   # The native PinVault library. With Flutter's Swift Package Manager support
   # (the default) the plugin's Package.swift (pinvault_flutter/Package.swift)
