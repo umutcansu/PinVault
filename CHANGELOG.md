@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.15.1 — 2026-12-04 — iOS: the periodic update runs while the app is open
 
 - **iOS: the periodic update runs while the app is open.** On a device whose
   `BGTaskScheduler` request was accepted, the library updated once at start

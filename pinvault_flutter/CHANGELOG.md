@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.15.1 — 2026-12-04
+
+Needs the 2.15.1 core. iOS: the periodic update (`schedulePeriodicUpdates`)
+runs once per interval while the app is open and at once when the app comes
+to the front with one overdue; until now a device updated at start and then
+only when iOS ran the background task. Nothing to change in the app.
+
 ## 2.15.0 — 2026-12-04
 
 Needs the 2.15.0 core. What to change: MIGRATION.md, "Upgrading from 2.14.0
