@@ -20,7 +20,7 @@ export function TestControls() {
   // React Native'in WebSocket'i de pinlidir (iOS'ta SocketRocket, Android'de OkHttp).
   // Host'un Config API portu WebSocket konuşmaz: pin tutarsa bağlantı kurulur ve
   // sunucu düz HTTP ile cevap verir; pin tutmazsa bağlantı açılmadan kesilir.
-  // echo.websocket.org gerçek bir WebSocket sunucusu ama pin listesinde yok: reddedilmeli.
+  // www.example.org (örnekler için ayrılmış ad) TLS konuşur ama pin listesinde yok: reddedilmeli.
   const [socket, setSocket] = useState('');
   const trySocket = (url: string) => {
     setSocket(`⏳ ${url} açılıyor…`);
@@ -105,7 +105,7 @@ export function TestControls() {
       <Button
         testID="socketUnpinnedButton"
         label="RN WebSocket: pin listesinde olmayan sunucu"
-        onPress={() => trySocket('wss://echo.websocket.org/')}
+        onPress={() => trySocket('wss://www.example.org/')}
         disabled={action.busy}
       />
       {socket ? <Status testID="socketResult" text={socket} busy={false} /> : null}

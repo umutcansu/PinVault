@@ -108,7 +108,7 @@ Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizinde
 | `HOST_LAN_IP` | `setup.sh` bulur | Telefonların bu makineye ulaştığı IP; sertifika SAN'ına girer |
 | `PUBLIC_HOST` | boş | Telefonlar IP yerine bir adla bağlanıyorsa o ad (`setup.sh --public-host`): SAN'a, uygulamanın adresine (`client-config.sh`) ve pin kaydına (`provision.sh`) girer |
 | `EXTRA_CERT_SANS` | boş | Sertifikaya girecek başka adlar ya da IP'ler (virgülle); LAN IP ve `PUBLIC_HOST` zaten girer |
-| `TARGET_HOST` | `www.example.com` | Örnek uygulamanın pin'lediği ve bağlandığı gerçek HTTPS sitesi; `client-config.sh` ve uçtan uca testler buradan okur. En az üç parçalı bir ad (joker alan adı testi için) |
+| `TARGET_HOST` | `www.example.com` | Örnek uygulamanın pin'lediği ve bağlandığı gerçek HTTPS sitesi; `client-config.sh` ve uçtan uca testler buradan okur. En az üç parçalı bir ad (joker alan adı testi için). Kimsenin gerçek sunucusu yazılmaz: `www.example.com` gibi örnekler için ayrılmış bir ad kullanılır |
 | `API_KEY` | `setup.sh` üretir | Yönetim API'si ve dashboard anahtarı |
 | `PINVAULT_REPO` / `PINVAULT_REF` | upstream / `main` | Upstream kaynak ve sürüm. Üretim profili dal ya da etiket adını kabul etmez: 40 haneli commit SHA'sı ya da `PINVAULT_SERVER_SRC` |
 | `PINVAULT_SERVER_SRC` | boş | Yerel `demo-server` dizini (bu depoda `../demo-server`); doluysa upstream yerine kullanılır |
