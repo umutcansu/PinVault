@@ -1604,7 +1604,7 @@ PODS:
     - React-utils (= 0.87.1)
     - ReactNativeDependencies
   - ReactNativeDependencies (0.87.1)
-  - RNPinVault (2.12.1):
+  - RNPinVault (2.15.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -1979,10 +1979,10 @@ SPEC CHECKSUMS:
   ReactCodegen: 13d2ebfe2d8f1200052509b4fc4abf7a6825a7fc
   ReactCommon: 749169e12aa3461a3df3656a00e48dbe0456b2d6
   ReactNativeDependencies: 94c922c39e0e6150ee9ad05e2ca1946e0ef55783
-  RNPinVault: 6526c9284c351c14f55edafe339647441af5e73f
+  RNPinVault: 6367d9c1cc090d034c957645c020b7ea5d6f646a
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: ebca6912ff766f686cdcb1ab8418f27fdd1dd0e2
+PODFILE CHECKSUM: 56d7d324ee5ef14c368ec47247f202c3ce862c23
 
 COCOAPODS: 1.16.2

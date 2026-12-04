@@ -222,6 +222,10 @@ end
 
 Flutter and React Native Podfiles do this already.
 
+iOS 14 and 15 are compiled for, not run in the tests: no simulator for them
+runs on a current Mac (details in [`pinvault-ios/README.md`](pinvault-ios/README.md#tests)).
+Try your app on a device with that iOS before you ship to it.
+
 </details>
 
 <details>

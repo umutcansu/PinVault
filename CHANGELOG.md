@@ -19,7 +19,7 @@
   says `.iOS(.v14)`, the podspec `:ios, '14.0'`. Xcode 27 builds apps for
   iOS 15 and later only (an iOS 14 app target is refused), so an app that keeps
   iOS 14 builds with Xcode 26. On Xcode 27 the Swift package builds as before
-  (Xcode raises it to the app's target); through CocoaPods Xcode refuses the
+  (Xcode compiles it for iOS 15, the lowest it supports); through CocoaPods Xcode refuses the
   pod's iOS 14 target unless the Podfile lets pods inherit the app's (the
   README has the `post_install` lines; Flutter's and React Native's Podfiles do
   it already). Not run on an iOS 14 or 15 device: the oldest

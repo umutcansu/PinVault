@@ -41,7 +41,9 @@ The two keys add the time the app spends in the background, and there iOS
 decides when (often hours later, never for an app the user swiped away): the
 interval is exact only while the app is open. Before 2.15.1 a device whose
 background request was accepted updated once at start and then only when iOS
-ran the background task.
+ran the background task. A device clock set back behind the last update (a
+clock that ran ahead and was corrected) delays the next one by one interval at
+most.
 
 Keep App Transport Security on (no `NSAllowsArbitraryLoads`): PinVault only speaks HTTPS.
 For App Attest add the *App Attest* capability (`com.apple.developer.devicecheck.appattest-environment`).
@@ -321,14 +323,26 @@ fixtures are throwaway keys and certificates (`Tests/PinVaultTests/Fixtures/READ
 
 Runtimes: CI should run the simulator suites on the **oldest iOS runtime Xcode
 still ships (18.0)** and on the **current one**, so that Keychain behaviour that
-differs between versions is covered where it can be (iOS 16 and 17 simulators no
-longer ship, so the library's calls there are checked by reading Apple's
-sources rather than by running them). `PKCS12ImportKeychainTests` in the identity
+differs between versions is covered where it can be (simulators for iOS 14 to
+17 no longer run on a current Mac, so the library's calls there are checked by
+compiling for those versions and by reading Apple's sources rather than by
+running them). `PKCS12ImportKeychainTests` in the identity
 host suite is the one that depends on it: it checks that opening a PKCS12
 (`SecPKCS12Import`, with `kSecImportToMemoryOnly` on iOS 18+ and without it
-before, as iOS 16–17 get it) leaves nothing in the Keychain and opens the same
+before, as iOS 14–17 get it) leaves nothing in the Keychain and opens the same
 bundle again and again. Apple's header documents memory-only as the iOS default
 on every version; the test makes sure a runtime does not drift from that.
+
+iOS 14 and 15: the library compiles for both (device and simulator targets,
+no warnings) and nothing in it runs there in the tests. Two things differ on
+iOS 14: the certificate path a trust check built is read with
+`SecTrustGetCertificateAtIndex` (`TLS/TrustChain`; `SecTrustCopyCertificateChain`
+came with iOS 15, and a test holds the two readers to the same path), and
+Swift's concurrency library is not part of the system, so Xcode puts a copy in
+the app. Xcode 27 builds apps for iOS 15 and later, so an app that keeps
+iOS 14 builds with Xcode 26; Apple limits the iOS 15 and 16 simulators to
+macOS 26 and the iOS 14 ones to macOS 13.3. A device with that iOS is the
+only place to see the library run on it.
 
 End to end against the sample host, with the SwiftUI sample app
 ([`sample-client-ios/`](../sample-client-ios)): `cd sample-e2e && npm run test:ios`
