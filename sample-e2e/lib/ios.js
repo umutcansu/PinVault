@@ -555,6 +555,17 @@ class Device {
     return simctl(['launch', this.udid, pkg], { timeout: 60_000 });
   }
 
+  /**
+   * Uygulamayı ana ekrana basarak arka plana alır ve yeniden öne getirir
+   * (süreç kapanmaz; uygulama UIApplicationDidBecomeActive alır).
+   */
+  backgroundAndReturn(pkg = env.APP_ID, pauseMs = 2000) {
+    driver.request('POST', '/pressHome', { bundle: pkg });
+    sleepSync(pauseMs);
+    driver.request('POST', '/activate', { bundle: pkg });
+    sleepSync(500);
+  }
+
   /** Kapatıp açar; keepData false ise önce veriyi siler (android.js ile aynı sıra). */
   launchApp(mode, { keepData = true, pkg = env.APP_ID } = {}) {
     this.stopApp(pkg);

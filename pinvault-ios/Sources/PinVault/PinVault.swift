@@ -830,6 +830,8 @@ public final class PinVault: @unchecked Sendable {
                 },
                 onChange: { [weak self] in self?.notifyScheduledTasksChanged() },
                 backgroundSubmitter: { [weak self] in self?.backgroundSubmitter() },
+                // The library's wall clock, so the E2E harness's shifted clock reaches "is a run overdue" too.
+                clock: { LibraryClock.wallMillis() },
                 // An overdue update runs when the app comes to the front again.
                 activationCenter: .default
             )
