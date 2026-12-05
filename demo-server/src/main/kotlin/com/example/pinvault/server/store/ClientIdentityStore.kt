@@ -224,7 +224,7 @@ class ClientIdentityStore(private val db: DatabaseManager) {
 
     /** What revoking or forgetting an identity took from the device(s) it stood for. */
     data class DeviceCleanup(
-        /** The device ids cut off: the client id itself and the device ids the identity proved ([recordDeviceProof]). */
+        /** The device ids cut off: the client id itself and the device ids the identity proved ([provenDevices]). */
         val deviceIds: List<String>,
         /** Vault file tokens of those devices revoked, in every Config API. */
         val vaultTokensRevoked: Int,
@@ -255,9 +255,11 @@ class ClientIdentityStore(private val db: DatabaseManager) {
      * certificate is asked for.
      *
      * The device ids cut off are the ones the identity PROVED: the client id
-     * itself (open enrollment uses the device id as client id) and those in
+     * itself (open enrollment uses the device id as client id), those in
      * `identity_devices` (a device key registered, or a vault token of the
-     * device used, over its certificate). The `device_uid` it sent at
+     * device used, over its certificate) and the device id its enrollment
+     * proved (`device_uid_proven`: a token bound to the device, or a passing
+     * attestation). A `device_uid` it merely sent at
      * enrollment is only a claim — someone enrolling with a victim's device id
      * and then getting revoked would otherwise wipe and block the victim — so
      * those ids are returned as [DeviceCleanup.unverifiedDeviceIds] and touched
@@ -344,8 +346,9 @@ class ClientIdentityStore(private val db: DatabaseManager) {
      * Whether [deviceId] belongs to a revoked identity and to no active one:
      * a device whose identity an administrator revoked, and which has not
      * enrolled again since. Only bindings the identity proved count (as in
-     * [revokeWithDevices]): the client id itself, or an `identity_devices`
-     * row. A device id a revoked identity merely claimed is not blocked.
+     * [revokeWithDevices]): the client id itself, an `identity_devices` row,
+     * or the device id its enrollment proved (`device_uid_proven`). A device
+     * id a revoked identity merely claimed is not blocked.
      * Lifted only by an active identity that IS the device or PROVED its
      * device id (V20): any enrollment naming the device id used to lift it.
      */
@@ -353,7 +356,7 @@ class ClientIdentityStore(private val db: DatabaseManager) {
         conn.prepareStatement(
             """
             SELECT
-                (SELECT COUNT(*) FROM client_certs WHERE id = ? AND revoked = 1) +
+                (SELECT COUNT(*) FROM client_certs WHERE (id = ? OR (device_uid = ? AND device_uid_proven = 1)) AND revoked = 1) +
                 (SELECT COUNT(*) FROM client_identities WHERE client_id = ? AND revoked = 1) +
                 (SELECT COUNT(*) FROM identity_devices d WHERE d.device_id = ? AND (
                     EXISTS (SELECT 1 FROM client_certs c WHERE c.id = d.client_id AND c.revoked = 1) OR
@@ -362,7 +365,7 @@ class ClientIdentityStore(private val db: DatabaseManager) {
                 (SELECT COUNT(*) FROM client_identities WHERE client_id = ? AND revoked = 0)
             """.trimIndent()
         ).use { stmt ->
-            (1..6).forEach { stmt.setString(it, deviceId) }
+            (1..7).forEach { stmt.setString(it, deviceId) }
             stmt.executeQuery().use { rs -> rs.next() && rs.getInt(1) > 0 && rs.getInt(2) == 0 }
         }
     }
@@ -386,15 +389,30 @@ class ClientIdentityStore(private val db: DatabaseManager) {
         }
     }
 
-    /** The device ids [clientId] proved it acts for (see [recordDeviceProof]). */
+    /**
+     * The device ids [clientId] proved it acts for, beyond its own id: what it
+     * showed over its certificate ([recordDeviceProof]) and the device id its
+     * enrollment proved (`client_certs.device_uid_proven`, V20: a token an
+     * administrator bound to the device, or a passing attestation). The second
+     * was left out until 2026-12: such a device came back as "only claimed"
+     * and kept its vault tokens and keys through a revocation, although the
+     * same flag let its certificate replace the device's keys.
+     */
     fun provenDevices(clientId: String): List<String> = db.connection().use { conn -> provenDevices(conn, clientId) }
 
     private fun provenDevices(conn: java.sql.Connection, clientId: String): List<String> =
-        conn.prepareStatement("SELECT device_id FROM identity_devices WHERE client_id = ? ORDER BY device_id").use { stmt ->
+        conn.prepareStatement(
+            """
+            SELECT device_id FROM identity_devices WHERE client_id = ?
+            UNION SELECT device_uid FROM client_certs WHERE id = ? AND device_uid IS NOT NULL AND device_uid_proven = 1
+            ORDER BY 1
+            """.trimIndent()
+        ).use { stmt ->
             stmt.setString(1, clientId)
+            stmt.setString(2, clientId)
             val rs = stmt.executeQuery()
             buildList { while (rs.next()) add(rs.getString(1)) }
-        }
+        }.filterNot { it == clientId }
 
     /**
      * The device ids [clientId] stands for, read only: the ones it proved (its

@@ -4461,7 +4461,9 @@ paths:
         the device ids for which it used one of the device's vault tokens over its
         own certificate (a download, or with a key registration), or re-registered
         over it the key the device had on file before the identity was enrolled — a
-        new key, or its own key again, proves nothing. The `deviceUid` it sent at
+        new key, or its own key again, proves nothing. The device id the enrollment
+        proved (a token bound to the device, or a passing attestation) is cut off
+        too. A `deviceUid` it merely sent at
         enrollment is only a claim — anyone enrolling can name a victim's device —
         so those ids come back as `unverifiedDeviceIds` and are left alone unless
         `?cascadeUnverified=true` (the administrator decides they are this

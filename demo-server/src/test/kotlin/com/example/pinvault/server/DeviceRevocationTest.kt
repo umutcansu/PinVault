@@ -480,6 +480,99 @@ class DeviceRevocationTest {
         assertEquals(HttpStatusCode.Forbidden, download("tok", "victim", fresh).status)
     }
 
+    // ── F1 (live probe 2026-11-18): the device id an enrollment PROVED ────
+
+    @Test
+    fun `revoking an identity whose token was bound to the device cuts that device off`() = testApplication {
+        configureApp()
+        // The administrator bound the token to the device id (V20): proven at enrollment.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("tablet-b", deviceKey(), deviceUid = "android-b", boundTo = "android-b").status)
+        assertTrue(clientCertStore.get("tablet-b")!!.deviceUidProven)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        files.put(scope, "e2e", "y".toByteArray(), "token", "end_to_end")
+        files.put(otherScope, "tok2", "z".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "android-b").plaintext
+        val otherToken = tokenService.generate(otherScope, "tok2", "android-b").plaintext
+        val bystander = tokenService.generate(scope, "tok", "android-other").plaintext
+        val now = Instant.now().toString()
+        keys.register("android-b", scope, rsaPem(), timestamp = now)
+        keys.register("android-b", otherScope, rsaPem(), timestamp = now)
+        keys.userAuthKeys().register("android-b", scope, rsaPem(), timestamp = now)
+        keys.register("android-other", scope, rsaPem(), timestamp = now)
+        // The device only ever used the TLS Config API: nothing was shown over its
+        // certificate, so no `identity_devices` row exists — the enrollment is the proof.
+        assertEquals(HttpStatusCode.OK, download("tok", "android-b", token).status)
+        assertEquals(listOf("android-b"), identityStore.provenDevices("tablet-b"))
+
+        // What the dashboard asks before revoking or forgetting: nothing "only claimed".
+        val devices = client.get("/api/v1/client-certs/tablet-b/devices").json()
+        assertEquals(listOf("tablet-b", "android-b"), devices["deviceIds"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(devices["unverifiedDeviceIds"]!!.jsonArray.isEmpty())
+
+        val revoked = client.delete("/api/v1/client-certs/tablet-b").json()
+        assertEquals(listOf("tablet-b", "android-b"), revoked["deviceIds"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(revoked["unverifiedDeviceIds"]!!.jsonArray.isEmpty(), "a bound device id is not a claim")
+        assertEquals(2, revoked["vaultTokensRevoked"]!!.jsonPrimitive.int)
+        assertEquals(2, revoked["e2eKeysDeleted"]!!.jsonPrimitive.int)
+        assertEquals(1, revoked["userAuthKeysDeleted"]!!.jsonPrimitive.int)
+        assertFalse(vaultTokens.validate(scope, "tok", "android-b", token))
+        assertFalse(vaultTokens.validate(otherScope, "tok2", "android-b", otherToken))
+        assertNull(keys.get("android-b", scope))
+        assertNull(keys.get("android-b", otherScope))
+        assertNull(keys.userAuthKeys().get("android-b", scope))
+        // Nobody else lost anything.
+        assertTrue(vaultTokens.validate(scope, "tok", "android-other", bystander))
+        assertNotNull(keys.get("android-other", scope))
+
+        // On the TLS Config API (no certificate asked): the old token is gone, and a
+        // token minted afterwards gets the device told to enroll again.
+        assertTrue(identityStore.isDeviceRevoked("android-b"))
+        assertEquals(HttpStatusCode.Unauthorized, download("tok", "android-b", token).status)
+        val fresh = tokenService.generate(scope, "tok", "android-b").plaintext
+        val refused = download("tok", "android-b", fresh)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals("reenroll_required", refused.json()["error"]!!.jsonPrimitive.content)
+        // A key registered with a token as proof: refused the same way (it used to be kept).
+        val e2eToken = tokenService.generate(scope, "e2e", "android-b").plaintext
+        val keyRefused = client.post("/api/v1/vault/devices/android-b/public-key") {
+            contentType(ContentType.Application.Json)
+            header("X-Vault-Key", "e2e"); header("X-Vault-Token", e2eToken)
+            setBody(buildJsonObject { put("publicKeyPem", rsaPem()) }.toString())
+        }
+        assertEquals(HttpStatusCode.Forbidden, keyRefused.status)
+        assertTrue(keyRefused.bodyAsText().contains("reenroll_required"))
+        assertNull(keys.get("android-b", scope))
+
+        // Forgotten: the id blocks no device any more.
+        assertEquals(HttpStatusCode.OK, client.post("/api/v1/client-certs/tablet-b/forget").status)
+        assertFalse(identityStore.isDeviceRevoked("android-b"))
+    }
+
+    @Test
+    fun `a device whose bound identity is revoked is refused until an identity that proves it enrolls`() = testApplication {
+        configureApp()
+        assertEquals(HttpStatusCode.OK, tokenEnroll("tablet-c", deviceKey(), deviceUid = "android-c", boundTo = "android-c").status)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "android-c").plaintext
+        assertFalse(identityStore.isDeviceRevoked("android-c"))
+        // Revoked in the identity tables only: the token it holds is still valid.
+        clientCertStore.revoke("tablet-c")
+        identityStore.revoke("tablet-c")
+        assertTrue(identityStore.isDeviceRevoked("android-c"), "the enrollment proved the device: no identity_devices row is needed")
+        val refused = download("tok", "android-c", token)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals("reenroll_required", refused.json()["error"]!!.jsonPrimitive.content)
+
+        // An identity that only claims the device does not lift the block...
+        assertEquals(HttpStatusCode.OK, tokenEnroll("tablet-c-claim", deviceKey(), deviceUid = "android-c").status)
+        assertTrue(identityStore.isDeviceRevoked("android-c"))
+        assertEquals(HttpStatusCode.OK, client.delete("/api/v1/client-certs/tablet-c-claim").status)
+        // ...one enrolled with a token bound to it does.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("tablet-c2", deviceKey(), deviceUid = "android-c", boundTo = "android-c").status)
+        assertFalse(identityStore.isDeviceRevoked("android-c"))
+        assertEquals(HttpStatusCode.OK, download("tok", "android-c", token).status)
+    }
+
     @Test
     fun `a key registered over a certificate that only claims a device proves nothing`() = testApplication {
         configureApp()

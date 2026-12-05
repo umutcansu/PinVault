@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — revoking an identity cuts off the device its enrollment proved
+
+- **Server: revoke and forget now reach a device whose id the enrollment
+  proved.** An identity enrolled with a token an administrator bound to the
+  device id (`deviceUid` on token generate), or with a passing attestation, has
+  that device id on record as proven (`client_certs.device_uid_proven`), and
+  its certificate may replace the device's keys on that ground. Revocation did
+  not read the flag: it counted only the client id and what the identity had
+  shown over its certificate, so such a device came back under
+  `unverifiedDeviceIds` and kept its vault tokens and its E2E and user-auth
+  keys — on a TLS Config API it went on downloading `token` and `end_to_end`
+  files and could even replace its key with a token, unless the administrator
+  confirmed "cut these devices off too". Now the proven device id is cut off
+  with the identity (tokens revoked, keys deleted, in every Config API), a
+  token minted afterwards is answered `403 reenroll_required`, and the block
+  is lifted, as before, only by an identity that proves the device or by
+  forgetting the revoked one. A device id that was only claimed is still left
+  alone. Identities revoked before this change keep what they kept: repeat the
+  revocation (`DELETE /api/v1/client-certs/{id}` on a revoked id is allowed) to
+  cut their device off.
+
 ## 2.16.0 — 2026-12-05 — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
 
 - **iOS: a clock set back behind the last update no longer stops the periodic
