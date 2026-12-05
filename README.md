@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.15.1-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.16.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,12 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.15.1** — iOS: the periodic update runs once per interval
+> **Latest release: 2.16.0** — the iOS library supports iOS 14 and later (was
+> 16; React Native apps need iOS 15.1, Flutter apps iOS 15, their frameworks'
+> own minimums), and a clock set back no longer stalls the iOS periodic update
+> (2.15.1 only). iOS 14 and 15 are compiled for, not run on a device.
+>
+> **2.15.1** — iOS: the periodic update runs once per interval
 > while the app is open and at once when the app comes to the front with one
 > overdue (a device used to update at start and then only when iOS ran the
 > background task). React Native and Flutter apps on iOS get it with the core.
@@ -187,7 +192,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.15.1")
+    implementation("io.github.umutcansu:pinvault:2.16.0")
 }
 ```
 
@@ -200,7 +205,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.15.1")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.16.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

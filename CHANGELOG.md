@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
+## 2.16.0 — 2026-12-05 — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
 
 - **iOS: a clock set back behind the last update no longer stops the periodic
   update.** A phone whose clock ran ahead and was then corrected (by hand or
@@ -26,6 +26,12 @@
   runtime tested is the iOS 18.0 simulator. React Native and Flutter follow
   their frameworks' own minimums: the React Native bridge and its Expo plugin
   now ask for iOS 15.1, the Flutter plugin for iOS 15.
+- **Server: a fresh attestation chain made for another round no longer
+  counts.** A fresh chain refused for its challenge (`challenge_mismatch`)
+  still carried its hardware facts, so the round reset the device's due date
+  and replaced its recorded facts (bootloader, verified boot, patch level)
+  with those of whatever phone made the chain. Such a chain now says nothing
+  about the device, as ATTESTATION.md §3.1 describes.
 
 ## 2.15.1 — 2026-12-04 — iOS: the periodic update runs while the app is open
 

@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.16.0 — 2026-12-05
 
-iOS minimum lowered from 16 to 15, Flutter's own minimum (the PinVault core
-now supports iOS 14).
+Needs the 2.16.0 core. iOS minimum lowered from 16 to 15, Flutter's own
+minimum (the PinVault core now supports iOS 14). On iOS a clock set back no
+longer stalls the periodic update (fixed in the core).
 
 ## 2.15.1 — 2026-12-04
 
