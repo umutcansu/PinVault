@@ -20,6 +20,16 @@
   alone. Identities revoked before this change keep what they kept: repeat the
   revocation (`DELETE /api/v1/client-certs/{id}` on a revoked id is allowed) to
   cut their device off.
+- **Docs and samples: which networking libraries are pinned.** The READMEs say,
+  per platform, which libraries are pinned as they are (Retrofit, Ktor's OkHttp
+  engine, Coil, Glide, Apollo; RN's `fetch` / axios / `<Image>`), which need
+  glue code, and which are not pinned (`HttpsURLConnection`, `WebView`,
+  `URLSession.shared`, `AsyncImage`, `WKWebView`, Flutter's `Image.network`,
+  RN image libraries on iOS). Glue code to copy, tested against the demo-server
+  (right pin, wrong pin, certificate change): Volley `PinVaultStack`
+  (demo-app), Alamofire and Kingfisher (`sample-client-ios/NetworkLibraries`),
+  Dio and `package:http` (Flutter example). No library change and no new
+  artifact.
 
 ## 2.16.0 — 2026-12-05 — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
 

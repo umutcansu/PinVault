@@ -594,6 +594,25 @@ signer check of attestation (`expectedSignerSha256`, `expectedTeamIds`) reports.
   = NO (both the https handler and the WebSocket hook).
   Keep App Transport Security on (no `NSAllowsArbitraryLoads`).
 
+### Which networking libraries are pinned
+
+| Library | Android | iOS |
+|---|---|---|
+| `PinVault.fetch` | pinned | pinned |
+| `fetch`, `XMLHttpRequest`, axios (it sends through `XMLHttpRequest`), `<Image>`, `WebSocket` | pinned (the hooks above) | pinned (the hooks above) |
+| `react-native-fast-image` (`@d11/react-native-fast-image`) | pinned: its Glide client comes from `OkHttpClientProvider.getOkHttpClient()` | **not pinned**: SDWebImage, its own `URLSession` |
+| `expo-image` | pinned: its Glide client comes from `OkHttpClientProvider.createClient()` | **not pinned**: SDWebImage, its own `URLSession` |
+| `react-native-webview` | **not pinned** (Android `WebView`) | **not pinned** (`WKWebView`) |
+
+The rows for `react-native-fast-image` (8.13.0) and `expo-image` (56.0.9) are
+read from their native sources, not run in an app. On iOS load such images with
+RN's own `<Image>`, or fetch the bytes with `PinVault.fetch` and show them
+from a data URI. Any other native module that opens its own connections (a
+download or upload module, an analytics SDK) is pinned on Android only when it
+builds its client from RN's `OkHttpClientProvider`, and on iOS only when it
+sends through RCTNetworking: check its source. A WebView loads its pages with
+the system's trust; keep pinned traffic out of it.
+
 ## Enrollment and vault tokens
 
 Tokens cross the bridge once, as an argument, and the plugin keeps them on the

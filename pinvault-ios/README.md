@@ -164,6 +164,64 @@ the original name.
 PinVaultConfig.Builder().resolve(host: "api.internal.example", to: "10.0.0.12")
 ```
 
+### Which networking libraries are pinned
+
+Pinned: requests through `PinVault.shared.session()`, `session(settings:)` and
+the session `applyTo(configuration)` returns. **Not pinned:** `URLSession.shared`
+or any `URLSession` of your own, `AsyncImage`, `WKWebView`, SDWebImage (and the
+React Native / Flutter image libraries built on it). Nothing warns you when a
+request goes out unpinned.
+
+Alamofire and Kingfisher open their own `URLSession`, so they cannot use the
+pinned session. They can hand each TLS handshake to
+`PinVault.shared.evaluateServerTrust(_:host:port:)`, the trust decision of
+`session()`. The glue code is in
+[`sample-client-ios/NetworkLibraries`](../sample-client-ios/NetworkLibraries): copy
+the file you need into your app. PinVault itself does not depend on either
+library.
+
+```swift
+// After `await PinVault.shared.start(config:)` returned `.ready`.
+
+// Alamofire: PinVaultAlamofire.swift
+let session = PinVaultAlamofire.makeSession()
+let text = try await session.request("https://api.example.com/v1/me").serializingString().value
+
+// Kingfisher: PinVaultKingfisher.swift (the downloader holds it weakly: keep it)
+let pinning = PinVaultKingfisher()
+pinning.install()          // KingfisherManager.shared: KFImage, imageView.kf.setImage
+```
+
+Both judge every handshake with the live config's pins, fail closed before
+`start`, and on a refused handshake fetch the config once and retry when it
+changed (the server's certificate changed). They are tested against the
+demo-server on the simulator: the right pin passes, a wrong pin is refused,
+and after the server gives the host a new certificate the next request
+recovers.
+
+What `evaluateServerTrust` does **not** give these libraries, compared with
+`session()`:
+
+- **No client certificate.** A host that requires mTLS fails; use `session()` for it.
+- **No re-check of open connections.** URLSession reuses kept-alive connections
+  without a new handshake, so after a pin update build a new Alamofire
+  `Session` (from `PinVault.shared.setOnUpdateListener` on `.updated`) and give
+  Kingfisher's downloader a new `sessionConfiguration`.
+- **No `PinVault-Token`** (attestation): call `fetchAttestationToken` in a
+  `RequestAdapter` of your own if a host needs it.
+- **No refusal of plain `http://`**: Alamofire and Kingfisher send it as is.
+- **Alamofire passes no port.** 443 is assumed; for a config entry written as
+  `host:port` give the port: `PinVaultAlamofire.makeSession(ports: ["api.example.com": 8443])`.
+  Kingfisher passes the real port.
+
+Run the tests (demo-server running, a simulator id):
+
+```bash
+cd sample-client-ios/NetworkLibraries && xcodegen generate
+TEST_RUNNER_PINVAULT_HOST=<the Mac's LAN address> xcodebuild test -project NetworkLibrariesDemo.xcodeproj \
+  -scheme NetworkLibrariesDemo -destination 'platform=iOS Simulator,id=<udid>'
+```
+
 ## mTLS enrollment
 
 The identity key is a P-256 key made **in the Secure Enclave** (a software
