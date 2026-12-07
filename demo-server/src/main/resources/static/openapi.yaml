@@ -6448,7 +6448,8 @@ paths:
         Config APIs pin it; `LIVE_CHECK_HOST_MAP` and the egress rules as the live check) and
         compares its stored pins with the chain it serves, by the device's rule (the leaf's pin,
         or the pin of a CA the leaf really chains to). Started by an operator, never on a timer.
-        `?configApiId=` limits it to one Config API. With `bootstrapUrl` the Config API's own
+        `?configApiId=` limits it to one Config API (the result then carries `configApiId`, and
+        it replaces the last result `GET` answers). With `bootstrapUrl` the Config API's own
         pins (compiled into apps) are checked at that address too, reported as `bootstrap`.
 
         What this server sees: a CDN may serve another chain elsewhere, and a probe trusts any
@@ -6490,7 +6491,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ChainScanResult' }
         '400':
-          description: Malformed body, or `bootstrapUrl` not an https URL.
+          description: 'A body that is not a JSON object (`invalid_body`), or `bootstrapUrl` not an https URL (`invalid_field`).'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6509,7 +6510,9 @@ paths:
       summary: The last chain scan
       description: |
         `scanned: false` before the first scan (and after a restart: the result lives in memory).
-        `stale: true` when a scanned Config API's pins changed since.
+        `stale: true` when a scanned Config API's pins changed since, or, for a scan of every
+        Config API, when another one got pins. A scan limited to one Config API says nothing
+        about the others: their pins never make it stale.
 
         Registered on: **management** only.
       security:
@@ -7894,6 +7897,7 @@ components:
             notChecked: { type: integer }
             p256Ca: { type: integer }
             issuerBackupP256: { type: integer }
+        configApiId: { type: string, nullable: true, description: 'The one Config API the scan was limited to; absent for a scan of all of them.' }
 
     HostStatusResponse:
       type: object

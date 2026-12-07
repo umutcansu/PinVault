@@ -84,7 +84,9 @@ class ChainScanner(
         val hosts: List<HostScan>,
         /** The Config API's own pins, when the request named the address it is reached at. */
         val bootstrap: HostScan? = null,
-        val summary: Summary
+        val summary: Summary,
+        /** The one Config API the scan was limited to; null for a scan of all of them. */
+        val configApiId: String? = null
     )
 
     /** The last scan with the pin state of every scope it read, for "stale" answers. */
@@ -105,9 +107,18 @@ class ChainScanner(
      * Scans [configs] (scope → its pin set) and, with [bootstrapUrl], the
      * Config API's own [bootstrapPins] at that address.
      *
+     * [only]: the one Config API [configs] was limited to (null = all of
+     * them); the result carries it, and such a result goes stale only by that
+     * scope's pins.
+     *
      * @throws Busy when a scan runs or has just finished.
      */
-    fun scan(configs: Map<String, PinConfig>, bootstrapUrl: String? = null, bootstrapPins: List<String> = emptyList()): Result {
+    fun scan(
+        configs: Map<String, PinConfig>,
+        bootstrapUrl: String? = null,
+        bootstrapPins: List<String> = emptyList(),
+        only: String? = null
+    ): Result {
         val now = clock()
         if (!running.compareAndSet(false, true)) throw Busy("scan_running", 5)
         var ran = false
@@ -115,7 +126,7 @@ class ChainScanner(
             val wait = finishedAt + cooldownMs - now
             if (finishedAt > 0 && wait > 0) throw Busy("scan_cooldown", (wait + 999) / 1000)
             ran = true
-            val result = run(configs, bootstrapUrl, bootstrapPins, now)
+            val result = run(configs, bootstrapUrl, bootstrapPins, now).copy(configApiId = only)
             last = Last(result, configs.mapValues { PinDiff.stateHash(it.value) })
             return result
         } finally {
@@ -148,10 +159,10 @@ class ChainScanner(
             val target = gate.targetOf(pin)
             when {
                 // Not probeable: a wildcard without a LIVE_CHECK_HOST_MAP target (or mapped to
-                // another wildcard), or a name a pin entry may not hold.
-                target == null -> HostPatternRules.error(pin.hostname)
-                    ?.let { HostScan(scope, pin.hostname, STATE_UNREACHABLE, error = it) }
-                    ?: HostScan(scope, pin.hostname, STATE_WILDCARD, error = LiveCertificateGate.WILDCARD_ERROR)
+                // another wildcard), or a name a pin entry may not hold. The gate says which.
+                target == null -> gate.unprobeable(pin).let { why ->
+                    HostScan(scope, pin.hostname, if (why == LiveCertificateGate.WILDCARD_ERROR) STATE_WILDCARD else STATE_UNREACHABLE, error = why)
+                }
                 probed[target] == null -> HostScan(scope, pin.hostname, STATE_NOT_SCANNED)
                 else -> classify(scope, pin.hostname, pin.sha256, probed.getValue(target), bootstrap = false)
             }
@@ -221,11 +232,17 @@ class ChainScanner(
         )
     }
 
-    /** The last result, and whether a scanned scope's pins changed since ([stale]). */
+    /**
+     * The last result, and whether it is stale: a scanned scope's pins changed
+     * since, or (for a scan of every Config API) another scope got pins. A
+     * scan limited to one Config API says nothing about the others, so their
+     * pins never make it stale.
+     */
     fun lastFor(configs: Map<String, PinConfig>): Pair<Result, Boolean>? {
         val previous = last ?: return null
         val stale = previous.stateHashes.any { (scope, hash) -> configs[scope]?.let { PinDiff.stateHash(it) } != hash } ||
-            configs.keys.any { it !in previous.stateHashes && configs.getValue(it).pins.isNotEmpty() }
+            (previous.result.configApiId == null &&
+                configs.keys.any { it !in previous.stateHashes && configs.getValue(it).pins.isNotEmpty() })
         return previous.result to stale
     }
 

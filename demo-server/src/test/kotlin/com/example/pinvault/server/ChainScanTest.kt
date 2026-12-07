@@ -222,6 +222,68 @@ class ChainScanTest {
     }
 
     @Test
+    fun `a scan of one Config API carries its id and is not stale because another one has pins`() {
+        val site = Site()
+        val s = scanner(gate(mapOf("api.example.com:443" to site.chain)))
+        val pinned = config(HostPin("api.example.com", listOf(site.leafPin, site.caPin)))
+        val all = mapOf("default-tls" to pinned, "other" to pinned)
+
+        val one = s.scan(all.filterKeys { it == "default-tls" }, only = "default-tls")
+        assertEquals("default-tls", one.configApiId)
+        assertFalse(s.lastFor(all)!!.second, "the other Config API was not scanned: its pins say nothing about this result")
+        assertFalse(s.lastFor(all + ("other" to config(HostPin("api.example.com", listOf(site.leafPin, ownBackup)))))!!.second)
+        assertTrue(s.lastFor(all + ("default-tls" to config(HostPin("api.example.com", listOf(site.leafPin, ownBackup)))))!!.second)
+
+        // A scan of everything still goes stale when another Config API gets pins.
+        val everything = s.scan(mapOf("default-tls" to pinned))
+        assertNull(everything.configApiId)
+        assertTrue(s.lastFor(all)!!.second)
+    }
+
+    @Test
+    fun `a probe still running when the round's time runs out is cancelled`() {
+        val site = Site()
+        val started = java.util.concurrent.CountDownLatch(1)
+        val interrupted = java.util.concurrent.CountDownLatch(1)
+        val slow = LiveCertificateGate(LiveCertificateGate.Mode.OFF, timeoutMs = 10_000) { _, _, _, _ ->
+            started.countDown()
+            try {
+                Thread.sleep(30_000)
+            } catch (e: InterruptedException) {
+                interrupted.countDown()
+                throw e
+            }
+            site.chain
+        }
+        val result = scanner(slow, budgetMs = 300).scan(mapOf("default-tls" to config(HostPin("slow.example.com", listOf(site.leafPin, site.caPin)))))
+        assertFalse(result.complete)
+        assertEquals(ChainScanner.STATE_NOT_SCANNED, result.hosts.single().state)
+        assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS), "the probe outlived the round that started it")
+    }
+
+    @Test
+    fun `an entry that cannot be probed gets the gate's reason, wildcard or bad name`() {
+        val site = Site()
+        val pins = listOf(site.leafPin, site.caPin)
+        val gate = gate(emptyMap(), hostMap = mapOf("*.mapped.example.com" to "*.other.example.com"))
+        val result = scanner(gate).scan(mapOf("default-tls" to config(
+            HostPin("*.wild.example.com", pins), HostPin("*.mapped.example.com", pins), HostPin("bad name", pins)
+        )))
+        val byHost = result.hosts.associateBy { it.hostname }
+        for (name in listOf("*.wild.example.com", "*.mapped.example.com")) {
+            assertEquals(ChainScanner.STATE_WILDCARD, byHost.getValue(name).state, name)
+            assertEquals(LiveCertificateGate.WILDCARD_ERROR, byHost.getValue(name).error, name)
+        }
+        assertEquals(ChainScanner.STATE_UNREACHABLE, byHost.getValue("bad name").state)
+        // The live check says the same about each entry: one rule, in the gate.
+        gate.checkPins(listOf(HostPin("*.wild.example.com", pins), HostPin("bad name", pins))).checks.forEach { check ->
+            assertEquals(byHost.getValue(check.hostname).error, check.error, check.hostname)
+            assertNull(check.probed)
+        }
+    }
+
+    @Test
     fun `the route answers, keeps counts only in the audit log, and refuses a bad request`() {
         val site = TestPki.SwitchableTlsServer()
         val pki = Site()
@@ -252,6 +314,12 @@ class ChainScanTest {
 
                 assertEquals(400, h.call("POST", "/api/v1/pins/chain-scan", ALICE, """{"bootstrapUrl":"http://config.example.com"}""").status)
                 assertEquals(400, h.call("POST", "/api/v1/pins/chain-scan", ALICE, "not json").status)
+                // JSON, but not an object: refused, never read as "no body" (which would start a scan).
+                for (body in listOf("[]", "\"https://config.example.com\"", "5")) {
+                    val refused = h.call("POST", "/api/v1/pins/chain-scan", ALICE, body)
+                    assertEquals(400, refused.status, body)
+                    assertEquals("invalid_body", refused.json["reason"]!!.jsonPrimitive.content, body)
+                }
                 assertEquals(404, h.call("POST", "/api/v1/pins/chain-scan?configApiId=nope", ALICE, "").status)
             }
         }

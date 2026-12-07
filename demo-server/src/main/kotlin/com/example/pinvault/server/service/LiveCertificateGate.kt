@@ -106,6 +106,11 @@ class LiveCertificateGate(
         } catch (e: java.util.concurrent.TimeoutException) {
             future.cancel(true)
             throw java.io.IOException("no complete TLS handshake within ${timeoutMs * 2}ms")
+        } catch (e: InterruptedException) {
+            // The caller gave up (the chain scan's round ran out): the probe must not outlive it.
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw java.io.IOException("probe interrupted")
         } catch (e: java.util.concurrent.ExecutionException) {
             throw e.cause ?: e
         }
@@ -120,14 +125,24 @@ class LiveCertificateGate(
      * cannot be probed (an unmapped wildcard, a name a pin entry may not hold).
      */
     fun targetOf(pin: HostPin): ProbeTarget? {
-        val target = hostMap[pin.hostname] ?: pin.hostname
-        if (target.startsWith("*.") || HostPatternRules.error(pin.hostname) != null) return null
-        val (host, port) = splitHostPort(target)
+        if (unprobeable(pin) != null) return null
+        val (host, port) = splitHostPort(hostMap[pin.hostname] ?: pin.hostname)
         val sni = when {
             pin.hostname.startsWith("*.") -> host
             else -> splitHostPort(pin.hostname).first
         }.takeUnless(::isIpLiteral)
         return ProbeTarget(host, port, sni, operatorNamed = hostMap.containsKey(pin.hostname))
+    }
+
+    /**
+     * Why [pin]'s entry cannot be probed, or null: [WILDCARD_ERROR] for a
+     * wildcard with no real target, else what is wrong with the name.
+     */
+    fun unprobeable(pin: HostPin): String? {
+        if ((hostMap[pin.hostname] ?: pin.hostname).startsWith("*.")) return WILDCARD_ERROR
+        // The pinned name must be one a pin entry may hold: the dry run takes any
+        // text an admin sends, and it ends up as a connection target.
+        return HostPatternRules.error(pin.hostname)
     }
 
     /** Where a host is probed: see [targetOf]. [operatorNamed]: the target comes from `LIVE_CHECK_HOST_MAP`. */
@@ -142,20 +157,8 @@ class LiveCertificateGate(
      * needs).
      */
     fun probeHost(pin: HostPin, pool: java.util.concurrent.ExecutorService): Probe {
-        val mapped = hostMap[pin.hostname]
-        val target = mapped ?: pin.hostname
-        if (target.startsWith("*.")) {
-            return Probe(HostCheck(pin.hostname, null, false, emptyList(), false,
-                WILDCARD_ERROR), null)
-        }
-        // The pinned name must be one a pin entry may hold: the dry run takes any
-        // text an admin sends, and it ends up as a connection target.
-        HostPatternRules.error(pin.hostname)?.let { return Probe(HostCheck(pin.hostname, null, false, emptyList(), false, it), null) }
-        val (host, port) = splitHostPort(target)
-        val sni = when {
-            pin.hostname.startsWith("*.") -> host
-            else -> splitHostPort(pin.hostname).first
-        }.takeUnless(::isIpLiteral)
+        unprobeable(pin)?.let { return Probe(HostCheck(pin.hostname, null, false, emptyList(), false, it), null) }
+        val (host, port, sni, operatorNamed) = targetOf(pin)!!
         return try {
             // Resolved once and checked (no metadata or link-local address, private
             // ones only in a lab); the handshake goes to exactly that address. The
@@ -164,7 +167,7 @@ class LiveCertificateGate(
             // A LIVE_CHECK_HOST_MAP target is the operator's (environment only,
             // never a dashboard setting; an admin can pick an entry by its exact
             // name, not change where it goes): it may be loopback or private.
-            val connectTo = egress?.resolveChecked(host, operatorNamed = mapped != null)?.hostAddress ?: host
+            val connectTo = egress?.resolveChecked(host, operatorNamed = operatorNamed)?.hostAddress ?: host
             val chain = withDeadline(pool) { probe(connectTo, port, sni, timeoutMs) }
             Probe(HostCheck(pin.hostname, "$host:$port", true, chain.map { spkiPin(it) }, PinChain.satisfies(chain, pin.sha256)), chain)
         } catch (e: EgressRefusedException) {

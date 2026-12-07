@@ -47,13 +47,16 @@ fun Route.chainScanRoutes(
     post(CHAIN_SCAN_PATH) {
         val only = call.request.queryExact("configApiId")?.takeIf { it.isNotBlank() }
         val body = call.receiveLimitedBytes(16 * 1024) ?: return@post
+        val invalidBody = mapOf("error" to "Body must be {\"bootstrapUrl\": \"https://…\"} or empty", "reason" to "invalid_body")
         val bootstrapUrl = if (body.isEmpty()) null else try {
-            (Json.parseToJsonElement(body.decodeToString()) as? JsonObject)?.get("bootstrapUrl")?.let { value ->
+            val json = Json.parseToJsonElement(body.decodeToString()) as? JsonObject
+                ?: return@post call.respond(HttpStatusCode.BadRequest, invalidBody)
+            json["bootstrapUrl"]?.let { value ->
                 (value as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
                     ?: return@post call.respond(HttpStatusCode.BadRequest, mapOf("error" to "bootstrapUrl must be an https:// URL", "reason" to "invalid_field"))
             }
         } catch (e: Exception) {
-            return@post call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Body must be {\"bootstrapUrl\": \"https://…\"} or empty", "reason" to "invalid_body"))
+            return@post call.respond(HttpStatusCode.BadRequest, invalidBody)
         }
         if (bootstrapUrl != null && !bootstrapUrl.startsWith("https://", ignoreCase = true)) {
             return@post call.respond(HttpStatusCode.BadRequest, mapOf("error" to "bootstrapUrl must be an https:// URL", "reason" to "invalid_field"))
@@ -64,7 +67,7 @@ fun Route.chainScanRoutes(
             return@post call.respond(HttpStatusCode.NotFound, mapOf("error" to "No pins in Config API '$only'", "reason" to "unknown_config_api"))
         }
         val result = try {
-            withContext(Dispatchers.IO) { scanner.scan(selected, bootstrapUrl, bootstrapPins()) }
+            withContext(Dispatchers.IO) { scanner.scan(selected, bootstrapUrl, bootstrapPins(), only) }
         } catch (e: ChainScanner.Busy) {
             call.response.header(HttpHeaders.RetryAfter, e.retryAfterSeconds.toString())
             val status = if (e.reason == "scan_running") HttpStatusCode.Conflict else HttpStatusCode.TooManyRequests
@@ -73,7 +76,7 @@ fun Route.chainScanRoutes(
         val s = result.summary
         audit?.record(
             "pins_chain_scan",
-            "Chain scan: ${s.hosts} checked, ${s.notMatching} not matching, ${s.notChecked} not checked, " +
+            "Chain scan: ${s.hosts} hosts, ${s.matched} matching, ${s.notMatching} not matching, ${s.notChecked} not checked, " +
                 "${s.p256Ca} with a public P-256 CA, ${s.issuerBackupP256} with such a CA's pin",
             configApiId = only ?: "",
             // Counts only: host names, resolved addresses and mapped targets stay in the answer.

@@ -25,6 +25,8 @@ class DeviceOnlyRoutesTest {
             get("/api/v1/certificate-config/history/{host}") { call.respondText("history") }
             post("/api/v1/hosts/{host}/fetch-from-url") { call.respondText("fetched") }
             get("/api/v1/vault/distributions") { call.respondText("inventory") }
+            post("/api/v1/pins/chain-scan") { call.respondText("scanned") }
+            get("/api/v1/pins/chain-scan") { call.respondText("scanned") }
             get("/health") { call.respondText("ok") }
         }
     }
@@ -45,7 +47,10 @@ class DeviceOnlyRoutesTest {
             HttpMethod.Put to "/api/v1/certificate-config",
             HttpMethod.Get to "/api/v1/certificate-config/history/api.example.com",
             HttpMethod.Post to "/api/v1/hosts/api.example.com/fetch-from-url",
-            HttpMethod.Get to "/api/v1/vault/distributions"
+            HttpMethod.Get to "/api/v1/vault/distributions",
+            // The chain scan connects out to every pinned host: management only.
+            HttpMethod.Post to "/api/v1/pins/chain-scan",
+            HttpMethod.Get to "/api/v1/pins/chain-scan"
         )) {
             for (key in listOf(null, "a-valid-looking-admin-key")) {
                 val response = client.request(path) {
@@ -55,7 +60,7 @@ class DeviceOnlyRoutesTest {
                 assertEquals(HttpStatusCode.Forbidden, response.status, "$method $path key=$key")
                 val body = response.bodyAsText()
                 assertTrue(body.contains("admin_routes_disabled"), body)
-                assertFalse(body.contains("written") || body.contains("history") || body.contains("fetched") || body.contains("inventory"))
+                assertFalse(body.contains("written") || body.contains("history") || body.contains("fetched") || body.contains("inventory") || body.contains("scanned"))
             }
         }
     }
