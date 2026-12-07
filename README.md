@@ -409,6 +409,11 @@ singleton is fine. From
 [`ReadyLibraries.kt`](demo-app/src/main/kotlin/com/example/pinvault/demo/networklibraries/ReadyLibraries.kt):
 
 ```kotlin
+// 1. Start PinVault first, once (e.g. in Application.onCreate; config: see the quick start above)
+if (PinVault.init(context, config) !is InitResult.Ready) return   // fail closed
+
+// 2. Only then build the libraries: getClient() throws before init
+
 // Retrofit
 Retrofit.Builder().baseUrl(baseUrl).client(PinVault.getClient())
     .addConverterFactory(ScalarsConverterFactory.create()).build()
@@ -452,7 +457,10 @@ requests. Alamofire and Kingfisher open their own `URLSession`; copy
 hand every handshake to `PinVault.shared.evaluateServerTrust(_:host:port:)`.
 
 ```swift
-// After `await PinVault.shared.start(config:)` returned `.ready`.
+// 1. Start PinVault first (config: see the quick start above)
+guard case .ready = await PinVault.shared.start(config: config) else { return }   // fail closed
+
+// 2. Then build the sessions
 
 // Alamofire: PinVaultAlamofire.swift
 let session = PinVaultAlamofire.makeSession()
@@ -478,7 +486,11 @@ No glue code: RN's own networking is pinned by the plugin's native hooks, so
 work as they are.
 
 ```tsx
-// After PinVault.start returned { type: 'ready' }.
+// 1. Start PinVault first (options: see the quick start above)
+const result = await PinVault.start(options);
+if (result.type !== 'ready') return;               // fail closed
+
+// 2. Then use RN's own networking as usual
 const me = await fetch('https://api.example.com/v1/me').then(r => r.json());
 const user = await axios.get('https://api.example.com/v1/me');
 <Image source={{ uri: 'https://cdn.example.com/avatar.png' }} />
@@ -501,7 +513,11 @@ adapter; copy the file you need from
 [`example/lib/network_libraries`](pinvault_flutter/example/lib/network_libraries):
 
 ```dart
-// After PinVault.start returned InitResultReady.
+// 1. Start PinVault first (config: see the quick start above)
+final result = await PinVault.start(config);
+if (result is! InitResultReady) return;            // fail closed
+
+// 2. Then build the clients
 
 // Dio: pinvault_dio_adapter.dart
 final dio = Dio()..httpClientAdapter = PinVaultDioAdapter();
