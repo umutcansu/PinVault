@@ -56,17 +56,26 @@ function createChain(label, names, caCurve = 'P-256', { leafKeyFrom } = {}) {
   return { dir, caPem, leafPem, leafKey: read('leaf.key'), caPin: pinOf(caPem), leafPin: pinOf(leafPem) };
 }
 
-/** [chain]'i yaprak + otorite olarak sunan bir https sunucusu açar (tüm arayüzlerde, boş port). */
-async function serve(chain) {
+/**
+ * [chain]'i yaprak + otorite olarak sunan bir https sunucusu açar (tüm
+ * arayüzlerde; [port] verilmezse boş bir port).
+ */
+async function serve(chain, { port = 0 } = {}) {
   const server = https.createServer({ key: chain.leafKey, cert: chain.leafPem + chain.caPem }, (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('ok');
   });
-  await new Promise((resolve) => server.listen(0, '0.0.0.0', resolve));
+  await new Promise((resolve) => server.listen(port, '0.0.0.0', resolve));
   return {
     port: server.address().port,
-    /** Aynı portta başka bir zincir sunar (yeni bağlantılardan itibaren). */
-    use: (next) => server.setSecureContext({ key: next.leafKey, cert: next.leafPem + next.caPem }),
+    /**
+     * Aynı portta başka bir zincir sunar. Açık (boşta) bağlantılar kapatılır:
+     * istemci eski el sıkışmanın bağlantısını yeniden kullanmasın.
+     */
+    use: (next) => {
+      server.setSecureContext({ key: next.leafKey, cert: next.leafPem + next.caPem });
+      server.closeIdleConnections?.();
+    },
     close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }),
   };
 }

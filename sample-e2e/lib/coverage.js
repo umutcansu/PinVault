@@ -76,6 +76,7 @@ const FEATURES = [
   { id: 'E-docker', group: 'E', feature: 'docker compose down/up: pin, vault, sertifika ve anahtarlar kalıyor; Config API\'ler ve mock host\'lar kendiliğinden başlıyor', scenarios: ['E08'] },
   { id: 'E-keystore-parolasi', group: 'E', feature: 'KEYSTORE_PASSWORD: sunucunun keystore dosyaları (JKS) bu parolayla yazılıyor, varsayılan "changeit" parolasıyla açılmıyor (keytool çıktısı)', scenarios: ['E08'] },
   { id: 'E-pin-kapsami', group: 'E', feature: 'wantPinsFor + cihaz bazlı host izin listesi: liste boşken hiç pin gelmiyor (şüphede bağlantıya izin vermez), izin verilince yalnızca o host\'un pin\'leri', scenarios: ['E09'] },
+  { id: 'E-p256-otorite-cihaz', group: 'E', feature: 'Chrome\'un P-256 otorite kararı cihazda: URL\'den eklenmiş gibi pinlenen (yaprak + otorite) site otoritesini değiştirip anahtarını koruyunca telefon bağlanmaya devam ediyor, zincir kontrolü "zincirde görülmeyen 1 pin" diyor; anahtar da değişince telefon reddediyor, kontrol "eşleşmiyor"; yeni pin\'ler panelden yayınlanınca telefon config\'i alıp bağlanıyor, kontrol yeniden "eşleşiyor"', scenarios: ['E21'] },
   // ── A (pin yönetimi ve imzalı config) ─────────────────────────────────
   { id: 'A-telemetri', group: 'A', feature: 'Bağlantı olayları ve sunucuya giden cihaz raporları (telemetri): Bağlı Cihazlar, Bağlantı Geçmişi', scenarios: ['01'] },
   { id: 'A-rotasyon', group: 'A', feature: 'Uzaktan pin config: yedek pin ekleme/çıkarma, host başına sürüm, applyTo istemcisi yeniden kurulmadan yeni pin\'leri kullanıyor, updateNow', scenarios: ['02'] },
