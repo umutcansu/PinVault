@@ -177,8 +177,8 @@ pinned session. They can hand each TLS handshake to
 `PinVault.shared.evaluateServerTrust(_:host:port:)`, the trust decision of
 `session()`. The glue code is in
 [`sample-client-ios/NetworkLibraries`](../sample-client-ios/NetworkLibraries): copy
-the file you need into your app. PinVault itself does not depend on either
-library.
+the file you need and `PinVaultRecoveryGate.swift` into your app. PinVault
+itself does not depend on either library.
 
 ```swift
 // After `await PinVault.shared.start(config:)` returned `.ready`.
@@ -194,7 +194,10 @@ pinning.install()          // KingfisherManager.shared: KFImage, imageView.kf.se
 
 Both judge every handshake with the live config's pins, fail closed before
 `start`, and on a refused handshake fetch the config once and retry when it
-changed (the server's certificate changed). They are tested against the
+changed (the server's certificate changed). A refused handshake is something
+anyone on the network path can cause, so `PinVaultRecoveryGate` bounds those
+fetches: 6 per 5 minutes in all, none for a host after 3 that brought nothing
+new until 5 minutes have passed, and requests refused together share one. They are tested against the
 demo-server on the simulator: the right pin passes, a wrong pin is refused,
 and after the server gives the host a new certificate the next request
 recovers.

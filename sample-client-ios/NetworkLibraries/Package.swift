@@ -25,13 +25,20 @@ let package = Package(
         .package(url: "https://github.com/onevcat/Kingfisher.git", from: "8.0.0"),
     ],
     targets: [
+        // The budget of both files' recovery; copied into an app together with either.
+        .target(
+            name: "PinVaultRecoveryGate",
+            dependencies: [.product(name: "PinVault", package: "PinVault")]
+        ),
         .target(
             name: "PinVaultAlamofire",
-            dependencies: [.product(name: "PinVault", package: "PinVault"), "Alamofire"]
+            dependencies: [.product(name: "PinVault", package: "PinVault"), "PinVaultRecoveryGate", "Alamofire"]
         ),
         .target(
             name: "PinVaultKingfisher",
-            dependencies: [.product(name: "PinVault", package: "PinVault"), "Kingfisher"]
+            dependencies: [.product(name: "PinVault", package: "PinVault"), "PinVaultRecoveryGate", "Kingfisher"]
         ),
+        // `swift test` on the Mac: the gate's rules with a fetch and a clock of the test's own.
+        .testTarget(name: "PinVaultRecoveryGateTests", dependencies: ["PinVaultRecoveryGate"]),
     ]
 )

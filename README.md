@@ -452,7 +452,8 @@ specs and the cross-origin redirect guard. Set your cookie jar before
 
 Use `PinVault.shared.session()` (or `applyTo(configuration)`) for your own
 requests. Alamofire and Kingfisher open their own `URLSession`; copy
-`PinVaultAlamofire.swift` / `PinVaultKingfisher.swift` from
+`PinVaultAlamofire.swift` / `PinVaultKingfisher.swift` and
+`PinVaultRecoveryGate.swift` from
 [`sample-client-ios/NetworkLibraries`](sample-client-ios/NetworkLibraries): they
 hand every handshake to `PinVault.shared.evaluateServerTrust(_:host:port:)`.
 
@@ -493,8 +494,10 @@ if (result.type !== 'ready') return;               // fail closed
 // 2. Then use RN's own networking as usual
 const me = await fetch('https://api.example.com/v1/me').then(r => r.json());
 const user = await axios.get('https://api.example.com/v1/me');
-<Image source={{ uri: 'https://cdn.example.com/avatar.png' }} />
 const ws = new WebSocket('wss://api.example.com/live');
+
+// and in a component
+<Image source={{ uri: 'https://cdn.example.com/avatar.png' }} />
 ```
 
 `react-native-fast-image` and `expo-image` are pinned on Android only (on iOS

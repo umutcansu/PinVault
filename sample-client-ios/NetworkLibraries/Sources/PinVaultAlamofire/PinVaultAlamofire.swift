@@ -1,5 +1,6 @@
-// Alamofire over PinVault's trust decision. Copy this file into your app (it
-// is the code the README shows); PinVault itself does not depend on Alamofire.
+// Alamofire over PinVault's trust decision. Copy this file and
+// PinVaultRecoveryGate.swift into your app (it is the code the README shows);
+// PinVault itself does not depend on Alamofire.
 //
 //   // after `await PinVault.shared.start(config:)` returned `.ready`
 //   let session = PinVaultAlamofire.makeSession()
@@ -8,7 +9,8 @@
 // What it gives: the live config's pins, the leaf's validity, `requireCaTrust`
 // and the hostname check on every TLS handshake (`evaluateServerTrust`), fail
 // closed before `start`, and one retry after a config refresh when a handshake
-// is refused (a pin change on the server).
+// is refused (a pin change on the server). The refreshes are bounded by
+// PinVaultRecoveryGate (6 per 5 minutes, 3 fruitless ones per host).
 //
 // What it does not give — use `PinVault.shared.session()` for those hosts:
 // - no client certificate (mTLS hosts fail);
@@ -27,6 +29,9 @@
 import Alamofire
 import Foundation
 import PinVault
+#if canImport(PinVaultRecoveryGate)
+import PinVaultRecoveryGate   // this repo's package; in your app the file is in your own module
+#endif
 
 public enum PinVaultAlamofire {
     /// A Session whose every TLS handshake is judged by PinVault, with the
@@ -65,12 +70,18 @@ public struct PinVaultTrustEvaluator: ServerTrustEvaluating {
 
     public func evaluate(_ trust: SecTrust, forHost host: String) throws {
         // Throws PinVaultError: not started, no pins for the host, pins refuse the chain.
-        try PinVault.shared.evaluateServerTrust(trust, host: host, port: port)
+        do {
+            try PinVault.shared.evaluateServerTrust(trust, host: host, port: port)
+        } catch {
+            PinVaultRecoveryGate.shared.noteRefusal(host: host)
+            throw error
+        }
     }
 }
 
 /// A request refused at the handshake fetches the config once and, when it
-/// changed, is sent again on a new connection judged by the new pins.
+/// changed, is sent again on a new connection judged by the new pins. How
+/// often a refusal may fetch is PinVaultRecoveryGate's decision.
 public final class PinVaultRecoveryRetrier: RequestInterceptor {
     public init() {}
 
@@ -80,15 +91,14 @@ public final class PinVaultRecoveryRetrier: RequestInterceptor {
         dueTo error: any Error,
         completion: @escaping @Sendable (RetryResult) -> Void
     ) {
-        guard request.retryCount == 0, error.asAFError?.isServerTrustEvaluationError == true else {
+        // The host whose handshake was refused: after a redirect, the task's current request.
+        let url = request.task?.currentRequest?.url ?? request.request?.url
+        guard request.retryCount == 0, error.asAFError?.isServerTrustEvaluationError == true,
+              let host = url?.host else {
             return completion(.doNotRetry)
         }
         Task {
-            if case .updated = await PinVault.shared.updateNow() {
-                completion(.retry)
-            } else {
-                completion(.doNotRetry)
-            }
+            completion(await PinVaultRecoveryGate.shared.recover(host: host) ? .retry : .doNotRetry)
         }
     }
 }

@@ -28,7 +28,9 @@ axios (`XMLHttpRequest` üstünden), `<Image>` (`Image.prefetch`) ve `WebSocket`
 hedefe (`target.host` / `target.port`), sonra pin listesinde olmayan sunucuya
 (`target.unpinnedHost` / `target.unpinnedPort`, varsayılan `www.example.org`) bağlanır.
 Pinli hedef bağlanmalı, öteki reddedilmeli; sonuç `Ağ kütüphaneleri: 4/4 geçti` satırıyla
-başlar. Eklenti README'sindeki "Which networking libraries are pinned" tablosunun
+başlar. `fetch` ve axios hatayı genel bir metinle verir; pinsiz sunucunun gerçekten reddedildiği
+(ulaşılamadığı değil), yollardan en az biri TLS reddini adıyla söylediğinde kabul edilir.
+Hiçbiri söylemezse satırlar "ret mi, ağ hatası mı belli değil" der ve geçmiş sayılmaz. Eklenti README'sindeki "Which networking libraries are pinned" tablosunun
 dayanağı bu kart.
 
 ## Host değerleri

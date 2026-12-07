@@ -10,11 +10,19 @@ kopyalar:
   `RequestInterceptor`.
 - `Sources/PinVaultKingfisher/PinVaultKingfisher.swift`: Kingfisher'ın
   indiricisi için aynı karar ve aynı tek tekrar.
+- `Sources/PinVaultRecoveryGate/PinVaultRecoveryGate.swift`: ikisiyle birlikte
+  kopyalanır. Reddedilen el sıkışmaların yapılandırma sunucusuna kaç istek
+  attırabileceğini sınırlar (5 dakikada toplam 6; yeni bir şey getirmeyen 3
+  denemeden sonra o sunucu için hiç; birlikte reddedilen istekler tek isteği
+  paylaşır). Güven kararı vermez: tekrarlanan istek yine pinlerle denetlenir.
 
 Kullanım ve sınırlar (istemci sertifikası yok, açık bağlantılar yeniden
 denetlenmez, Alamofire port vermez): [pinvault-ios/README.md](../../pinvault-ios/README.md#which-networking-libraries-are-pinned).
 
 ## Testler
+
+`Tests/PinVaultRecoveryGateTests` sınır kurallarını sunucusuz ve simülatörsüz
+dener: bu klasörde `swift test`.
 
 `Tests/NetworkLibrariesTests` demo-server'a karşı simülatörde çalışır: pinli
 port yanıt verir, öbür portun sertifikası reddedilir, sunucu host'a yeni
