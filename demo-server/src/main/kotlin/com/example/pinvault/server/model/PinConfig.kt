@@ -179,7 +179,11 @@ data class HostActionResponse(
     val version: Int = 0,
     /** Pins read from a URL: the chain is publicly trusted / names the URL's host (information only; null otherwise). */
     val publiclyTrusted: Boolean? = null,
-    val hostnameMatches: Boolean? = null
+    val hostnameMatches: Boolean? = null,
+    /** Pins read from a URL: warning codes about P-256 CA keys (see `KeyWarnings`; information only; null otherwise). */
+    val keyWarnings: List<String>? = null,
+    /** The served P-256 CA certificates those warnings are about (subjects). */
+    val p256Cas: List<String>? = null
 )
 
 @Serializable

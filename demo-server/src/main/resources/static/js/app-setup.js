@@ -839,6 +839,23 @@ function setupCodeSwift() {
 
 Object.assign(i18n.tr, {
   setupStepCerts: '2 · Sertifikalar',
+  chainScanTitle: 'Zincir kontrolü (bu sunucudan görülen)',
+  chainScanHint: 'Pinlenen her host\'a bir kez bağlanır ve kayıtlı pin\'leri sunduğu zincirle cihazın kuralına göre karşılaştırır. Kendiliğinden çalışmaz, yalnız düğmeye basınca çalışır. Bir CDN başka bir yerde başka zincir sunabilir; sonuç bu sunucunun gördüğüdür.',
+  chainScanRun: 'Hepsini şimdi kontrol et', chainScanRunning: 'Kontrol ediliyor…',
+  chainScanBootstrapLabel: 'Uygulamaların Config API\'ye bağlandığı adres (isteğe bağlı)',
+  chainScanBootstrapHint: 'Verilirse uygulamalara gömülü pin\'ler de bu adresteki zincirle karşılaştırılır. Örn: https://config.example.com',
+  chainScanNever: 'Henüz kontrol edilmedi.',
+  chainScanStale: 'Son kontrolden sonra pin\'ler değişti; sonuç eski olabilir.',
+  chainScanAt: 'Son kontrol: {0}',
+  chainScanSummary: '{0} host · {1} eşleşiyor · {2} eşleşmiyor · {3} kontrol edilemedi',
+  chainScanIncomplete: 'Süre doldu; bazı host\'lar kontrol edilmedi.',
+  chainScanState_matched: 'Eşleşiyor', chainScanState_not_matching: 'Eşleşmiyor: cihazlar bu host\'a bağlanamaz',
+  chainScanState_unreachable: 'Ulaşılamadı', chainScanState_refused: 'Bu sunucunun o adrese bağlanmasına izin yok',
+  chainScanState_wildcard: 'Joker host: LIVE_CHECK_HOST_MAP ile bağlanılacak bir adres verin', chainScanState_not_scanned: 'Süre doldu, kontrol edilmedi',
+  chainScanBy_leaf: 'Sitenin kendi sertifikasının pin\'iyle eşleşti.', chainScanBy_issuer: 'Otoritenin pin\'iyle eşleşti.',
+  chainScanNotServed: 'Zincirde görülmeyen {0} pin var. Bu sizin elinizde tuttuğunuz bir yedek anahtar değilse, host bir sonraki yenilemede kopabilir.',
+  chainScanBootstrapRow: 'Config API (uygulamalara gömülü pin\'ler)',
+  chainScanBusy_scan_running: 'Bir kontrol zaten çalışıyor.', chainScanBusy_scan_cooldown: 'Az önce kontrol edildi; birkaç saniye sonra tekrar deneyin.',
   setupCertsIntro: 'Üretime geçmeden karar verilecek sertifikalar bir arada. Her satırın yanındaki düğme ilgili sayfaya götürür; sihirbazın kendisi sertifika değiştirmez.',
   setupCertsConfigApi: 'Config API\'nin kendi sertifikası (uygulamadaki ilk pin\'ler)',
   setupCertsConfigApiHint: 'Uygulama bu sertifikanın iki pin\'ini içine gömer. Sunucunun kendi ürettiği (self-signed) sertifika pin\'li olduğu için üretimde de geçerlidir; kendi sertifikanızı yüklemek de mümkündür. Sertifika değişirse uygulama güncellemesi gerekir, yedek anahtara geçiş gerekmez.',
@@ -875,6 +892,23 @@ Object.assign(i18n.tr, {
 });
 
 Object.assign(i18n.en, {
+  chainScanTitle: 'Chain check (as seen from this server)',
+  chainScanHint: 'Connects to every pinned host once and compares its stored pins with the chain it serves, by the device\'s rule. It never runs by itself, only when you press the button. A CDN may serve another chain elsewhere; this is what this server sees.',
+  chainScanRun: 'Check every host now', chainScanRunning: 'Checking…',
+  chainScanBootstrapLabel: 'The address apps reach the Config API at (optional)',
+  chainScanBootstrapHint: 'When given, the pins compiled into apps are compared with the chain at this address too. E.g. https://config.example.com',
+  chainScanNever: 'Not checked yet.',
+  chainScanStale: 'Pins changed since the last check; the result may be out of date.',
+  chainScanAt: 'Last check: {0}',
+  chainScanSummary: '{0} hosts · {1} matching · {2} not matching · {3} not checked',
+  chainScanIncomplete: 'Time ran out; some hosts were not checked.',
+  chainScanState_matched: 'Matching', chainScanState_not_matching: 'Not matching: devices cannot connect to this host',
+  chainScanState_unreachable: 'Not reachable', chainScanState_refused: 'This server may not connect to that address',
+  chainScanState_wildcard: 'Wildcard host: give an address to connect to with LIVE_CHECK_HOST_MAP', chainScanState_not_scanned: 'Time ran out, not checked',
+  chainScanBy_leaf: 'Matched by the pin of the site\'s own certificate.', chainScanBy_issuer: 'Matched by the authority\'s pin.',
+  chainScanNotServed: '{0} pin(s) not seen in the chain. Unless that is a backup key you hold, the host may break at its next renewal.',
+  chainScanBootstrapRow: 'Config API (pins compiled into apps)',
+  chainScanBusy_scan_running: 'A check is already running.', chainScanBusy_scan_cooldown: 'Checked a moment ago; try again in a few seconds.',
   setupStepCerts: '2 · Certificates',
   setupCertsIntro: 'Every certificate to decide on before production, in one place. The button next to a row opens the page where it changes; the wizard itself changes no certificate.',
   setupCertsConfigApi: 'The Config API\'s own certificate (the app\'s first pins)',
@@ -917,6 +951,9 @@ async function loadSetupCerts() {
   const res = await apiFetch('/api/v1/setup/certificates', { quiet: true });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   setupCerts = await res.json();
+  // The last chain scan (kept in the server's memory; "never" after a restart).
+  const scan = await apiFetch('/api/v1/pins/chain-scan', { quiet: true }).catch(() => null);
+  setupChainScan = scan && scan.ok ? await scan.json() : { scanned: false };
 }
 
 function setupCertRow(c) {
@@ -1045,12 +1082,84 @@ function setupCertsStep() {
       ${configApiCard}
       ${mtlsCard}
       ${hostsCard}
+      ${setupChainScanCard()}
       ${vaultCard}
       <div class="form-actions">
         <button class="btn btn-secondary" data-action="setSetupStep" data-arg0="server">${t('setupBack')}</button>
         <button class="btn btn-primary" data-action="setSetupStep" data-arg0="app">${t('setupNext')}</button>
       </div>
     </div>`;
+}
+
+// ── Chain scan ("check every pinned host now", POST /api/v1/pins/chain-scan) ──
+// Started by the operator only. Rows say which kind of pin carries a host and
+// count the stored pins the host does not serve without judging them: a
+// declared backup key is never served, a dead CA pin is not either.
+let setupChainScan = null;
+let setupChainScanBusy = false;
+/** What was typed into the address field (kept across the redraws the scan causes). */
+let setupChainScanUrl = '';
+
+function setupChainScanCard() {
+  const s = setupChainScan;
+  const r = s && s.scanned ? s.result : null;
+  const locale = lang === 'tr' ? 'tr-TR' : 'en-US';
+  const rowFor = (h, label) => {
+    const level = h.state === 'not_matching' ? 'fail'
+      : (h.state === 'matched' && !(h.keyWarnings || []).length && !h.pinsNotServed) ? 'ok' : 'warn';
+    const notes = [];
+    if (h.matchedBy) notes.push(t('chainScanBy_' + h.matchedBy));
+    if (h.pinsNotServed) notes.push(t('chainScanNotServed', h.pinsNotServed));
+    notes.push(...fetchWarningTexts({ keyWarnings: h.keyWarnings, p256Cas: h.p256Cas }));
+    if (h.error && h.state !== 'matched') notes.push(h.error);
+    return `<tr data-chain-scan-host="${esc(h.hostname)}" data-chain-scan-state="${esc(h.state)}">
+        <td>${setupLevelBadge(level)}</td>
+        <td><b>${esc(label || h.hostname)}</b><div class="muted small">${esc(h.configApiId || '')}${(h.chainKeys || []).length ? ' · ' + esc(h.chainKeys.join(' ← ')) : ''}</div></td>
+        <td class="small"><div>${esc(t('chainScanState_' + h.state))}</div>${notes.map(n => `<div class="muted">${esc(n)}</div>`).join('')}</td>
+      </tr>`;
+  };
+  const rows = r ? [...(r.bootstrap ? [rowFor(r.bootstrap, t('chainScanBootstrapRow'))] : []), ...r.hosts.map(h => rowFor(h))].join('') : '';
+  const sum = r?.summary;
+  return `
+    <div class="card" id="setup-chain-scan">
+      <div class="card-head"><div class="card-title">${t('chainScanTitle')}</div></div>
+      <div class="card-hint">${esc(t('chainScanHint'))}</div>
+      <div class="form-group">
+        <label for="chain-scan-bootstrap-url">${t('chainScanBootstrapLabel')}</label>
+        <input id="chain-scan-bootstrap-url" class="form-input mono" placeholder="https://config.example.com" value="${esc(setupChainScanUrl)}">
+        <div class="form-hint">${esc(t('chainScanBootstrapHint'))}</div>
+      </div>
+      <div class="form-actions" style="justify-content:flex-start">
+        <button class="btn btn-primary" id="chain-scan-run" data-action="runChainScan" ${setupChainScanBusy ? 'disabled' : ''}>${t(setupChainScanBusy ? 'chainScanRunning' : 'chainScanRun')}</button>
+      </div>
+      ${!r ? `<div class="muted" id="chain-scan-never">${esc(t('chainScanNever'))}</div>` : `
+        <div class="muted small" id="chain-scan-summary">${esc(t('chainScanAt', new Date(r.finishedAt).toLocaleString(locale)))} · ${esc(t('chainScanSummary', sum.hosts, sum.matched, sum.notMatching, sum.notChecked))}</div>
+        ${s.stale ? `<div class="notice notice-warn" id="chain-scan-stale">${esc(t('chainScanStale'))}</div>` : ''}
+        ${r.complete ? '' : `<div class="notice notice-warn">${esc(t('chainScanIncomplete'))}</div>`}
+        ${rows ? `<table class="data-table"><thead><tr><th></th><th>${t('hostname')}</th><th>${t('setupCertsColNow')}</th></tr></thead><tbody>${rows}</tbody></table>` : ''}`}
+    </div>`;
+}
+
+async function runChainScan() {
+  if (setupChainScanBusy) return;
+  const url = (document.getElementById('chain-scan-bootstrap-url')?.value || '').trim();
+  setupChainScanUrl = url;
+  setupChainScanBusy = true;
+  drawSetup();
+  try {
+    const res = await apiFetch('/api/v1/pins/chain-scan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: url ? JSON.stringify({ bootstrapUrl: url }) : ''
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) setupChainScan = { scanned: true, stale: false, result: data };
+    else toast(i18n[lang]?.['chainScanBusy_' + data.reason] ? t('chainScanBusy_' + data.reason) : reasonError(data), 'error');
+  } catch (e) {
+    toast(t('error'), 'error');
+  } finally {
+    setupChainScanBusy = false;
+    drawSetup();
+  }
 }
 
 // Where the rows send the operator. Each opens the panel page the change is made on.

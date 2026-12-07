@@ -70,7 +70,9 @@ class LiveCertificateGate(
         /** SPKI pins of every certificate in the served chain, leaf first. */
         val livePins: List<String>,
         val matched: Boolean,
-        val error: String? = null
+        val error: String? = null,
+        /** The egress filter refused the target (as opposed to a host that did not answer). */
+        val refused: Boolean = false
     )
 
     @Serializable
@@ -97,8 +99,8 @@ class LiveCertificateGate(
         return Result(mode.name.lowercase(), checks.all { it.matched }, checks)
     }
 
-    private fun <T> withDeadline(block: () -> T): T {
-        val future = probePool.submit<T> { block() }
+    private fun <T> withDeadline(pool: java.util.concurrent.ExecutorService, block: () -> T): T {
+        val future = pool.submit<T> { block() }
         return try {
             future.get(timeoutMs * 2L, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {
@@ -109,16 +111,46 @@ class LiveCertificateGate(
         }
     }
 
-    private fun checkHost(pin: HostPin): HostCheck {
+    private fun checkHost(pin: HostPin): HostCheck = probeHost(pin, probePool).check
+
+    /**
+     * Where [pin]'s host is probed: the target (mapped or the name itself),
+     * port and SNI. Two pinned names with the same target give the same
+     * chain only when their SNI is the same too. Null for an entry that
+     * cannot be probed (an unmapped wildcard, a name a pin entry may not hold).
+     */
+    fun targetOf(pin: HostPin): ProbeTarget? {
+        val target = hostMap[pin.hostname] ?: pin.hostname
+        if (target.startsWith("*.") || HostPatternRules.error(pin.hostname) != null) return null
+        val (host, port) = splitHostPort(target)
+        val sni = when {
+            pin.hostname.startsWith("*.") -> host
+            else -> splitHostPort(pin.hostname).first
+        }.takeUnless(::isIpLiteral)
+        return ProbeTarget(host, port, sni, operatorNamed = hostMap.containsKey(pin.hostname))
+    }
+
+    /** Where a host is probed: see [targetOf]. [operatorNamed]: the target comes from `LIVE_CHECK_HOST_MAP`. */
+    data class ProbeTarget(val host: String, val port: Int, val sni: String?, val operatorNamed: Boolean)
+
+    /** A probe's result with the chain it read (null when nothing was read). */
+    class Probe(val check: HostCheck, val chain: List<X509Certificate>?)
+
+    /**
+     * [checkHost] with the served chain, on [pool] (the chain scan brings its
+     * own bounded pool so that it never takes the threads the pin-write gate
+     * needs).
+     */
+    fun probeHost(pin: HostPin, pool: java.util.concurrent.ExecutorService): Probe {
         val mapped = hostMap[pin.hostname]
         val target = mapped ?: pin.hostname
         if (target.startsWith("*.")) {
-            return HostCheck(pin.hostname, null, false, emptyList(), false,
-                "wildcard entry — map it to a real host with LIVE_CHECK_HOST_MAP")
+            return Probe(HostCheck(pin.hostname, null, false, emptyList(), false,
+                WILDCARD_ERROR), null)
         }
         // The pinned name must be one a pin entry may hold: the dry run takes any
         // text an admin sends, and it ends up as a connection target.
-        HostPatternRules.error(pin.hostname)?.let { return HostCheck(pin.hostname, null, false, emptyList(), false, it) }
+        HostPatternRules.error(pin.hostname)?.let { return Probe(HostCheck(pin.hostname, null, false, emptyList(), false, it), null) }
         val (host, port) = splitHostPort(target)
         val sni = when {
             pin.hostname.startsWith("*.") -> host
@@ -133,16 +165,18 @@ class LiveCertificateGate(
             // never a dashboard setting; an admin can pick an entry by its exact
             // name, not change where it goes): it may be loopback or private.
             val connectTo = egress?.resolveChecked(host, operatorNamed = mapped != null)?.hostAddress ?: host
-            val chain = withDeadline { probe(connectTo, port, sni, timeoutMs) }
-            HostCheck(pin.hostname, "$host:$port", true, chain.map { spkiPin(it) }, PinChain.satisfies(chain, pin.sha256))
+            val chain = withDeadline(pool) { probe(connectTo, port, sni, timeoutMs) }
+            Probe(HostCheck(pin.hostname, "$host:$port", true, chain.map { spkiPin(it) }, PinChain.satisfies(chain, pin.sha256)), chain)
         } catch (e: EgressRefusedException) {
-            HostCheck(pin.hostname, "$host:$port", false, emptyList(), false, e.message ?: "target not allowed")
+            Probe(HostCheck(pin.hostname, "$host:$port", false, emptyList(), false, e.message ?: "target not allowed", refused = !e.unresolved), null)
         } catch (e: Exception) {
-            HostCheck(pin.hostname, "$host:$port", false, emptyList(), false, e.message ?: e.javaClass.simpleName)
+            Probe(HostCheck(pin.hostname, "$host:$port", false, emptyList(), false, e.message ?: e.javaClass.simpleName), null)
         }
     }
 
     companion object {
+        const val WILDCARD_ERROR = "wildcard entry — map it to a real host with LIVE_CHECK_HOST_MAP"
+
         fun fromEnv(env: Map<String, String> = com.example.pinvault.server.service.ServerEnv.all()) = LiveCertificateGate(
             mode = modeFromEnv(env),
             hostMap = env["LIVE_CHECK_HOST_MAP"].orEmpty().split(';', ',')

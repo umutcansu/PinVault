@@ -61,7 +61,16 @@ data class CertPlan(
      * were recorded — shown as nothing rather than as a false "no".
      */
     val publiclyTrusted: Boolean? = null,
-    val hostnameMatches: Boolean? = null
+    val hostnameMatches: Boolean? = null,
+    /**
+     * `fetched` only: codes from [KeyWarnings] (a publicly trusted chain with a
+     * P-256 CA key, a backup pin that is such a CA's), shown to the approver
+     * and kept in the audit log. Information, never a refusal. Null in a plan
+     * stored before they were recorded.
+     */
+    val keyWarnings: List<String>? = null,
+    /** `fetched` only: subjects of the served P-256 CA certificates the warnings are about. */
+    val p256Cas: List<String>? = null
 ) {
     /** What an approver is shown and the audit log keeps: everything but the keystores. */
     fun publicJson(): JsonObject = buildJsonObject {
@@ -78,6 +87,8 @@ data class CertPlan(
             put("backupFromIssuer", backupFromIssuer)
             publiclyTrusted?.let { put("publiclyTrusted", it) }
             hostnameMatches?.let { put("hostnameMatches", it) }
+            keyWarnings?.takeIf { it.isNotEmpty() }?.let { list -> putJsonArray("keyWarnings") { list.forEach { add(it) } } }
+            p256Cas?.takeIf { it.isNotEmpty() }?.let { list -> putJsonArray("p256Cas") { list.forEach { add(it) } } }
         }
         offlinePins?.let { list -> putJsonArray("offlinePins") { list.forEach { add(it) } } }
     }

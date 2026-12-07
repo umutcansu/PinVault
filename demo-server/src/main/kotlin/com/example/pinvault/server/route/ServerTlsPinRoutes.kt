@@ -10,6 +10,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -164,6 +165,8 @@ fun Route.serverTlsPinRoutes(
             put("hostname", plan.fetchedFrom?.substringBefore(' ') ?: "")
             plan.publiclyTrusted?.let { put("publiclyTrusted", it) }
             plan.hostnameMatches?.let { put("hostnameMatches", it) }
+            plan.keyWarnings?.takeIf { it.isNotEmpty() }?.let { list -> put("keyWarnings", JsonArray(list.map { JsonPrimitive(it) })) }
+            plan.p256Cas?.takeIf { it.isNotEmpty() }?.let { list -> put("p256Cas", JsonArray(list.map { JsonPrimitive(it) })) }
         }
     }
 }

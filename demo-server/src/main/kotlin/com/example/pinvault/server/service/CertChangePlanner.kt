@@ -165,7 +165,8 @@ class CertChangePlanner(
             // The pins stay exactly as apps hold them; check() made sure the served key is one of them.
             Kind.BOOTSTRAP_RENEW -> certService.planRenewal(serverCertId, BOOTSTRAP_HOST, bootstrapPins().filter { it !in offlineBootstrapPins() })
             Kind.BOOTSTRAP_UPLOAD -> imported(form(contentType, body), BOOTSTRAP_HOST, keepBackupOf = serverCertId)
-            Kind.BOOTSTRAP_FETCH -> fetched(body, BOOTSTRAP_HOST)
+            // The same warnings, worded for pins apps carry compiled in.
+            Kind.BOOTSTRAP_FETCH -> fetched(body, BOOTSTRAP_HOST).let { it.copy(keyWarnings = KeyWarnings.forBootstrap(it.keyWarnings)) }
             Kind.BOOTSTRAP_OFFLINE_ADD, Kind.BOOTSTRAP_OFFLINE_REMOVE -> offlinePinChange(kind, jsonField(body, "pin"))
             Kind.BOOTSTRAP_ROTATE_OFFLINE -> offlinePromotion(form(contentType, body))
         }.let { if (kind.host) it else withOfflinePins(kind, it) }

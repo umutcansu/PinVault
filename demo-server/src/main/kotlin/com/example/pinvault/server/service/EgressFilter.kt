@@ -5,7 +5,8 @@ import java.net.Inet6Address
 import java.net.InetAddress
 
 /** A fetch target the server will not connect to. The message is safe to show the admin. */
-class EgressRefusedException(message: String) : IllegalArgumentException(message)
+/** [unresolved]: the name does not resolve at all (nothing was refused; the chain scan reports it as unreachable). */
+class EgressRefusedException(message: String, val unresolved: Boolean = false) : IllegalArgumentException(message)
 
 /**
  * Where "fetch the certificate of this URL" may connect.
@@ -49,7 +50,7 @@ class EgressFilter(
             resolve(host).firstOrNull()
         } catch (e: java.net.UnknownHostException) {
             null
-        } ?: throw EgressRefusedException("$host does not resolve to an address")
+        } ?: throw EgressRefusedException("$host does not resolve to an address", unresolved = true)
         refusal(address, operatorNamed)?.let { throw EgressRefusedException("$host resolves to ${address.hostAddress}: $it") }
         return address
     }

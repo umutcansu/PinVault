@@ -16,6 +16,7 @@ import com.example.pinvault.server.route.attestationRoutes
 import com.example.pinvault.server.route.certificateConfigRoutes
 import com.example.pinvault.server.route.clientCertAdminRoutes
 import com.example.pinvault.server.route.configApiAdminRoutes
+import com.example.pinvault.server.route.chainScanRoutes
 import com.example.pinvault.server.route.serverTlsPinRoutes
 import com.example.pinvault.server.route.clientCertRenewalRoute
 import com.example.pinvault.server.route.clientCertRevocationRoutes
@@ -1310,6 +1311,13 @@ private fun startServer() {
                 onKeysChanged = { event, summary, actor -> auditLog.record(event, summary, actor = actor) }
             )
             governanceRoutes(adminRegistry, auditLog, auditStore, approvalService, liveGate, signedConfigService)
+            chainScanRoutes(
+                com.example.pinvault.server.service.ChainScanner(
+                    liveGate, publiclyTrusted = { certService.isPubliclyTrusted(it) },
+                    readUrl = { url -> certService.readServedChain(url).chain }
+                ),
+                configs = { pinConfigStore.loadAll() }, bootstrapPins = { serverTlsPins.pins }, audit = auditLog
+            )
             hostRoutes("default-tls", pinConfigStore, hostStore, historyStore, certService, mockServerManager, hostClientCertStore,
                 liveGate = liveGate, audit = auditLog, planner = certPlanner, maxUploadBytes = adminUploadMaxBytes)
             // V2: per-Config-API scoped vault admin endpoints under

@@ -3,6 +3,7 @@ package com.example.pinvault.server
 import com.example.pinvault.server.plugin.AdminRegistry
 import com.example.pinvault.server.plugin.ApiKeyAuth
 import com.example.pinvault.server.plugin.isPublicEndpoint
+import com.example.pinvault.server.route.chainScanRoutes
 import com.example.pinvault.server.route.ServerTlsPins
 import com.example.pinvault.server.route.serverSettingsRoutes
 import com.example.pinvault.server.route.settingsTransferRoutes
@@ -82,6 +83,7 @@ class GateCoverageTest {
         // Only tightens: the device's next rounds raise token_anomaly (clearing it waits for approval).
         "POST /api/v1/config-apis/{configApiId}/attestation/devices/{deviceId}/anomaly" to "a backend's report of abused tokens; only tightens",
         "POST /api/v1/pins/live-check" to "a dry run: probes, stores nothing",
+        "POST /api/v1/pins/chain-scan" to "an operator's scan: probes every pinned host, stores nothing",
         "POST /api/v1/hosts/{hostname}/start-mock" to "a local mock listener for a host; publishes no pin",
         "POST /api/v1/hosts/{hostname}/stop-mock" to "stops a local mock listener",
         "POST /api/v1/hosts/{hostname}/test-connection" to "connects to the host's own mock listener",
@@ -139,6 +141,10 @@ class GateCoverageTest {
                     hostClientCertStore = HostClientCertStore(db), deviceHostAclStore = DeviceHostAclStore(db), liveGate = liveGate, audit = audit)
                 signingAdminRoutes(signing, SignedConfigService(signing), SigningKeySetService(SigningKeySetStore(db), signing, emptyList()))
                 governanceRoutes(admins, audit, auditStore, approvals, liveGate, SignedConfigService(signing))
+                chainScanRoutes(
+                    com.example.pinvault.server.service.ChainScanner(liveGate, publiclyTrusted = { false }, readUrl = { error("not used") }),
+                    configs = { emptyMap() }, bootstrapPins = { emptyList() }, audit = audit
+                )
                 hostRoutes("default-tls", pins, hosts, history, certService, MockServerManager(), HostClientCertStore(db),
                     liveGate = liveGate, audit = audit, planner = planner)
                 scopedVaultAdminRoutes(VaultFileStore(db), VaultDistributionStore(db), vaultTokens, VaultAccessTokenService(vaultTokens),

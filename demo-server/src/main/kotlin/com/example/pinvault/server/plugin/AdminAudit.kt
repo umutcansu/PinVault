@@ -28,7 +28,8 @@ private val AuditScopeKey = AttributeKey<AuditContext.Scope>("PinVaultAuditScope
  * Admin POSTs that change nothing (a dry run): neither logged as a write nor
  * allowed to drop the signature cache.
  */
-private val READ_ONLY_POSTS = setOf("/api/v1/pins/live-check")
+// Dry runs and scans: they store nothing, so they neither drop the signed-config cache nor write the generic row.
+private val READ_ONLY_POSTS = setOf("/api/v1/pins/live-check", "/api/v1/pins/chain-scan")
 
 private fun isWrite(method: HttpMethod, path: String): Boolean =
     method != HttpMethod.Get && method != HttpMethod.Head && method != HttpMethod.Options && path !in READ_ONLY_POSTS

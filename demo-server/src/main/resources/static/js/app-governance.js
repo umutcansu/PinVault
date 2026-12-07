@@ -280,7 +280,18 @@ function factsTable(title, rows) {
 /** Warnings for pins read from a URL whose certificate is not publicly trusted or not issued for the address (false only; unknown says nothing). */
 function fetchWarningTexts(r) {
   if (!r) return [];
-  return [r.publiclyTrusted === false ? t('fetchNotPublic') : null, r.hostnameMatches === false ? t('fetchNameMismatch') : null].filter(Boolean);
+  const base = [r.publiclyTrusted === false ? t('fetchNotPublic') : null, r.hostnameMatches === false ? t('fetchNameMismatch') : null];
+  // P-256 CA keys in a publicly trusted chain (Chrome stops trusting them on 2027-03-15): codes from the server.
+  const cas = (Array.isArray(r.p256Cas) ? r.p256Cas : []).map(dnCommonName).join(', ');
+  const keyWarnings = (Array.isArray(r.keyWarnings) ? r.keyWarnings : [])
+    .map(code => (i18n[lang]?.['keyWarn_' + code] || i18n.tr['keyWarn_' + code]) ? t('keyWarn_' + code, cas) : null);
+  return [...base, ...keyWarnings].filter(Boolean);
+}
+
+/** The CN of a distinguished name (`CN=Example CA,O=…` → `Example CA`), else the name as given. */
+function dnCommonName(dn) {
+  const m = /(?:^|,)\s*CN=((?:\\.|[^,])*)/.exec(String(dn || ''));
+  return m ? m[1].replace(/\\(.)/g, '$1') : String(dn || '');
 }
 
 function planSourceLabel(source) {

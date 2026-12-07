@@ -131,7 +131,8 @@ fun Route.hostRoutes(
             }
         }
 
-        respond(HostActionResponse(hostname, plan.pins, plan.notAfter, primaryNewVersion, plan.publiclyTrusted, plan.hostnameMatches))
+        recordKeyWarnings(audit, primaryScope, hostname, plan)
+        respond(HostActionResponse(hostname, plan.pins, plan.notAfter, primaryNewVersion, plan.publiclyTrusted, plan.hostnameMatches, plan.keyWarnings, plan.p256Cas))
     }
 
     route("/api/v1/hosts") {
@@ -736,7 +737,8 @@ internal suspend fun ApplicationCall.addPlannedHost(
     pinConfigStore.ensureConfigExists(scope)
     historyStore.add(scope, PinConfigHistoryEntry(host, savedPin.version, Instant.now().toString(), event, plan.pins.firstOrNull()?.take(12) ?: ""))
 
-    respond(HostActionResponse(host, plan.pins, plan.notAfter, savedPin.version, plan.publiclyTrusted, plan.hostnameMatches))
+    recordKeyWarnings(audit, scope, host, plan)
+    respond(HostActionResponse(host, plan.pins, plan.notAfter, savedPin.version, plan.publiclyTrusted, plan.hostnameMatches, plan.keyWarnings, plan.p256Cas))
 }
 
 /**
@@ -800,3 +802,24 @@ internal fun chainPinsFromSClientOutput(output: String): List<String> {
  */
 internal suspend fun ApplicationCall.respondNoSecondCertificate(e: NoSecondCertificateException) =
     respond(HttpStatusCode.UnprocessableEntity, mapOf("reason" to "no_second_certificate", "error" to (e.message ?: "")))
+
+/**
+ * Keeps the P-256 CA warnings of pins read from a URL in the audit log, so
+ * that the record of the change says what the operator was told (the answer
+ * alone is lost when the API is scripted). Informational: not sent to the
+ * webhook. Replaces the generic `http` row of the request.
+ */
+internal fun recordKeyWarnings(audit: AuditLog?, scope: String, host: String, plan: CertPlan) {
+    val warnings = plan.keyWarnings?.takeIf { it.isNotEmpty() } ?: return
+    audit?.record(
+        "pins_key_warning",
+        "Pins for $host read from a URL with: ${warnings.joinToString()}",
+        configApiId = scope,
+        target = host,
+        detail = buildJsonObject {
+            put("keyWarnings", kotlinx.serialization.json.JsonArray(warnings.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            plan.p256Cas?.let { cas -> put("p256Cas", kotlinx.serialization.json.JsonArray(cas.map { kotlinx.serialization.json.JsonPrimitive(it) })) }
+        },
+        notify = false
+    )
+}

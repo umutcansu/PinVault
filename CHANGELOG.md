@@ -1,6 +1,42 @@
 # Changelog
 
-## Unreleased — revoking an identity cuts off the device its enrollment proved
+## Unreleased — revoking an identity cuts off the device its enrollment proved; warnings for P-256 CA pins
+
+- **Server: pins read from a URL warn when Chrome's P-256 decision will break
+  them.** Chrome stops trusting certification authority keys that use ECDSA
+  P-256 on 15 March 2027, so sites that serve browsers will move to another
+  CA, and a backup pin that is such a CA's (the default for a host added from
+  a URL) will then match nothing; the next renewal with a new key leaves
+  devices unable to connect. When the served chain is publicly trusted and a
+  CA certificate in it has a P-256 key, `fetch-from-url` / `fetch-cert-url`
+  and `server-tls-pins/fetch-from-url` answer `keyWarnings`
+  (`p256_ca_distrusted_2027`, `issuer_backup_is_p256`, and
+  `bootstrap_issuer_backup_is_p256` for the Config API's own pins, which apps
+  carry compiled in) and `p256Cas`; the approval card shows them, the audit
+  log keeps them (`pins_key_warning` for a host, not sent to the webhook;
+  inside `bootstrap_pins_changed` for the Config API), and the dashboard
+  turns them into plain-language warnings (TR/EN). Information only, never a
+  refusal; private CAs get no dated warning. The key kind is read by OID
+  (`KeyKind`): secp256k1, brainpool and explicit-parameter keys are never
+  taken for P-256, and `certInfo` now reports an EC key's curve
+  (`publicKeyCurve`) and size. Runbook: SECURE_OPERATIONS "Chrome stops
+  trusting P-256 CA keys (2027-03-15)". E2E K16.
+- **Server + dashboard: "check every pinned host now".** `POST
+  /api/v1/pins/chain-scan` (setup wizard → Certificates → *Check every host
+  now*) probes every pinned host once and compares its stored pins with the
+  chain it serves by the device's rule: `matched` / `not_matching` /
+  `unreachable` / `refused` / `wildcard` / `not_scanned` (only `not_matching`
+  is a failure), `matchedBy` (`leaf` or `issuer`), `pinsNotServed` (counted,
+  not judged: a declared backup key is never served), the chain's key kinds
+  and the P-256 warnings for public chains; with `bootstrapUrl` the Config
+  API's own pins too. Started by an operator only, one scan at a time and 30 s
+  apart (`409 scan_running`, `429 scan_cooldown`), each target (address, port,
+  SNI) probed once, at most 8 probes at a time on the scan's own threads (never
+  the pin-write gate's), two minutes per round. Stores nothing: no signed-config
+  cache drop, one `pins_chain_scan` audit entry with counts only, not sent to
+  the webhook; `GET` answers the last result (`stale` when pins changed since).
+  The live-check probe now tells a target the egress filter refused from one
+  that did not answer (`refused`). E2E K17.
 
 - **Server: revoke and forget now reach a device whose id the enrollment
   proved.** An identity enrolled with a token an administrator bound to the

@@ -20,6 +20,7 @@ import com.example.pinvault.server.route.hostRoutes
 import com.example.pinvault.server.route.managementConfigRoutes
 import com.example.pinvault.server.route.pinSnapshotRoutes
 import com.example.pinvault.server.route.scopedVaultAdminRoutes
+import com.example.pinvault.server.route.chainScanRoutes
 import com.example.pinvault.server.route.serverTlsPinRoutes
 import com.example.pinvault.server.service.ApprovalService
 import com.example.pinvault.server.service.AuditLog
@@ -66,7 +67,9 @@ class GovernanceHarness(
     attestationDefaults: com.example.pinvault.server.service.attestation.AttestationPolicyDefaults =
         com.example.pinvault.server.service.attestation.AttestationPolicyDefaults(),
     adminBodyMax: Long = 1L * 1024 * 1024,
-    vaultMax: Long = 4L * 1024 * 1024
+    vaultMax: Long = 4L * 1024 * 1024,
+    /** Trust anchors that stand in for the public trust store when a chain is read from a URL; null = the JVM's. */
+    publicTrustAnchors: List<java.security.cert.X509Certificate>? = null
 ) : AutoCloseable {
     val scope = "default-tls"
     val db = DatabaseManager(File(dir, "db.sqlite").absolutePath)
@@ -76,7 +79,20 @@ class GovernanceHarness(
     val hosts = HostStore(db)
     val auditStore = AuditLogStore(db)
     val audit = AuditLog(auditStore, null)
-    val certService = CertificateService(File(dir, "certs").also { it.mkdirs() }, egress = EgressFilter(allowPrivate = true))
+    val certService = CertificateService(
+        File(dir, "certs").also { it.mkdirs() }, egress = EgressFilter(allowPrivate = true),
+        publicTrustAnchors = publicTrustAnchors?.let { list ->
+            java.security.KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                list.forEachIndexed { i, cert -> setCertificateEntry("anchor$i", cert) }
+            }
+        }
+    )
+    /** The chain scan as Main builds it; tests replace the probe through [liveGate]. */
+    val chainScanner = com.example.pinvault.server.service.ChainScanner(
+        liveGate, publiclyTrusted = { certService.isPubliclyTrusted(it) },
+        readUrl = { url -> certService.readServedChain(url).chain }, cooldownMs = 0
+    )
     val clientCerts = ClientCertStore(db)
     val identities = ClientIdentityStore(db)
     val enrollmentTokens = EnrollmentTokenStore(db)
@@ -142,6 +158,7 @@ class GovernanceHarness(
         routing {
             certificateConfigRoutes(scope, pins, history, ConnectionHistoryStore(db), signing, ClientDeviceStore(db), liveGate = liveGate, audit = audit)
             governanceRoutes(admins(), audit, auditStore, approvals, liveGate, SignedConfigService(signing))
+            chainScanRoutes(chainScanner, configs = { pins.loadAll() }, bootstrapPins = { serverPins.pins }, audit = audit)
             hostRoutes(scope, pins, hosts, history, certService, MockServerManager(), HostClientCertStore(db),
                 liveGate = liveGate, audit = audit, planner = planner, maxUploadBytes = adminBodyMax)
             managementConfigRoutes(pins, history, hosts, certService, liveGate, audit, planner)

@@ -104,6 +104,8 @@ const _actionHandlers = {
   // Setup wizard (checklist and generated app configuration)
   renderSetupSection, setSetupStep, setSetupOpt, copySetupText,
   setupOpenBootstrap, setupOpenMtls, setupOpenHost, setupOpenVault,
+  // Chain scan: check every pinned host now
+  runChainScan,
   // "How to" rows under the checklist (app-setup-howto.js)
   toggleSetupHowto, setupGoSetting,
   // Settings changed from the panel (applied at the next start)

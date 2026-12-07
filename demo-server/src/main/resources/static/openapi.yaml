@@ -1981,6 +1981,21 @@ paths:
                   fetched: { type: boolean, example: true }
                   publiclyTrusted: { type: boolean, description: 'The served chain validates against the server JVM''s trust store (information only).' }
                   hostnameMatches: { type: boolean, description: 'The certificate''s subjectAltName covers the address read (information only).' }
+                  keyWarnings:
+                    type: array
+                    items: { type: string, enum: [p256_ca_distrusted_2027, bootstrap_issuer_backup_is_p256] }
+                    description: >
+                      Present only when there is something to say, and only for a publicly trusted chain
+                      (Chrome stops trusting P-256 CA keys on 2027-03-15; private CAs are not concerned).
+                      `p256_ca_distrusted_2027`: a served CA certificate has a P-256 key, so the site will
+                      replace its chain. `bootstrap_issuer_backup_is_p256`: the backup pin is that CA's —
+                      apps carry it compiled in, and once the CA replaces its chain it matches nothing;
+                      add an offline backup pin. Information, never a refusal. Also on the approval card
+                      (`detail.certificate.keyWarnings`) and in the `bootstrap_pins_changed` audit entry.
+                  p256Cas:
+                    type: array
+                    items: { type: string }
+                    description: Subjects of the served P-256 CA certificates the warnings are about.
         '400':
           description: '`url` missing/unparseable, or the connection failed.'
           content:
@@ -6423,6 +6438,97 @@ paths:
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
 
+  /api/v1/pins/chain-scan:
+    post:
+      tags: [governance]
+      operationId: scanPinnedChains
+      summary: Check every pinned host now
+      description: |
+        Probes every pinned host once (each target — address, port, SNI — once however many
+        Config APIs pin it; `LIVE_CHECK_HOST_MAP` and the egress rules as the live check) and
+        compares its stored pins with the chain it serves, by the device's rule (the leaf's pin,
+        or the pin of a CA the leaf really chains to). Started by an operator, never on a timer.
+        `?configApiId=` limits it to one Config API. With `bootstrapUrl` the Config API's own
+        pins (compiled into apps) are checked at that address too, reported as `bootstrap`.
+
+        What this server sees: a CDN may serve another chain elsewhere, and a probe trusts any
+        certificate, so it is not evidence against an attacker. Per host: `state` (`matched`,
+        `not_matching` = devices would refuse what is served, `unreachable`, `refused` by the
+        egress filter, `wildcard` without a `LIVE_CHECK_HOST_MAP` target, `not_scanned` when the
+        round's two minutes ran out — only `not_matching` is a failure), `matchedBy` (`leaf` or
+        `issuer`), `pinsNotServed` (stored pins not in the served chain — counted, not judged: a
+        backup key the operator holds is never served, a dead CA pin is not either), `chainKeys`
+        and, for a publicly trusted chain, `keyWarnings` / `p256Cas` as for pins read from a URL.
+
+        One scan at a time server-wide (`409 scan_running`) and a 30-second cool-down after it
+        (`429 scan_cooldown`, `Retry-After`). At most 8 probes at a time on the scan's own threads.
+        Stores nothing: it does not drop the signed-config cache, and is audited once as
+        `pins_chain_scan` with counts only (not sent to the webhook). The last result is kept in
+        memory for `GET`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - name: configApiId
+          in: query
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bootstrapUrl: { type: string, example: 'https://config.example.com', description: 'The address apps reach the Config API at (https only).' }
+      responses:
+        '200':
+          description: The scan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChainScanResult' }
+        '400':
+          description: Malformed body, or `bootstrapUrl` not an https URL.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: '`configApiId` holds no pins (`unknown_config_api`).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409': { description: 'A scan is running (`scan_running`).' }
+        '429': { description: 'A scan just finished (`scan_cooldown`); see `Retry-After`.' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+    get:
+      tags: [governance]
+      operationId: lastChainScan
+      summary: The last chain scan
+      description: |
+        `scanned: false` before the first scan (and after a restart: the result lives in memory).
+        `stale: true` when a scanned Config API's pins changed since.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      responses:
+        '200':
+          description: The last scan, if any.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scanned: { type: boolean }
+                  stale: { type: boolean }
+                  result: { $ref: '#/components/schemas/ChainScanResult' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
   /api/v1/pins/live-check:
     post:
       tags: [governance]
@@ -7736,6 +7842,58 @@ components:
           type: boolean
           nullable: true
           description: Pins read from a URL only — the certificate's subjectAltName covers the host being pinned. Information, never a refusal.
+        keyWarnings:
+          type: array
+          nullable: true
+          items: { type: string, enum: [p256_ca_distrusted_2027, issuer_backup_is_p256] }
+          description: >
+            Pins read from a URL only, and only for a publicly trusted chain (Chrome stops trusting
+            P-256 CA keys on 2027-03-15; private CAs are not concerned). `p256_ca_distrusted_2027`: a
+            served CA certificate has a P-256 key, so the site will replace its chain — possibly long
+            before that date. `issuer_backup_is_p256`: the backup pin is that CA's; once the CA replaces
+            its chain the backup matches nothing, and the next renewal that changes the site's key leaves
+            devices unable to connect. Information, never a refusal; null when there is nothing to say.
+            Kept in the audit log as `pins_key_warning` (not sent to the webhook) and on the approval
+            card (`detail.certificate.keyWarnings`).
+        p256Cas:
+          type: array
+          nullable: true
+          items: { type: string }
+          description: Subjects of the served P-256 CA certificates the warnings are about.
+
+    ChainScanHost:
+      type: object
+      properties:
+        configApiId: { type: string, description: 'Empty for the Config API''s own pins.' }
+        hostname: { type: string, description: '`(config-api)` for the Config API''s own pins.' }
+        state: { type: string, enum: [matched, not_matching, unreachable, refused, wildcard, not_scanned] }
+        matchedBy: { type: string, nullable: true, enum: [leaf, issuer] }
+        pinsNotServed: { type: integer }
+        publiclyTrusted: { type: boolean, nullable: true }
+        keyWarnings:
+          type: array
+          items: { type: string, enum: [p256_ca_distrusted_2027, issuer_backup_is_p256, bootstrap_issuer_backup_is_p256] }
+        p256Cas: { type: array, items: { type: string } }
+        chainKeys: { type: array, items: { type: string }, example: ['EC P-256', 'EC P-384'] }
+        error: { type: string, nullable: true, description: 'Why it could not be checked (may name a resolved address; only in this answer).' }
+
+    ChainScanResult:
+      type: object
+      properties:
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        complete: { type: boolean, description: 'False when the round''s time ran out.' }
+        hosts: { type: array, items: { $ref: '#/components/schemas/ChainScanHost' } }
+        bootstrap: { $ref: '#/components/schemas/ChainScanHost' }
+        summary:
+          type: object
+          properties:
+            hosts: { type: integer }
+            matched: { type: integer }
+            notMatching: { type: integer }
+            notChecked: { type: integer }
+            p256Ca: { type: integer }
+            issuerBackupP256: { type: integer }
 
     HostStatusResponse:
       type: object
@@ -8743,6 +8901,7 @@ components:
             set, or the pin of an issuer the leaf validly chains to (signatures,
             validity, CA constraints up to the pinned certificate).
         error: { type: string, nullable: true, description: Why the host could not be reached. }
+        refused: { type: boolean, description: 'The egress filter refused the target (as opposed to a host that did not answer).' }
 
     LiveCheckResult:
       type: object

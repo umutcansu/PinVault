@@ -53,7 +53,9 @@ data class CertInfo(
     val subjectAltNames: List<String>,
     val sha256Fingerprint: String,
     val primaryPin: String,
-    val backupPin: String
+    val backupPin: String,
+    /** The leaf key's named curve (`P-256`, `P-384`, …; see [KeyKind]); null for a key that is not EC. */
+    val publicKeyCurve: String? = null
 )
 
 data class FetchResult(
@@ -72,7 +74,11 @@ data class FetchResult(
     /** The served chain validates against the JVM's trust store (information only: private CAs are fine). */
     val publiclyTrusted: Boolean = false,
     /** The leaf's subjectAltName covers the host being pinned (information only). */
-    val hostnameMatches: Boolean = false
+    val hostnameMatches: Boolean = false,
+    /** Codes from [KeyWarnings] (information only, never a refusal). */
+    val keyWarnings: List<String> = emptyList(),
+    /** Subjects of the served CA certificates with a P-256 key, publicly trusted chains only. */
+    val p256Cas: List<String> = emptyList()
 )
 
 /**
@@ -138,6 +144,12 @@ class ServedChain(
      */
     val issuerProblem: PinChain.IssuerProblem? =
         if (chain.size < 2) PinChain.IssuerProblem.SINGLE_CERTIFICATE else PinChain.issuerProblemOf(chain, 1)
+
+    /** The key kind of every served certificate, leaf first ([KeyKind]). */
+    val keyKinds: List<KeyKind> = chain.map { KeyKind.of(it) }
+
+    /** Served CA certificates above the leaf with a P-256 key ([KeyWarnings.p256CaIndexes]). */
+    val p256CaIndexes: List<Int> = KeyWarnings.p256CaIndexes(chain, keyKinds)
 }
 
 class CertificateService(
@@ -593,7 +605,9 @@ class CertificateService(
         val backupHash = provided ?: read.pins[1]
 
         val pubKey = leaf.publicKey
-        val keyBits = if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
+        val leafKind = read.keyKinds[0]
+        val keyBits = leafKind.bits ?: if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
+        val p256Cas = if (read.publiclyTrusted) read.p256CaIndexes.map { served[it].subjectX500Principal.name } else emptyList()
 
         val sanList = mutableListOf<String>()
         leaf.subjectAlternativeNames?.forEach { san ->
@@ -625,12 +639,15 @@ class CertificateService(
                 subjectAltNames = sanList,
                 sha256Fingerprint = fingerprint,
                 primaryPin = primaryHash,
-                backupPin = backupHash
+                backupPin = backupHash,
+                publicKeyCurve = leafKind.curve
             ),
             fetchedFrom = read.fetchedFrom,
             backupFromIssuer = provided == null,
             publiclyTrusted = read.publiclyTrusted,
-            hostnameMatches = read.hostnameMatches
+            hostnameMatches = read.hostnameMatches,
+            keyWarnings = KeyWarnings.of(read, backupFromIssuer = provided == null),
+            p256Cas = p256Cas
         )
     }
 
@@ -716,6 +733,9 @@ class CertificateService(
         return publicCaPins + own
     }
 
+    /** [publiclyTrusted] for a chain read elsewhere (the chain scan). Never throws. */
+    fun isPubliclyTrusted(chain: List<X509Certificate>): Boolean = chain.isNotEmpty() && publiclyTrusted(chain.toTypedArray())
+
     /** Whether [chain] validates against [publicTrustAnchors] (default: the JVM's trust store). Never throws. */
     private fun publiclyTrusted(chain: Array<X509Certificate>): Boolean = try {
         val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
@@ -757,7 +777,10 @@ class CertificateService(
             fetchedFrom = "${fetched.hostname} (${fetched.fetchedFrom})",
             backupFromIssuer = fetched.backupFromIssuer,
             publiclyTrusted = fetched.publiclyTrusted,
-            hostnameMatches = fetched.hostnameMatches
+            hostnameMatches = fetched.hostnameMatches,
+            // Null, not empty, when there is nothing to say: answers and cards stay as they were.
+            keyWarnings = fetched.keyWarnings.takeIf { it.isNotEmpty() },
+            p256Cas = fetched.p256Cas.takeIf { it.isNotEmpty() }
         )
     }
 
@@ -784,7 +807,8 @@ class CertificateService(
             .joinToString(":") { "%02X".format(it) }
 
         val pubKey = cert.publicKey
-        val keyBits = if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
+        val kind = KeyKind.of(cert)
+        val keyBits = kind.bits ?: if (pubKey is RSAPublicKey) pubKey.modulus.bitLength() else 0
 
         return CertInfo(
             subject = cert.subjectX500Principal.name,
@@ -798,7 +822,8 @@ class CertificateService(
             subjectAltNames = sanList,
             sha256Fingerprint = fingerprint,
             primaryPin = sha256Pins.getOrElse(0) { "" },
-            backupPin = sha256Pins.getOrElse(1) { "" }
+            backupPin = sha256Pins.getOrElse(1) { "" },
+            publicKeyCurve = kind.curve
         )
     }
 

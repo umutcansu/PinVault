@@ -325,6 +325,23 @@ The case of the eMudhra intermediates (October 2026: keys that were never random
 
 The config server's own pins are not affected unless they were fetched from a URL too: its certificate and recovery door are signed by the server's private CA (`certs/server-ca.jks`), whose key never leaves the server, and signed configs reach devices over that channel. `requireCaTrust` adds nothing here: the phone's trust store keeps trusting the CA until a system update removes it.
 
+### Chrome stops trusting P-256 CA keys (2027-03-15)
+
+Google announced on 3 December 2026 that from 15 March 2027 Chrome stops trusting certification authority keys that use ECDSA P-256: a site whose chain contains such a CA key gets a full-page warning. Phones do not follow Chrome's root program, but a site that also serves browsers will get a new certificate from a CA without a P-256 key before that date — and its CA may switch its intermediates well before it. Nothing in PinVault breaks; what can break is a pin entry that names such a CA.
+
+- **The backup pin of a host added from a URL** is, unless a second pin of the site was given, the issuing CA's. When the CA replaces its chain, that pin matches nothing, and nothing shows it: the leaf pin still works. At the site's next renewal with a new key (ACME clients make a new key by default) devices can no longer connect, until a config with the new pins reaches them.
+- **The Config API's own (bootstrap) pins**, if they were fetched from a URL (the Config API published behind a proxy or CDN with a public certificate): the same, but apps carry these pins compiled in and no config can change them — the fix is an app release.
+
+Pins read from a URL now say so. When the served chain is publicly trusted (the server JVM's trust store) and a CA certificate in it has a P-256 key, the answer, the approval card and the audit log carry `keyWarnings`: `p256_ca_distrusted_2027`, plus `issuer_backup_is_p256` (`bootstrap_issuer_backup_is_p256` for the Config API's pins) when the backup is that CA's pin, and `p256Cas` names the certificates. A host's warning is kept as `pins_key_warning` in the audit log (not sent to the webhook). Private CAs get no dated warning: Chrome's decision does not concern them. No warning is not a guarantee: only the certificates the site served are looked at (a root it does not send is not), the server's trust store is not Chrome's, and a chain that does not validate (missing intermediate, expired leaf) shows as not public.
+
+What to do:
+
+1. Run the chain check: setup wizard → *Certificates* → *Check every host now* (`POST /api/v1/pins/chain-scan`, with `bootstrapUrl` = the address apps reach the Config API at). Every pinned host is probed once and compared with its pins by the device's rule; a row says whether the leaf or the CA pin carries the host, how many stored pins the host does not serve, and the `keyWarnings` above. It runs only when started (one at a time, 30 s apart), stores nothing, and each run sends an SNI to every pinned host from this server's network — the list of pinned hosts is visible to whoever watches that network.
+2. Where you can get a second key of the site (from its owner, or the certificate it will move to), publish the host with the leaf pin and that pin as `backupPin`. Then the CA's chain change costs nothing. Such a host always shows one pin "not seen in the chain": the backup key is never served, and the server cannot tell it from a dead CA pin.
+3. Where you cannot, run the check again from time to time. When a host shows `matchedBy: leaf` with a pin not served where it used to match by its CA, the CA has replaced its chain: read the host again from the URL and publish the new pins before the site's next renewal. `not_matching` means devices already refuse it. A shorter `CONFIG_TTL_SECONDS` and app update period shorten the time a device keeps the old set.
+4. For the Config API's own pins: add an offline backup pin (`offline-pins`) and ship it in the next app release, or move the Config API to a certificate this server issues (its pins are then the server's own keys, which no CA change touches).
+5. Look at your own panel's and proxy's addresses too: a management page behind a public P-256 chain stops opening in Chrome on that day.
+
 ### Changing the keystore password
 
 Put the new password in `KEYSTORE_PASSWORD` and the old one in `KEYSTORE_PASSWORD_PREVIOUS`, then restart. The server re-encrypts its keystores, backup keys, truststore and stored host client certificates at startup and logs what it moved. Remove `KEYSTORE_PASSWORD_PREVIOUS` afterwards. Devices are not affected: the password never leaves the server.
