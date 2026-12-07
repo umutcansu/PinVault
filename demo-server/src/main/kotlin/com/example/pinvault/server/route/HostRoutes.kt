@@ -14,8 +14,14 @@ import com.example.pinvault.server.service.CertificateService
 import com.example.pinvault.server.service.EgressFilter
 import com.example.pinvault.server.service.EgressRefusedException
 import com.example.pinvault.server.service.HostPatternRules
+import com.example.pinvault.server.service.KeyKind
+import com.example.pinvault.server.service.PinChain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.security.cert.X509Certificate
 import com.example.pinvault.server.service.LiveCertificateGate
 import com.example.pinvault.server.service.MockServerManager
 import com.example.pinvault.server.service.PlanRefused
@@ -612,27 +618,13 @@ fun Route.hostRoutes(
                                 (sniName?.let { listOf("-servername", it) } ?: emptyList())).toTypedArray(),
                             timeoutSec = 6
                         )
-                        val chainPins = chainPinsFromSClientOutput(sslOut)
-                        val actualPin = chainPins.firstOrNull()
-                        if (actualPin == null) {
+                        val chain = chainFromSClientOutput(sslOut)
+                        if (chain.isEmpty()) {
                             lastError = "TLS handshake failed on port $port"
                             continue
                         }
-
-                        // Pins of the stored set that belong to a CA above the leaf.
-                        val issuerPins = chainPins.drop(1).filter { it in expectedPins }
-                        val matchedVia = when {
-                            actualPin in expectedPins -> "leaf"
-                            issuerPins.isNotEmpty() -> "issuer"
-                            else -> null
-                        }
-                        val elapsed = System.currentTimeMillis() - start
-                        val expectedJson = expectedPins.joinToString(",") { "\"$it\"" }
-                        val chainJson = chainPins.joinToString(",") { "\"$it\"" }
-                        val issuerJson = issuerPins.joinToString(",") { "\"$it\"" }
-                        val viaJson = matchedVia?.let { "\"$it\"" } ?: "null"
                         call.respondText(
-                            """{"reachable":true,"port":$port,"pinMatch":${matchedVia != null},"matchedVia":$viaJson,"actualPin":"$actualPin","chainPins":[$chainJson],"issuerPins":[$issuerJson],"expectedPins":[$expectedJson],"elapsedMs":$elapsed}""",
+                            pingRemoteAnswer(chain, expectedPins, port, System.currentTimeMillis() - start).toString(),
                             ContentType.Application.Json
                         )
                         return@get
@@ -778,22 +770,69 @@ internal fun spkiPinFromSClientOutput(output: String): String? = chainPinsFromSC
 
 /**
  * The SPKI pins of every certificate `openssl s_client -showcerts` printed, in
- * the order served (leaf first). Stops at the first block that is not a
- * certificate; empty when the handshake failed.
+ * the order served (leaf first). Empty when the handshake failed.
  */
-internal fun chainPinsFromSClientOutput(output: String): List<String> {
+internal fun chainPinsFromSClientOutput(output: String): List<String> = chainFromSClientOutput(output).map { PinChain.spkiPin(it) }
+
+/**
+ * Every certificate `openssl s_client -showcerts` printed, in the order
+ * served (leaf first). Stops at the first block that is not a certificate;
+ * empty when the handshake failed.
+ */
+internal fun chainFromSClientOutput(output: String): List<X509Certificate> {
     val factory = java.security.cert.CertificateFactory.getInstance("X.509")
-    val pins = mutableListOf<String>()
+    val chain = mutableListOf<X509Certificate>()
     for (match in Regex("-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", RegexOption.DOT_MATCHES_ALL).findAll(output)) {
-        val cert = try {
-            factory.generateCertificate(match.value.byteInputStream()) as java.security.cert.X509Certificate
+        chain += try {
+            factory.generateCertificate(match.value.byteInputStream()) as X509Certificate
         } catch (e: Exception) {
             break
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
-        pins += java.util.Base64.getEncoder().encodeToString(digest)
     }
-    return pins
+    return chain
+}
+
+/**
+ * What `ping-remote` answers for the [chain] a host served on [port], held
+ * against the pins stored for it ([expectedPins]).
+ *
+ *  - `matchedVia`: `leaf`, or `issuer` when only a CA's pin matches and the
+ *    library would honour it ([PinChain.issuerProblem], the rule the live
+ *    check and the chain scan use); null = devices cannot connect.
+ *  - `issuerPins`: stored pins of a served certificate above the leaf (what
+ *    the panel labels as a CA's pin), honoured or not.
+ *  - `chainKeys`: the key kind of every served certificate, as `chainPins`.
+ *  - `livePins`: stored pins devices would accept now; `pinsNotServed`:
+ *    stored pins not in the chain at all (a backup key held offline, or a pin
+ *    that is dead: the server cannot tell which).
+ */
+internal fun pingRemoteAnswer(chain: List<X509Certificate>, expectedPins: List<String>, port: Int, elapsedMs: Long): JsonObject {
+    val chainPins = chain.map { PinChain.spkiPin(it) }
+    val stored = expectedPins.distinct()
+    val leafMatches = chainPins[0] in stored
+    val issuerPins = chainPins.drop(1).filter { it in stored }.distinct()
+    val honouredIssuerPins = (1 until chain.size)
+        .filter { chainPins[it] in stored && PinChain.issuerProblem(chain, it) == null }
+        .map { chainPins[it] }.distinct()
+    val matchedVia = when {
+        leafMatches -> "leaf"
+        honouredIssuerPins.isNotEmpty() -> "issuer"
+        else -> null
+    }
+    return buildJsonObject {
+        put("reachable", true)
+        put("port", port)
+        put("pinMatch", matchedVia != null)
+        put("matchedVia", matchedVia)
+        put("actualPin", chainPins[0])
+        putJsonArray("chainPins") { chainPins.forEach { add(it) } }
+        putJsonArray("chainKeys") { chain.forEach { add(KeyKind.of(it).label) } }
+        putJsonArray("issuerPins") { issuerPins.forEach { add(it) } }
+        put("livePins", (if (leafMatches) 1 else 0) + honouredIssuerPins.count { it != chainPins[0] })
+        put("pinsNotServed", stored.count { it !in chainPins })
+        putJsonArray("expectedPins") { expectedPins.forEach { add(it) } }
+        put("elapsedMs", elapsedMs)
+    }
 }
 
 /**

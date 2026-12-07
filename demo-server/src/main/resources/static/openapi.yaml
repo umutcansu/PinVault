@@ -3177,8 +3177,9 @@ paths:
       summary: Reachability + pin match against a real host
       description: |
         Shells out to `nc -z -w 2` for TCP reachability, then `openssl s_client` for
-        the handshake, computes the leaf's SPKI pin and compares it with the pins
-        stored for this host in this scope.
+        the handshake, reads the served chain (`-showcerts`) and compares its pins with
+        the pins stored for this host in this scope. The answer also names the key of each
+        served certificate (`chainKeys`) and how many stored pins are live (`livePins`).
 
         Without `?port=` it tries, in order: the host's running mock port, then
         `443, 9443, 8443, 9444, 8444`. Failure is reported in the body with `200`,
@@ -7973,8 +7974,9 @@ components:
     PingRemoteResult:
       type: object
       description: >
-        Union shape — `port`, `actualPin`, `chainPins`, `issuerPins` and `matchedVia` are
-        present only when reachable; `triedPorts` and `error` only when not.
+        Union shape — `port`, `actualPin`, `chainPins`, `chainKeys`, `issuerPins`, `livePins`,
+        `pinsNotServed` and `matchedVia` are present only when reachable; `triedPorts` and
+        `error` only when not.
       properties:
         reachable: { type: boolean }
         port: { type: integer }
@@ -7982,7 +7984,10 @@ components:
           type: boolean
           description: >
             Whether devices would accept the served chain: the leaf's SPKI pin is in the
-            stored list, or a certificate above it in the served chain is (`matchedVia`).
+            stored list, or the pin of a certificate above it that the library honours is
+            (`matchedVia`): a CA certificate the leaf chains to, the rule of the live check
+            and the chain scan. A stored pin of a served certificate that is not such a CA
+            is no match.
         matchedVia:
           type: string
           nullable: true
@@ -7993,12 +7998,30 @@ components:
           type: array
           items: { type: string }
           description: SPKI pins of the served chain, leaf first (`openssl s_client -showcerts`).
+        chainKeys:
+          type: array
+          items: { type: string }
+          description: >
+            The key of each served certificate, in the order of `chainPins`: `EC P-256`,
+            `EC P-384`, `RSA 2048`, `Ed25519`, `unknown` (read from the SubjectPublicKeyInfo
+            by OID, as the chain scan's `chainKeys`).
         issuerPins:
           type: array
           items: { type: string }
           description: >
             Stored pins found above the leaf in the served chain: CA pins, which trust that
             CA's key rather than a second key of the site. The dashboard flags them.
+        livePins:
+          type: integer
+          description: >
+            How many of the stored pins devices would accept now: the leaf's, plus those of
+            CA certificates above it that the library honours. 1 means the next key change
+            of the site breaks the host unless a backup key is held offline.
+        pinsNotServed:
+          type: integer
+          description: >
+            Stored pins that are not in the served chain at all. A backup key kept offline
+            or a pin that died (a CA that changed its chain): the server cannot tell which.
         expectedPins:
           type: array
           items: { type: string }

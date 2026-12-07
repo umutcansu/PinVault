@@ -751,18 +751,32 @@ function selectHost(hostname) {
 async function renderHostDetail(host) {
   // Stored pins the last probe found above the leaf in the served chain: a
   // CA's pin, which trusts that CA's key rather than a second key of the site.
-  const issuerPins = hostStatuses[host.hostname]?.remote?.issuerPins || [];
+  const remote = hostStatuses[host.hostname]?.remote;
+  const issuerPins = remote?.issuerPins || [];
+  // What the last probe saw served: the key of each certificate, and which
+  // stored pins are in that chain now. A pin that is not may be a backup key
+  // kept offline or a pin that died (a CA that changed): shown, not judged.
+  const served = remote?.reachable ? (remote.chainPins || []) : null;
+  const servedKeys = remote?.chainKeys || [];
   const pinsHtml = host.sha256.map((hash, i) => {
     const fromIssuer = i > 0 && issuerPins.includes(hash);
     const label = i === 0 ? t('primaryPin') : fromIssuer ? t('backupPinIssuer') : t('backupPin') + (i > 1 ? ' #' + i : '');
+    const at = served ? served.indexOf(hash) : -1;
+    const seen = !served ? ''
+      : at === 0 ? t('pinServedLeaf', servedKeys[0] || '?')
+      : at > 0 ? t('pinServedAbove', servedKeys[at] || '?')
+      : t('pinNotServedNow');
     return `
-    <div class="hash-label">${label}</div>
+    <div class="hash-label">${label}${seen ? ` · <span data-pin-served="${at >= 0 ? 'yes' : 'no'}"${at >= 0 ? '' : ' style="color:var(--amber)"'}>${esc(seen)}</span>` : ''}</div>
     <div class="hash-box">
       <span>sha256/${esc(hash)}</span>
       <button class="copy-btn" data-action="copyText" data-arg0="${esc(hash)}">${t('copy')}</button>
     </div>
     ${fromIssuer ? `<div class="notice notice-warn">${t('backupPinIssuerNote')}</div>` : ''}
-  `; }).join('');
+  `; }).join('') + (served && typeof remote.livePins === 'number' ? `
+    <div id="host-live-pins" data-live-pins="${remote.livePins}" class="${remote.livePins <= 1 ? 'notice notice-warn' : 'muted small'}" style="margin-top:8px">
+      ${esc(t('hostServedChain', servedKeys.join(' ← ')))} ${esc(t(remote.livePins === 0 ? 'hostLivePinsNone' : remote.livePins === 1 ? 'hostLivePinsOne' : 'hostLivePins', remote.livePins, new Set(host.sha256).size))}
+    </div>` : '');
 
   // Pin değişiklik geçmişi artık ayrı `loadPinHistory()` ile yükleniyor
   // (sayfalama callback'i sadece ilgili card'ı render edebilsin diye).

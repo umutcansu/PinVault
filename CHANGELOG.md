@@ -37,6 +37,15 @@
   the webhook; `GET` answers the last result (`stale` when pins changed since).
   The live-check probe now tells a target the egress filter refused from one
   that did not answer (`refused`). E2E K17.
+- **Server + dashboard: the host page says which stored pins are live.**
+  `GET /api/v1/hosts/{hostname}/ping-remote` also answers `chainKeys` (the
+  key of each served certificate, as the chain scan), `livePins` (stored pins
+  devices would accept now) and `pinsNotServed`; the host page shows next to
+  each pin whether the site serves it now and with which key, and warns when
+  one live pin is left. `pinMatch` / `matchedVia: issuer` now follow the
+  library's rule (`PinChain.issuerProblem`, as the live check and the chain
+  scan): a stored pin of a served certificate that is not a CA the leaf
+  chains to used to count as a match and no longer does.
 
 - **Server: revoke and forget now reach a device whose id the enrollment
   proved.** An identity enrolled with a token an administrator bound to the

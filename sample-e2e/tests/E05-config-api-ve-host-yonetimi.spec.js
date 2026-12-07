@@ -129,6 +129,24 @@ test('Sunucu: Config API oluşturulur, durdurulur, başlatılır ve silinince ho
       expect(ok.json.reachable).toBe(true);
       expect(ok.json.pinMatch).toBe(true);
       expect(bad.status).toBe(400);
+      // Sunulan her sertifikanın anahtar türü ve şu an geçerli pin sayısı: URL'den
+      // eklenen host'un iki pin'i (kendi sertifikası + veren CA) da zincirde.
+      expect(ok.json.chainKeys.length).toBe(ok.json.chainPins.length);
+      expect(ok.json.chainKeys[0]).toMatch(/^(EC|RSA|Ed) ?/);
+      expect(ok.json.livePins).toBe(2);
+      expect(ok.json.pinsNotServed).toBe(0);
+    });
+
+    await test.step('Web: host sayfası her pin\'in şu an sunulup sunulmadığını ve anahtar türünü gösteriyor', async () => {
+      await page.evaluate(() => loadAllHostStatuses({ force: true }));
+      await dashboard.openHost(env.TARGET_HOST);
+      const live = page.locator('#host-live-pins');
+      await expect(live).toHaveAttribute('data-live-pins', '2');
+      await expect(live).toContainText('Sitenin şu an sunduğu zincir');
+      await expect(page.locator('#pins-view [data-pin-served="yes"]')).toHaveCount(2);
+      await expect(page.locator('#pins-view [data-pin-served="no"]')).toHaveCount(0);
+      await expect(page.locator('#pins-view .hash-label').first()).toContainText('şu an sitenin sunduğu sertifika');
+      await dashboard.snap('host sayfası: pin\'lerin şu an sunulan zincirdeki yeri ve anahtar türleri');
     });
 
     await test.step('Sunucu: fetch-cert-url — kayıtlı host\'un pin\'leri, host\'un şu an sunduğu sertifikadan yenilenir', async () => {

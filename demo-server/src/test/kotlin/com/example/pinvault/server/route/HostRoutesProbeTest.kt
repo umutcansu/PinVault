@@ -1,5 +1,10 @@
 package com.example.pinvault.server.route
 
+import com.example.pinvault.server.TestPki
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -104,6 +109,81 @@ class HostRoutesProbeTest {
         assertNull(spkiPinFromSClientOutput("timeout"))
         assertNull(spkiPinFromSClientOutput("connect: Connection refused\nconnect:errno=61"))
         assertNull(spkiPinFromSClientOutput("-----BEGIN CERTIFICATE-----\nnot base64 at all\n-----END CERTIFICATE-----"))
+    }
+
+    /** A CA on [curve] and a P-256 leaf it issued; [leafKeys] lets a second chain keep the first one's leaf key. */
+    private class Site(curve: String, name: String, leafKeys: java.security.KeyPair? = null) {
+        val caKeys = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec(curve)) }.generateKeyPair()
+        val ca = TestPki.build("CN=$name", caKeys.public, "CN=$name", caKeys.private, ca = true)
+        val leafKeys = leafKeys ?: TestPki.keys()
+        val leaf = TestPki.build("CN=localhost", this.leafKeys.public, "CN=$name", caKeys.private)
+        val chain = listOf(leaf, ca)
+        val leafPin = TestPki.pin(leaf)
+        val caPin = TestPki.pin(ca)
+    }
+
+    private fun strings(answer: kotlinx.serialization.json.JsonObject, name: String) = answer.getValue(name).jsonArray.map { it.jsonPrimitive.content }
+
+    @Test
+    fun `the answer names the key of every served certificate and counts the pins devices accept now`() {
+        val site = Site("secp384r1", "Probe CA A")
+        val answer = pingRemoteAnswer(site.chain, listOf(site.leafPin, site.caPin), 443, 12)
+        assertEquals(listOf("EC P-256", "EC P-384"), strings(answer, "chainKeys"), "leaf first, as chainPins")
+        assertEquals(listOf(site.leafPin, site.caPin), strings(answer, "chainPins"))
+        assertEquals("leaf", answer.getValue("matchedVia").jsonPrimitive.content)
+        assertEquals(listOf(site.caPin), strings(answer, "issuerPins"))
+        assertEquals(2, answer.getValue("livePins").jsonPrimitive.int)
+        assertEquals(0, answer.getValue("pinsNotServed").jsonPrimitive.int)
+        assertEquals(443, answer.getValue("port").jsonPrimitive.int)
+        assertTrue(answer.getValue("reachable").jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun `after a CA change the old CA's pin is no longer live, the host still matches by its own key`() {
+        val before = Site("secp256r1", "Probe CA old")
+        val after = Site("secp384r1", "Probe CA new", leafKeys = before.leafKeys)
+        val answer = pingRemoteAnswer(after.chain, listOf(before.leafPin, before.caPin), 443, 0)
+        assertTrue(answer.getValue("pinMatch").jsonPrimitive.boolean)
+        assertEquals("leaf", answer.getValue("matchedVia").jsonPrimitive.content)
+        assertEquals(1, answer.getValue("livePins").jsonPrimitive.int, "one pin left: the next key change breaks the host")
+        assertEquals(1, answer.getValue("pinsNotServed").jsonPrimitive.int)
+        assertTrue(strings(answer, "issuerPins").isEmpty())
+    }
+
+    @Test
+    fun `a host pinned by its CA alone matches through the issuer`() {
+        val site = Site("secp256r1", "Probe CA B")
+        val spare = TestPki.pin(TestPki.ca("CN=Spare").cert)
+        val answer = pingRemoteAnswer(site.chain, listOf(spare, site.caPin, site.caPin), 8443, 0)
+        assertEquals("issuer", answer.getValue("matchedVia").jsonPrimitive.content)
+        assertEquals(1, answer.getValue("livePins").jsonPrimitive.int, "a pin stored twice is one pin")
+        assertEquals(1, answer.getValue("pinsNotServed").jsonPrimitive.int)
+    }
+
+    @Test
+    fun `a pin of a served certificate devices would not honour is no match`() {
+        // The second certificate is not a CA: the library's matcher refuses its pin, so must the answer.
+        val other = TestPki.keys()
+        val notACa = TestPki.build("CN=Not a CA", other.public, "CN=Not a CA", other.private)
+        val leafKeys = TestPki.keys()
+        val leaf = TestPki.build("CN=localhost", leafKeys.public, "CN=Not a CA", other.private)
+        val stored = TestPki.pin(notACa)
+        val answer = pingRemoteAnswer(listOf(leaf, notACa), listOf(stored, TestPki.pin(TestPki.ca("CN=Spare").cert)), 443, 0)
+        assertFalse(answer.getValue("pinMatch").jsonPrimitive.boolean)
+        assertEquals(kotlinx.serialization.json.JsonNull, answer.getValue("matchedVia"))
+        assertEquals(0, answer.getValue("livePins").jsonPrimitive.int)
+        assertEquals(listOf(stored), strings(answer, "issuerPins"), "still shown as a pin of a certificate above the leaf")
+    }
+
+    @Test
+    fun `the certificates are read from showcerts output in the order served`() {
+        val site = Site("secp384r1", "Probe CA C")
+        val output = "CONNECTED(00000003)\n---\nCertificate chain\n 0 s:CN = localhost\n" + String(TestPki.pem(site.leaf)) +
+            " 1 s:CN = Probe CA C\n" + String(TestPki.pem(site.ca)) + "---\nServer certificate\n"
+        val chain = chainFromSClientOutput(output)
+        assertEquals(site.chain, chain)
+        assertEquals(listOf(site.leafPin, site.caPin), chainPinsFromSClientOutput(output))
+        assertTrue(chainFromSClientOutput("connect: Connection refused").isEmpty())
     }
 
     private companion object {
