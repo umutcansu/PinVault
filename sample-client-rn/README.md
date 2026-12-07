@@ -23,6 +23,14 @@ sunucuya (reddedilir) bağlanma, son bağlantı olayları. Release derlemesinde 
 `src/generated/testControls.ts` boş yazılır, ayrıca `MainScreen.tsx` onu yalnız `__DEV__`
 iken `require` eder (Metro release paketinde bu dalı atar).
 
+"Ağ kütüphaneleri" kartı (yalnız debug) React Native'in kendi ağ yollarını dener: `fetch`,
+axios (`XMLHttpRequest` üstünden), `<Image>` (`Image.prefetch`) ve `WebSocket` önce pinli
+hedefe (`target.host` / `target.port`), sonra pin listesinde olmayan sunucuya
+(`target.unpinnedHost` / `target.unpinnedPort`, varsayılan `www.example.org`) bağlanır.
+Pinli hedef bağlanmalı, öteki reddedilmeli; sonuç `Ağ kütüphaneleri: 4/4 geçti` satırıyla
+başlar. Eklenti README'sindeki "Which networking libraries are pinned" tablosunun
+dayanağı bu kart.
+
 ## Host değerleri
 
 Android'deki `BuildConfig` ve iOS'taki `SampleHostConfig.swift`'in karşılığı:
@@ -90,3 +98,33 @@ cd android && ./gradlew :app:assembleRelease \
 
 (ya da `SAMPLE_RELEASE_STORE_FILE` … ortam değişkenleri). R8 açık; eklentinin kuralları
 `consumer-rules.pro`'dan gelir.
+
+## Ağ kütüphanelerini demo-server ile denemek
+
+sample-host yerine depodaki demo-server da olur (`../demo-server`, `ALLOW_DEMO_SECRETS=true`).
+Mock host'lar pinli hedef ve pinsiz sunucu olur. Android emülatörü için bir dosya
+(iOS simülatöründe `10.0.2.2` yerine Mac'in yerel ağ adresi, `target.port=8444`,
+`target.unpinnedPort=8443`):
+
+```properties
+host.ip=10.0.2.2
+host.httpsPort=8091
+host.mtlsPort=8092
+host.tlsScope=default-tls
+host.attestation=false
+host.bootstrapPinPrimary=<demo-server'ın Config API pin'i>
+host.bootstrapPinBackup=<yedek pin>
+host.signingPublicKey=<curl -s localhost:8090/api/v1/signing-key | jq -r .publicKey>
+target.host=10.0.2.2
+target.port=8443
+target.requireCaTrust=false
+target.unpinnedHost=10.0.2.2
+target.unpinnedPort=8444
+```
+
+```bash
+SAMPLE_HOST_PROPS=/yol/demo-server.properties npm start -- --port 8088
+cd android && SAMPLE_HOST_PROPS=/yol/demo-server.properties ./gradlew :app:installDebug -PreactNativeDevServerPort=8088
+```
+
+Sonra Ana ekranda "fetch / axios / <Image> / WebSocket dene".

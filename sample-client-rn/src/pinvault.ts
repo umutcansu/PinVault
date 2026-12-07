@@ -18,7 +18,10 @@ export const MTLS_API_ID = 'sample-mtls';
 export const CONFIG_BASE_URL = `https://${HOST.ip}:${HOST.httpsPort}/`;
 export const MTLS_BASE_URL = `https://${HOST.ip}:${HOST.mtlsPort}/`;
 export const RECOVERY_BASE_URL = HOST.recoveryPort ? `https://${HOST.ip}:${HOST.recoveryPort}/` : '';
-export const TARGET_URL = `https://${HOST.targetHost}/`;
+const port = (p: string) => (p ? `:${p}` : '');
+export const TARGET_URL = `https://${HOST.targetHost}${port(HOST.targetPort)}/`;
+/** TLS konuşan ama pin listesinde olmayan sunucu (test kontrolleri: reddedilmeli). */
+export const UNPINNED_URL = `https://${HOST.unpinnedHost}${port(HOST.unpinnedPort)}/`;
 /** mTLS Config API'nin sağlık ucu: istemci sertifikası olmadan TLS el sıkışması bitmez. */
 export const MTLS_TEST_URL = `${MTLS_BASE_URL}health`;
 

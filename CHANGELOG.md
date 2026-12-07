@@ -28,8 +28,11 @@
   RN image libraries on iOS). Glue code to copy, tested against the demo-server
   (right pin, wrong pin, certificate change): Volley `PinVaultStack`
   (demo-app), Alamofire and Kingfisher (`sample-client-ios/NetworkLibraries`),
-  Dio and `package:http` (Flutter example). No library change and no new
-  artifact.
+  Dio and `package:http` (Flutter example). sample-client-rn gets a debug
+  "network libraries" card (`fetch`, axios, `<Image>`, `WebSocket`: pinned host
+  connects, unpinned host refused) and optional `target.port` /
+  `target.unpinnedHost` / `target.unpinnedPort` values, so it also runs against
+  the demo-server. No library change and no new artifact.
 
 ## 2.16.0 — 2026-12-05 — iOS 14 and later; a clock set back no longer stalls the iOS periodic update
 

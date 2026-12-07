@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import { Image, Text } from 'react-native';
 import PinVault from '@umutcansu/react-native-pinvault';
 import { HOST } from './generated/hostConfig';
-import { TARGET_URL, guardSettings } from './pinvault';
+import { NetworkLibraryChecks } from './NetworkLibraryChecks';
+import { TARGET_URL, UNPINNED_URL, guardSettings } from './pinvault';
 import { useAction, useApp } from './state';
 import { Button, Card, Status, styles } from './ui';
 
@@ -20,7 +21,8 @@ export function TestControls() {
   // React Native'in WebSocket'i de pinlidir (iOS'ta SocketRocket, Android'de OkHttp).
   // Host'un Config API portu WebSocket konuşmaz: pin tutarsa bağlantı kurulur ve
   // sunucu düz HTTP ile cevap verir; pin tutmazsa bağlantı açılmadan kesilir.
-  // www.example.org (örnekler için ayrılmış ad) TLS konuşur ama pin listesinde yok: reddedilmeli.
+  // UNPINNED_URL (varsayılan www.example.org, örnekler için ayrılmış ad) TLS konuşur ama pin
+  // listesinde yok: reddedilmeli.
   const [socket, setSocket] = useState('');
   const trySocket = (url: string) => {
     setSocket(`⏳ ${url} açılıyor…`);
@@ -72,45 +74,48 @@ export function TestControls() {
     .join('\n');
 
   return (
-    <Card title="Test kontrolleri (yalnız debug)">
-      <Button
-        testID="guardToggleButton"
-        label={refuse ? 'Ortam korumasını aç (izin ver)' : 'Ortam koruması her şeyi reddetsin'}
-        onPress={toggleGuard}
-        disabled={action.busy}
-      />
-      <Button testID="resetButton" label="PinVault'u sıfırla" onPress={reset} disabled={action.busy} />
-      <Button testID="imageButton" label="RN <Image> ile dene" onPress={tryImage} disabled={action.busy} />
-      {image ? (
-        <>
-          <Image
-            key={image.uri}
-            source={{ uri: image.uri }}
-            style={{ width: 1, height: 1 }}
-            onLoad={() => setImage((i) => i && { ...i, text: '✅ Resim yüklendi (pinli bağlantı)' })}
-            onError={(e) => {
-              const error = String(e.nativeEvent?.error ?? 'bilinmeyen hata');
-              setImage((i) => i && { ...i, text: `ℹ️ Resim hatası:\n${error}` });
-            }}
-          />
-          <Status testID="imageResult" text={image.text} busy={false} />
-        </>
-      ) : null}
-      <Button
-        testID="socketPinnedButton"
-        label="RN WebSocket: kendi host'umuz"
-        onPress={() => trySocket(`wss://${HOST.ip}:${HOST.httpsPort}/health`)}
-        disabled={action.busy}
-      />
-      <Button
-        testID="socketUnpinnedButton"
-        label="RN WebSocket: pin listesinde olmayan sunucu"
-        onPress={() => trySocket('wss://www.example.org/')}
-        disabled={action.busy}
-      />
-      {socket ? <Status testID="socketResult" text={socket} busy={false} /> : null}
-      {action.text ? <Status testID="testControlsResult" text={action.text} busy={action.busy} /> : null}
-      <Text testID="eventLogView" style={styles.muted}>{events || 'Henüz olay yok.'}</Text>
-    </Card>
+    <>
+      <Card title="Test kontrolleri (yalnız debug)">
+        <Button
+          testID="guardToggleButton"
+          label={refuse ? 'Ortam korumasını aç (izin ver)' : 'Ortam koruması her şeyi reddetsin'}
+          onPress={toggleGuard}
+          disabled={action.busy}
+        />
+        <Button testID="resetButton" label="PinVault'u sıfırla" onPress={reset} disabled={action.busy} />
+        <Button testID="imageButton" label="RN <Image> ile dene" onPress={tryImage} disabled={action.busy} />
+        {image ? (
+          <>
+            <Image
+              key={image.uri}
+              source={{ uri: image.uri }}
+              style={{ width: 1, height: 1 }}
+              onLoad={() => setImage((i) => i && { ...i, text: '✅ Resim yüklendi (pinli bağlantı)' })}
+              onError={(e) => {
+                const error = String(e.nativeEvent?.error ?? 'bilinmeyen hata');
+                setImage((i) => i && { ...i, text: `ℹ️ Resim hatası:\n${error}` });
+              }}
+            />
+            <Status testID="imageResult" text={image.text} busy={false} />
+          </>
+        ) : null}
+        <Button
+          testID="socketPinnedButton"
+          label="RN WebSocket: kendi host'umuz"
+          onPress={() => trySocket(`wss://${HOST.ip}:${HOST.httpsPort}/health`)}
+          disabled={action.busy}
+        />
+        <Button
+          testID="socketUnpinnedButton"
+          label="RN WebSocket: pin listesinde olmayan sunucu"
+          onPress={() => trySocket(UNPINNED_URL.replace(/^https:/, 'wss:'))}
+          disabled={action.busy}
+        />
+        {socket ? <Status testID="socketResult" text={socket} busy={false} /> : null}
+        {action.text ? <Status testID="testControlsResult" text={action.text} busy={action.busy} /> : null}
+        <Text testID="eventLogView" style={styles.muted}>{events || 'Henüz olay yok.'}</Text>
+      </Card>
+      <NetworkLibraryChecks />
+    </>
   );
 }
