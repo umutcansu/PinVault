@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.16.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.17.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,16 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.16.0** — the iOS library supports iOS 14 and later (was
+> **Latest release: 2.17.0** — Android and iOS behave the same at start,
+> reset and recovery: a config refused at start, a reset or a failed start no
+> longer leaves a client that pins; `maxRetryCount` reaches the Config API
+> blocks; a config the health check refused never comes up again; WebSocket
+> upgrades are checked against the live config and recovered as requests are.
+> Server: revoking an identity cuts off the device its enrollment proved;
+> vault text files can be edited, versioned and aliased in the dashboard. See
+> MIGRATION.md for the behaviour changes.
+>
+> **2.16.0** — the iOS library supports iOS 14 and later (was
 > 16; React Native apps need iOS 15.1, Flutter apps iOS 15, their frameworks'
 > own minimums), and a clock set back no longer stalls the iOS periodic update
 > (2.15.1 only). iOS 14 and 15 are compiled for, not run on a device.
@@ -192,7 +201,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.16.0")
+    implementation("io.github.umutcansu:pinvault:2.17.0")
 }
 ```
 
@@ -205,7 +214,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.16.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.17.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

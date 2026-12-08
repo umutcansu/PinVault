@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.17.0 — 2026-12-09
+
+Needs the 2.17.0 core. `attestationStatus` before start returns a FAILED
+status on Android too (it threw); `cancelPeriodicUpdates` works while not
+started. `maxRetryCount` (0–10 accepted) now reaches the Config API blocks; 0
+means one attempt. See the core's MIGRATION.md for the start / reset
+behaviour changes.
+
 ## 2.16.0 — 2026-12-05
 
 Needs the 2.16.0 core. iOS minimum lowered from 16 to 15, Flutter's own

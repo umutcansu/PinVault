@@ -4,7 +4,7 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from 2.16.0 to the next release
+## Upgrading from 2.16.0 to 2.17.0
 
 **Android: clients obtained before `reset()` stay closed.** `getClient()` and
 `applyTo` clients built before `PinVault.reset()` (or by an `init` that
@@ -1191,7 +1191,7 @@ Top-level setters (on the outer `Builder`):
 
 | Setter | Purpose |
 |---|---|
-| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since the release after 2.16.0) |
+| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since 2.17.0) |
 | `updateIntervalHours(n)` / `updateIntervalMinutes(n)` | Periodic refresh cadence |
 | `deviceAlias(name)` | Human-readable device label |
 | `vaultFile(key) { … }` | Register a vault file |

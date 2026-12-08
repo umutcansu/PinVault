@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — vault files: edit text in the dashboard, save as, stored versions, aliases; revoking an identity cuts off the device its enrollment proved
+## 2.17.0 — 2026-12-09 — Android and iOS the same at start, reset and recovery; vault files: edit text in the dashboard, save as, stored versions, aliases; revoking an identity cuts off the device its enrollment proved
 
 - **Server and dashboard: a text vault file can be edited in the dashboard.**
   An administrator could upload a file but never read it back; that stays the
