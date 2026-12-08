@@ -119,6 +119,8 @@ What the library's own checks cover, and what they do not:
 - **The server CA** (`certs/server-ca.jks`, with a backup key in `server-ca.backup.jks`, both under `KEYSTORE_PASSWORD`) signs the recovery door's TLS certificate and nothing else. Apps pin both keys for `<host>:RECOVERY_PORT` only. Ten years; move the backup off the server once the app ships with its pin. If it is stolen, the thief can impersonate the recovery door — which issues nothing secret and whose answers the device checks against its own client CA — so the damage is blocked renewals, not stolen identities.
 - **Device identity keys** are generated in each device's Android Keystore and never leave it. The server keeps their SPKI hash; a certificate is a 90-day credential over the key, renewed by a CSR the key signs.
 
+Which algorithm and key size each of these uses, where it is fixed and what changing it takes is in [CRYPTO_INVENTORY.md](CRYPTO_INVENTORY.md).
+
 The sample host's `scripts/signing-keys.sh` generates keys, builds and signs key sets, uploads them and installs a key for the local signer. `scripts/add-admin.sh` creates admin keys, and `scripts/softhsm-init.sh` prepares a SoftHSM token for the PKCS#11 signer.
 
 ## Operating the admin side
@@ -234,6 +236,10 @@ With `NOTIFY_WEBHOOK_SECRET` every delivery carries `X-PinVault-Timestamp` (Unix
 5. Retire the old signer.
 
 The server refuses a set that its active signers could not satisfy. The dashboard's "regenerate" is disabled while a set is active, because a freshly generated key would be in no set.
+
+Leave at least one sync interval between steps 3 and 4. A vault file a device has stored is checked on every read with the keys trusted at that moment, and its copy carries the signatures it was downloaded with. While both keys are trusted the server sends the file's signatures again with every "not modified" answer, so the copy gets one by the new key; a device that has not synced in between loses its stored copies at step 4 and downloads them again. Files locked behind the screen lock are always downloaded again after a rotation. (Apps on a library up to 2.16.0 lose every stored copy at step 4.)
+
+The new key may be on P-384: put a key file holding one in place of `signing-key-next.pem` (two Base64 lines, PKCS#8 and X.509). Every released library verifies it. Which algorithms are fixed where, and what leaving P-256 for good takes (an app release with new signing and recovery keys), is in [CRYPTO_INVENTORY.md](CRYPTO_INVENTORY.md).
 
 ### A signing key is stolen
 

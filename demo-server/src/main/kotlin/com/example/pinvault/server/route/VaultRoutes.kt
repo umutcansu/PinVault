@@ -2,6 +2,7 @@ package com.example.pinvault.server.route
 
 import com.example.pinvault.server.service.queryExact
 import com.example.pinvault.server.plugin.ApiKeyPolicy
+import com.example.pinvault.server.plugin.FEATURES_HEADER
 import com.example.pinvault.server.plugin.RESERVED_VAULT_SEGMENTS
 import com.example.pinvault.server.plugin.receiveLimitedBytes
 import com.example.pinvault.server.plugin.receiveLimitedJson
@@ -23,6 +24,25 @@ import org.slf4j.LoggerFactory
 import java.time.Instant
 
 private val log = LoggerFactory.getLogger("VaultRoutes")
+
+/** The feature a client sends when it reads vault signatures from a "not modified" answer (and skips unknown key kinds in a key set). */
+const val KEY_KINDS_FEATURE = "keykinds"
+
+/**
+ * A file's signatures as response headers: `X-Vault-Signature` (the primary
+ * v1 one, for older clients), `X-Vault-Signatures` when there are several
+ * (`keyId:signature`, comma-separated), and the v2 pair in the same encoding.
+ */
+private fun io.ktor.server.application.ApplicationCall.vaultSignatureHeaders(
+    signatures: com.example.pinvault.server.service.SignedConfigService.VaultSignatures
+) {
+    response.header("X-Vault-Signature", signatures.v1.first().signature)
+    if (signatures.v1.size > 1) {
+        response.header("X-Vault-Signatures", signatures.v1.joinToString(",") { s -> "${s.keyId}:${s.signature}" })
+    }
+    response.header(VAULT_SIGNATURE_V2_HEADER, signatures.v2.first().signature)
+    response.header(VAULT_SIGNATURES_V2_HEADER, signatures.v2.joinToString(",") { s -> "${s.keyId}:${s.signature}" })
+}
 
 /**
  * Vault file routes. Every route is scoped to [configApiId] — the same key can
@@ -362,6 +382,28 @@ fun Route.vaultRoutes(
             if (meta.version <= currentVersion) {
                 call.response.header("X-Vault-Version", meta.version.toString())
                 call.response.header("X-Vault-Encryption", meta.encryption)
+                // The device holds this very version: its signatures go along
+                // again. After the signing key changed they are by keys the
+                // device's copy has no signature of, and the copy would be
+                // deleted there once the old key is no longer trusted. Only for
+                // a client that reads them from this answer (`keykinds`), and
+                // never a reason to fail it: a signer that cannot answer now
+                // leaves a plain "not modified".
+                val readsSignatures = KEY_KINDS_FEATURE in call.request.header(FEATURES_HEADER).orEmpty().split(',').map { it.trim() }
+                if (vaultSigner != null && readsSignatures && meta.version == currentVersion) {
+                    val signatures = try {
+                        vaultSigner.cachedVaultSignatures(configApiId, key, meta.version)
+                            ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                // Not in the cache (emptied by the last admin write): signed once, from the file.
+                                vaultFileStore.get(configApiId, key)?.takeIf { it.version == meta.version }
+                                    ?.let { vaultSigner.vaultSignatures(configApiId, key, it.version, it.content) }
+                            }
+                    } catch (e: Exception) {
+                        log.warn("Vault file signing failed for {}:{} (not modified): {}", configApiId, key, e.message)
+                        null
+                    }
+                    signatures?.let { call.vaultSignatureHeaders(it) }
+                }
                 call.respond(HttpStatusCode.NotModified)
                 return@get
             }
@@ -490,18 +532,7 @@ fun Route.vaultRoutes(
                         log.warn("Vault file signing failed for {}:{}: {}", configApiId, key, e.message)
                         return@get call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "File signing is temporarily unavailable"))
                     }
-                    call.response.header("X-Vault-Signature", signatures.v1.first().signature)
-                    if (signatures.v1.size > 1) {
-                        call.response.header(
-                            "X-Vault-Signatures",
-                            signatures.v1.joinToString(",") { s -> "${s.keyId}:${s.signature}" }
-                        )
-                    }
-                    call.response.header(VAULT_SIGNATURE_V2_HEADER, signatures.v2.first().signature)
-                    call.response.header(
-                        VAULT_SIGNATURES_V2_HEADER,
-                        signatures.v2.joinToString(",") { s -> "${s.keyId}:${s.signature}" }
-                    )
+                    call.vaultSignatureHeaders(signatures)
                 }
                 call.respondBytes(payload, ContentType.Application.OctetStream)
             } finally {

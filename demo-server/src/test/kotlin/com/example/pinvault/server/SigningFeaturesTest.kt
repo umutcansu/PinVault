@@ -103,6 +103,31 @@ class SigningFeaturesTest {
         assertEquals(signatures.first().signature.length > 0, true)
     }
 
+    /** A key file in the server's two-line form ("<PKCS#8>\n<X.509>", Base64) holding a key on [curve]. */
+    private fun keyFileOn(curve: String, name: String): File {
+        val pair = java.security.KeyPairGenerator.getInstance("EC", org.bouncycastle.jce.provider.BouncyCastleProvider())
+            .apply { initialize(java.security.spec.ECGenParameterSpec(curve)) }.generateKeyPair()
+        val encoder = Base64.getEncoder()
+        return File(dir, name).apply { writeText(encoder.encodeToString(pair.private.encoded) + "\n" + encoder.encodeToString(pair.public.encoded)) }
+    }
+
+    @Test
+    fun `a P-384 key file signs as it is, with SHA-256`() {
+        val service = ConfigSigningService.fromEnv(keyFileOn("secp384r1", "p384.pem"), emptyMap())
+        val key = service.signers.single().publicKeyBase64
+        assertEquals(120, Base64.getDecoder().decode(key).size, "a P-384 SubjectPublicKeyInfo")
+        val signature = service.signAll("payload").single().signature
+        assertTrue(verifies(key, "payload", signature))
+    }
+
+    @Test
+    fun `a key the devices would not verify with is refused as a signer at start`() {
+        val e = assertFailsWith<IllegalStateException> {
+            ConfigSigningService.fromEnv(keyFileOn("secp224r1", "p224.pem"), emptyMap())
+        }
+        assertTrue(e.message!!.contains("CONFIG_SIGNERS entry 'local'") && e.message!!.contains("unknown"), e.message)
+    }
+
     @Test
     fun `the same key listed twice is refused`() {
         val keyFile = File(dir, "shared.pem")
@@ -428,5 +453,50 @@ class SigningFeaturesTest {
         val tooMany = (1..33).map { ecKeyPair().pub() } + signing.publicKeyBase64
         val error = assertFailsWith<SigningKeySetService.Rejected> { service.upload(keySet(1, tooMany, recovery), "alice") }
         assertTrue(error.message!!.contains("at most 32"), error.message)
+    }
+
+    /** A key from the shared cases (`parity/spki-classes.json`) by its name. */
+    private fun sharedKey(name: String): String {
+        val file = File("../pinvault-ios/Tests/PinVaultTests/Fixtures/parity/spki-classes.json")
+        val cases = kotlinx.serialization.json.Json.parseToJsonElement(file.readText()).jsonObject["cases"]!!.jsonArray
+        return cases.first { it.jsonObject["name"]!!.jsonPrimitive.content == name }.jsonObject["text"]!!.jsonPrimitive.content
+    }
+
+    // The server relays only keys it can check itself, read by the devices' own rule (SpkiKeys).
+    @Test
+    fun `a key set lists only keys the devices verify with, each in its standard form`() {
+        val signing = ConfigSigningService(File(dir, "k.pem"))
+        val recovery = ecKeyPair()
+        val service = SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(recovery.pub()))
+        val refused = mapOf(
+            "RSA 2048" to "unknown",
+            "EC P-224 (another named curve)" to "unknown",
+            "P-256, compressed point" to "malformed",
+            "EC P-256 with explicit curve parameters" to "malformed",
+            "one byte after the key" to "malformed",
+            "empty text" to "malformed"
+        )
+        for ((name, kind) in refused) {
+            val error = assertFailsWith<SigningKeySetService.Rejected>(name) {
+                service.upload(keySet(1, listOf(signing.publicKeyBase64, sharedKey(name)), recovery), "alice")
+            }
+            assertTrue(error.message!!.contains("a listed key is") && error.message!!.contains(kind), "$name: ${error.message}")
+        }
+        // The same key in PEM is the key itself: one key, not two.
+        val pem = "-----BEGIN PUBLIC KEY-----\n" + signing.publicKeyBase64.chunked(64).joinToString("\n") + "\n-----END PUBLIC KEY-----"
+        val twoSpellings = assertFailsWith<SigningKeySetService.Rejected> {
+            service.upload(keySet(1, listOf(signing.publicKeyBase64, pem), recovery, required = 2), "alice")
+        }
+        assertTrue(twoSpellings.message!!.contains("exceeds the 1 listed key"), twoSpellings.message)
+        // A P-384 key the server signs with is accepted.
+        assertEquals(1, service.upload(keySet(1, listOf(signing.publicKeyBase64), recovery), "alice").version)
+    }
+
+    @Test
+    fun `a recovery key the devices would not read is refused at start`() {
+        val signing = ConfigSigningService(File(dir, "k.pem"))
+        assertFailsWith<IllegalArgumentException> {
+            SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(sharedKey("P-256, compressed point")))
+        }
     }
 }

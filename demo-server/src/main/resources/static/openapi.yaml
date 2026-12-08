@@ -5137,6 +5137,12 @@ paths:
         **Conditional fetch.** When `entry.version <= version`, the response is `304`
         with `X-Vault-Version` and `X-Vault-Encryption` and no body. Note the policy
         check runs first, so an unauthorised caller gets `401`/`403`, not `304`.
+        When the request carries `X-PinVault-Features: keykinds` and `version`
+        equals the stored version, the `304` also carries the signature headers
+        of a `200` (below): after a signing-key rotation the device's stored copy
+        has no signature by the new key, and it keeps these next to its own once
+        they verify for that copy. If the file cannot be signed at that moment
+        the `304` is sent without them; it never becomes an error.
 
         **Encryption.** `plain` and `at_rest` are served as stored (`at_rest` is
         decrypted on read). `end_to_end` wraps the bytes with the device's registered

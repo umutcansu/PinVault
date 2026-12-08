@@ -55,13 +55,19 @@ object SigningKeys {
             MessageDigest.getInstance("SHA-256").digest(Base64.getDecoder().decode(publicKeyBase64))
         )
 
-    /** Parses a Base64 X.509 key, or a PEM `PUBLIC KEY` block. */
+    /**
+     * Parses a Base64 X.509 key, or a PEM `PUBLIC KEY` block. Only a key the
+     * Android and iOS libraries verify with is read ([SpkiKeys]: EC P-256,
+     * P-384 or P-521, the curve named, the point uncompressed and on the
+     * curve): a signing or recovery key the devices would skip or refuse must
+     * not be configured here.
+     */
     fun decodePublicKey(text: String): PublicKey {
-        val b64 = text.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("-----") }
-            .joinToString("")
-        return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(b64)))
+        val key = SpkiKeys.read(text)
+        require(key.keyClass.isSigningKey) {
+            "not an EC P-256, P-384 or P-521 public key with a named curve and an uncompressed point (${key.keyClass.label})"
+        }
+        return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(key.canonical)))
     }
 
     fun base64Of(publicKey: PublicKey): String = Base64.getEncoder().encodeToString(publicKey.encoded)

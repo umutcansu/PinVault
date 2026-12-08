@@ -224,6 +224,15 @@ class ConfigSigningService(
             val specs = (env["CONFIG_SIGNERS"]?.takeIf { it.isNotBlank() } ?: "local")
                 .split(',').map { it.trim() }.filter { it.isNotEmpty() }
             val signers = specs.map { spec -> buildSigner(spec, defaultKeyFile, env) }
+            // A key file or a token may hold any EC key; only one the devices
+            // verify with may sign (SigningKeys.decodePublicKey has the rule).
+            signers.forEach { signer ->
+                try {
+                    SigningKeys.decodePublicKey(signer.publicKeyBase64)
+                } catch (e: IllegalArgumentException) {
+                    error("CONFIG_SIGNERS entry '${signer.name}': its key is ${e.message}. Devices would not verify its signatures.")
+                }
+            }
             require(signers.map { it.keyId }.distinct().size == signers.size) {
                 "CONFIG_SIGNERS lists the same key twice — every signer must hold a different key"
             }

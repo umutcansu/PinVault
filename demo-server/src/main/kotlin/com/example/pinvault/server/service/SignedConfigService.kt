@@ -282,6 +282,18 @@ class SignedConfigService(
     }
 
     /**
+     * The signatures of [scope]'s file at [version] when they are in the cache,
+     * without touching the file: what a "not modified" answer can carry for
+     * free. Null when that version has not been signed since the cache was
+     * last emptied.
+     */
+    fun cachedVaultSignatures(scope: String, key: String, version: Int): VaultSignatures? {
+        val prefix = "v2|$scope|$key|$version|"
+        return synchronized(vaultCache) { vaultCache.entries.firstOrNull { it.key.startsWith(prefix) }?.value }
+            ?.also { cacheHits.incrementAndGet() }
+    }
+
+    /**
      * Drops every cached signature. Called after every admin write — pins,
      * device ACLs, signing keys, key sets — so the next device request gets a
      * fresh signature with a newer issuedAt. A device that applied a set

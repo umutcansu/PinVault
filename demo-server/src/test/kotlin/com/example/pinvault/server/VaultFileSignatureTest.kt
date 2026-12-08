@@ -31,7 +31,9 @@ import kotlin.test.*
  * Asserts:
  *  - a 200 download carries an X-Vault-Signature valid over key+version+hash
  *  - that same signature does NOT verify against tampered content
- *  - a 304 carries NO signature (nothing new to trust)
+ *  - a 304 carries no signature for a client that does not read one there,
+ *    and the file's signatures again for one that does (`keykinds`): after a
+ *    signing-key rotation the device's copy has none by the new key
  *  - with no signer wired, no signature header is emitted (back-compat)
  */
 class VaultFileSignatureTest {
@@ -184,6 +186,37 @@ class VaultFileSignatureTest {
         val resp = client.get("/api/v1/vault/ts3?version=$current")
         assertEquals(HttpStatusCode.NotModified, resp.status)
         assertNull(resp.headers["X-Vault-Signature"], "304 must not carry a signature")
+    }
+
+    @Test
+    fun `a not modified answer brings the signatures again to a client that reads them there`() = testApplication {
+        configureApp()
+        val content = "trust-anchor-bytes".toByteArray()
+        client.put("/api/v1/config-apis/$testApi/vault/ts5?policy=public") {
+            setBody(content); contentType(ContentType.Application.OctetStream)
+        }
+        val current = vaultFileStore.get(testApi, "ts5")!!.version
+
+        // Nothing was downloaded yet, so nothing is cached: the file is signed for this answer.
+        val cold = client.get("/api/v1/vault/ts5?version=$current") { header("X-PinVault-Features", "keykinds") }
+        assertEquals(HttpStatusCode.NotModified, cold.status)
+        assertTrue(signingService.verify(canonical("ts5", current, content), cold.headers["X-Vault-Signature"]!!))
+        assertTrue(signingService.verify(canonicalV2(testApi, "ts5", current, content), cold.headers["X-Vault-Signature-V2"]!!))
+        assertNotNull(cold.headers["X-Vault-Signatures-V2"])
+
+        // Among other features, and from the cache now.
+        val warm = client.get("/api/v1/vault/ts5?version=$current") { header("X-PinVault-Features", "redelivery, keykinds ,forbidden-as-409") }
+        assertEquals(cold.headers["X-Vault-Signature"], warm.headers["X-Vault-Signature"], "the cached signature, not a new one")
+
+        // A device that says it holds a NEWER version gets no signature: none could verify for its copy.
+        val ahead = client.get("/api/v1/vault/ts5?version=${current + 1}") { header("X-PinVault-Features", "keykinds") }
+        assertEquals(HttpStatusCode.NotModified, ahead.status)
+        assertNull(ahead.headers["X-Vault-Signature"])
+        assertNull(ahead.headers["X-Vault-Signature-V2"])
+
+        // A client that does not ask gets none, as before.
+        val old = client.get("/api/v1/vault/ts5?version=$current") { header("X-PinVault-Features", "redelivery,multisig,keyset") }
+        assertNull(old.headers["X-Vault-Signature"])
     }
 
     @Test

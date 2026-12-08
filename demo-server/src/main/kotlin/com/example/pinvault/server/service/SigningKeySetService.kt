@@ -39,6 +39,25 @@ class SigningKeySetService(
 
     val enabled: Boolean get() = recoveryPublicKeys.isNotEmpty()
 
+    init {
+        // A set published by an earlier version of the server may list a key
+        // the devices' key reader refuses today (a compressed point, a curve
+        // written as explicit parameters): upgraded apps then refuse the set
+        // and every config response that carries it.
+        if (enabled) {
+            val stored = runCatching { store.latest() }.getOrNull()
+            val refused = stored?.let { parse(it.payload) }?.keys.orEmpty().filter { runCatching { SigningKeys.decodePublicKey(it) }.isFailure }
+            if (refused.isNotEmpty()) {
+                org.slf4j.LoggerFactory.getLogger(SigningKeySetService::class.java).error(
+                    "The published signing-key set v{} lists {} key(s) the device libraries no longer read ({}…). Apps on a current " +
+                        "library refuse this set and every config that carries it. Publish version {} with each key in its standard " +
+                        "form (EC P-256 / P-384 / P-521, named curve, uncompressed point).",
+                    stored!!.version, refused.size, refused.first().take(16), stored.version + 1
+                )
+            }
+        }
+    }
+
     /**
      * The ids of this server's Config APIs (an app's `serverScope` is one of
      * them); Main sets it once they exist. One set is relayed to all of them,
@@ -117,8 +136,14 @@ class SigningKeySetService(
         // The same limit devices apply (SignatureTrust): a set they would
         // refuse must not be relayed to them.
         if (parsed.keys.size > MAX_SET_KEYS) throw Rejected("the set lists ${parsed.keys.size} keys; devices accept at most $MAX_SET_KEYS.")
+        // Only keys the server can check itself are relayed: an EC key on
+        // P-256, P-384 or P-521, read by the rule the devices use (SpkiKeys).
         parsed.keys.forEach { key ->
-            try { SigningKeys.decodePublicKey(key) } catch (_: Exception) { throw Rejected("not an EC public key: ${key.take(16)}…") }
+            try {
+                SigningKeys.decodePublicKey(key)
+            } catch (e: Exception) {
+                throw Rejected("a listed key is ${e.message ?: "not a public key"}: ${key.take(16)}…")
+            }
         }
         if (parsed.keys.any { key -> recoveryPublicKeys.any { it.first == key } }) {
             throw Rejected("a recovery key may not also be a signing key.")
@@ -217,7 +242,8 @@ class SigningKeySetService(
         Parsed(
             type = obj["type"]?.jsonPrimitive?.content,
             version = obj["version"]?.jsonPrimitive?.intOrNull ?: 0,
-            keys = obj["keys"]?.jsonArray?.map { it.jsonPrimitive.content }?.filter { it.isNotBlank() }
+            // Every entry is kept: a device refuses a set with an entry that is no key (an empty one too).
+            keys = obj["keys"]?.jsonArray?.map { it.jsonPrimitive.content }
                 ?.map { runCatching { SigningKeys.canonical(it) }.getOrDefault(it) }?.distinct().orEmpty(),
             requiredSignatures = obj["requiredSignatures"]?.jsonPrimitive?.intOrNull ?: 1,
             scopes = (listOfNotNull((obj["configApiId"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content) +
