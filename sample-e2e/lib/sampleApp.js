@@ -34,7 +34,7 @@ const RESULT = {
   // "Sıfırla" sonucu iki satırdan oluşur: "PinVault sıfırlandı" + pinli istek
   // denemesi ("Pinli istek reddedildi" ya da "İSTEK GEÇTİ"). Büyük/küçük harf
   // farkı için [Ss]: "Sıfırlandı ve yeniden başlatıldı" ve "PinVault sıfırlandı".
-  settings: /([Ss]ıfırland[ıi]|Ayarlar uygulandı|init tekrar çağrıldı|init çağrıldı|Planlı işler|planlı iş yok|iptal edildi|planlandı|istemci bağlandı|istemci başarısız|İSTEK GEÇTİ)/,
+  settings: /([Ss]ıfırland[ıi]|Ayarlar uygulandı|init tekrar çağrıldı|init çağrıldı|Planlı işler|planlı iş yok|iptal edildi|planlandı|istemci bağlandı|istemci başarısız|İSTEK GEÇTİ|İstemci tutuldu|istemci tutulacak|Tutulan istemci)/,
 };
 
 const VAULT_BUTTONS = {
@@ -401,6 +401,21 @@ class SampleApp {
 
   resetAndProbe() {
     return this.press('resetButton', RESULT.settings, 'sıfırlama sonucu');
+  }
+
+  /** Ayarlar → "İstemciyi tut": şimdiki kurulumdan bir pinli istemci saklanır. */
+  holdClient() {
+    return this.press('holdClientButton', RESULT.settings, 'istemci tutuldu');
+  }
+
+  /** Ayarlar → "Açılışta tut": bir sonraki açılışta, PinVault başlarken alınan istemci saklanır. */
+  holdClientAtStart() {
+    return this.press('holdAtStartButton', RESULT.settings, 'açılışta istemci tutulacak');
+  }
+
+  /** Ayarlar → "Tutulanla dene": saklanan istemciyle hedefe pinli GET. */
+  probeHeldClient() {
+    return this.press('heldClientButton', RESULT.settings, 'tutulan istemci sonucu', 60_000);
   }
 
   reinit() {

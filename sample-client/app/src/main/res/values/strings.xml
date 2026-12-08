@@ -193,4 +193,11 @@
     <string name="settings_work_cancelled">✅ Periyodik güncelleme iptal edildi</string>
     <string name="settings_work_scheduled">✅ Periyodik güncelleme planlandı (15 dk)</string>
     <string name="mtls_link_refused">Bağlantı reddedildi — QR kodu ya da bağlantı token dışında bir şey (adres, pin) taşıyor</string>
+    <!-- Ayarlar: önceden alınmış istemci (reset / başarısız açılış sonrası kapalı kalmalı) -->
+    <string name="settings_hold_client">İstemciyi tut</string>
+    <string name="settings_hold_at_start">Açılışta tut</string>
+    <string name="settings_held_client">Tutulanla dene</string>
+    <string name="settings_held_now">İstemci tutuldu (şimdiki PinVault kurulumundan alındı).</string>
+    <string name="settings_hold_at_start_set">Bir sonraki açılışta, PinVault başlarken alınan istemci tutulacak.</string>
+    <string name="settings_held_none">Tutulan istemci yok.</string>
 </resources>

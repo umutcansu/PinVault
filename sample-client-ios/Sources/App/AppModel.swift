@@ -652,6 +652,7 @@ final class AppModel: ObservableObject {
             }
             await onInitResult(gen, result)
         }
+        TestControls.afterStartBegan()
     }
 
     private func onInitResult(_ gen: Int, _ result: InitResult) {

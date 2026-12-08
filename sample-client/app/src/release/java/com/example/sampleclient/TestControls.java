@@ -38,6 +38,10 @@ final class TestControls {
      * kalmış düz ya da şifreli P12 dosyası ve onu açan Keystore anahtarı
      * varsa silinir: kullanılmayan bir özel anahtar telefonda durmasın.
      */
+    /** Test derlemelerinde açılışta istemci tutar; release'te yok. */
+    static void afterInitStarted(Context context) {
+    }
+
     static void onAppStart(Context context) {
         for (String name : MANUAL_P12_FILES) {
             wipe(new File(context.getFilesDir(), name));

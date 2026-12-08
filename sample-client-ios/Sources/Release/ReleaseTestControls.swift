@@ -29,6 +29,11 @@ enum TestControls {
         Keychain.delete(manualP12KeyAccount)
     }
 
+    /// Test derlemelerinde açılışta oturum tutar; Release'te yok.
+    static func afterStartBegan() {
+        // Bilerek boş.
+    }
+
     /// Elle P12 Release'te yok.
     static func loadManualIdentity() -> ManualP12Identity? {
         nil

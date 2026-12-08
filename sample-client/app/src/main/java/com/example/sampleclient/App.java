@@ -889,6 +889,7 @@ public class App extends Application {
         } else {
             PinVault.INSTANCE.init(getApplicationContext(), config, customApi, onResult);
         }
+        TestControls.afterInitStarted(this);
     }
 
     /** Başlatma sonucu: {@code generation} hâlâ güncelse durumu yazar, hazırsa periyodik güncellemeyi kurar. */

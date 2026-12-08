@@ -41,6 +41,9 @@ public class SettingsActivity extends ActionActivity {
     private Button resetButton;
     private Button reinitButton;
     private Button restartButton;
+    private Button holdClientButton;
+    private Button holdAtStartButton;
+    private Button heldClientButton;
     private Button workInfoButton;
     private Button cancelWorkButton;
     private Button scheduleWorkButton;
@@ -66,6 +69,9 @@ public class SettingsActivity extends ActionActivity {
         resetButton = findViewById(R.id.resetButton);
         reinitButton = findViewById(R.id.reinitButton);
         restartButton = findViewById(R.id.restartButton);
+        holdClientButton = findViewById(R.id.holdClientButton);
+        holdAtStartButton = findViewById(R.id.holdAtStartButton);
+        heldClientButton = findViewById(R.id.heldClientButton);
         workInfoButton = findViewById(R.id.workInfoButton);
         cancelWorkButton = findViewById(R.id.cancelWorkButton);
         scheduleWorkButton = findViewById(R.id.scheduleWorkButton);
@@ -85,6 +91,9 @@ public class SettingsActivity extends ActionActivity {
         resetButton.setOnClickListener(v -> resetAndProbe());
         reinitButton.setOnClickListener(v -> reinit());
         restartButton.setOnClickListener(v -> restart());
+        holdClientButton.setOnClickListener(v -> holdClient());
+        holdAtStartButton.setOnClickListener(v -> holdAtStart());
+        heldClientButton.setOnClickListener(v -> probeHeldClient());
         workInfoButton.setOnClickListener(v -> showWork());
         cancelWorkButton.setOnClickListener(v -> cancelWork());
         scheduleWorkButton.setOnClickListener(v -> scheduleWork());
@@ -122,6 +131,9 @@ public class SettingsActivity extends ActionActivity {
         restartButton.setEnabled(idle);
         reinitButton.setEnabled(idle);
         resetButton.setEnabled(idle && ready);
+        holdClientButton.setEnabled(idle && ready);
+        holdAtStartButton.setEnabled(idle);
+        heldClientButton.setEnabled(idle);
         settingsClientButton.setEnabled(idle && ready);
         workInfoButton.setEnabled(idle && ready);
         cancelWorkButton.setEnabled(idle && ready);
@@ -206,6 +218,35 @@ public class SettingsActivity extends ActionActivity {
             ((App) getApplication()).startPinVault();
             InitState.Snapshot s = App.INIT.awaitSettled(INIT_WAIT_MS);
             return getString(wasReady ? R.string.settings_reinit_skipped : R.string.settings_reinit_done, describeInit(s));
+        });
+    }
+
+    /** Şimdiki kurulumdan bir pinli istemci alır ve saklar (reset sonrası denemek için). */
+    private void holdClient() {
+        runAction(getString(R.string.settings_hold_client), () -> {
+            TestControls.holdNow();
+            return getString(R.string.settings_held_now);
+        });
+    }
+
+    /** Bir sonraki açılışta, init döner dönmez (ilk config çekilirken) alınan istemciyi saklatır. */
+    private void holdAtStart() {
+        runAction(getString(R.string.settings_hold_at_start), () -> {
+            TestControls.holdAtNextStart(this);
+            return getString(R.string.settings_hold_at_start_set);
+        });
+    }
+
+    /**
+     * Tutulan istemciyle hedefe pinli GET. reset() ya da başarısız bir açılış
+     * sonrası bu istemci kapalı kalmalı: pin kurtarması config de çekmemeli.
+     */
+    private void probeHeldClient() {
+        runAction(getString(R.string.connecting_fmt, App.TARGET_URL), () -> {
+            OkHttpClient held = TestControls.heldClient();
+            if (held == null) return getString(R.string.settings_held_none);
+            return pinnedGet(held, App.TARGET_URL,
+                    "Tutulan istemci bağlandı", "Tutulan istemci reddedildi", TestControls.heldOrigin());
         });
     }
 
