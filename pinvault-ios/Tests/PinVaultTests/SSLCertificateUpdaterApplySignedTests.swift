@@ -199,6 +199,34 @@ final class SSLCertificateUpdaterApplySignedTests: XCTestCase {
         XCTAssertEqual(provider.currentConfig?.pins.first?.sha256, [pin1, pin2])
     }
 
+    // Kotlin syncTrustAnchors records the set in force at an anchor change, not
+    // the version remembered from the old recovery keys: otherwise the new
+    // epoch's first sets (v1, v2, …) are "not newer" and never reset the
+    // watermarks a key they revoke pushed up.
+    func testAfterTheRecoveryKeysChangeTheNewEpochsFirstSetResetsTheWatermarks() async throws {
+        let recovery2 = TestSigner()
+        func trust(_ recoveryKey: TestSigner) -> SignatureTrust {
+            SignatureTrust(configApiId: "default", builtInKeys: [keyA.pub], builtInThreshold: 1,
+                           recoveryKeys: [recoveryKey.pub], recoveryThreshold: 1, store: keyStore)
+        }
+        // Old build: set v3 under the old recovery key.
+        let before = await updater(trust: trust(recovery)).applySigned(signed(payload(4, issuedAt: now), signer: keyA, keySet: keySet(3, [keyA])))
+        XCTAssertEqual(before, .updated(newVersion: 4))
+
+        // App update: other recovery keys. Key A (compiled in) is then stolen and
+        // pushes the issuedAt watermark to the edge of the allowed skew.
+        let updated = updater(trust: trust(recovery2))
+        let forged = await updated.applySigned(signed(payload(5, issuedAt: now + 50 * 60_000), signer: keyA))
+        XCTAssertEqual(forged, .updated(newVersion: 5))
+
+        // The new epoch's first set revokes key A; its config, signed by key B, is
+        // older than the forged watermark — and must be taken (the watermarks reset).
+        let setPayload = keySetPayload(version: 1, keys: [keyB.pub])
+        let set = SignedKeySet(payload: setPayload, signatures: [SignatureEntry(keyId: recovery2.id, signature: recovery2.sign(setPayload))])
+        let healed = await updated.applySigned(signed(payload(6, issuedAt: now + 1), signer: keyB, keySet: set))
+        XCTAssertEqual(healed, .updated(newVersion: 6), "the new epoch's set v1 resets the watermarks the revoked key raised")
+    }
+
     func testTheFloorHoldsOnlyUnderTheAnchorsItWasRecordedUnder() throws {
         let t = trust(keys: [keyA], withRecovery: true)
         t.setFloorProvider { KeySetFloor(version: 2, anchors: t.recoveryFingerprint()) }

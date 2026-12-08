@@ -25,15 +25,26 @@ final class SpyConfigStore: UpdaterConfigStore, @unchecked Sendable {
     func getCurrentIssuedAt() throws -> Int64 { try base.getCurrentIssuedAt() }
     func getVersionWatermarks() throws -> [String: Int] { try base.getVersionWatermarks() }
 
+    /// Set to a version: saving a config of that version fails as an unreadable Keychain would.
+    let failSaveOfVersion = Locked<Int?>(nil)
     func save(_ config: CertificateConfig, envelope: StoredEnvelope?) throws {
+        if let failing = failSaveOfVersion.get(), failing == config.version {
+            throw PinVaultError.storeUnreadable(message: "Keychain unavailable (test)")
+        }
         lock.withLock { _saves.append(config) }
         try base.save(config, envelope: envelope)
     }
 
     func load() throws -> CertificateConfig? { try base.load() }
     func loadEnvelope() throws -> StoredEnvelope? { try base.loadEnvelope() }
-    func markRolledBack(_ config: CertificateConfig) throws { try base.markRolledBack(config) }
+    /// Set: the next markRolledBack fails as an unreadable Keychain would.
+    let failMarkRolledBack = Locked(false)
+    func markRolledBack(_ config: CertificateConfig) throws {
+        if failMarkRolledBack.get() { throw PinVaultError.storeUnreadable(message: "Keychain unavailable (test)") }
+        try base.markRolledBack(config)
+    }
     func isRolledBack(_ config: CertificateConfig) throws -> Bool { try base.isRolledBack(config) }
+    func clearRolledBack() throws { try base.clearRolledBack() }
 
     func clearActive(keepAsWatermarks: Bool) throws {
         lock.withLock { _clearActiveCalls += 1 }

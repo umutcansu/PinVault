@@ -14,6 +14,7 @@ protocol UpdaterConfigStore: AnyObject, Sendable {
     func isActiveEnvelope(_ envelope: StoredEnvelope) throws -> Bool
     func markRolledBack(_ config: CertificateConfig) throws
     func isRolledBack(_ config: CertificateConfig) throws -> Bool
+    func clearRolledBack() throws
     func clearActive(keepAsWatermarks: Bool) throws
     func resetWatermarks(keySetVersion: Int, anchors: String?) throws
     func keySetVersionSeen() throws -> Int?
@@ -275,6 +276,17 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     private func verifyPinnedConnection(previous: StoredConfig?) async throws -> InitResult {
         // The config updateNow just applied, remembered if it gets rolled back.
         let appliedConfig = httpClientProvider.currentConfig
+        // Marked as not yet verified BEFORE the check (the rollback mark): if
+        // the check fails and the storage then cannot write the rollback — or
+        // the process ends mid-check — the next start does not use it offline.
+        // A healthy check clears the mark again.
+        if let appliedConfig {
+            do {
+                try configStore.markRolledBack(appliedConfig)
+            } catch {
+                Self.log.w("The new config could not be marked as unverified before the health check: \(ErrorMessage.of(error) ?? "\(error)")")
+            }
+        }
         let healthy: Bool
         do {
             healthy = try await configApi.healthCheck()
@@ -293,6 +305,7 @@ final class SSLCertificateUpdater: @unchecked Sendable {
 
         if healthy {
             Self.log.d("Pinned connection verified — health check OK")
+            if let appliedConfig { clearUnverifiedMark(appliedConfig) }
             return .ready(version: try configStore.getCurrentVersion())
         }
         Self.log.e("Health check unhealthy after config update — rolling the new config back")
@@ -312,6 +325,17 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         )
     }
 
+    /// Takes the "not yet verified" mark off a config that passed the health
+    /// check. A failed write leaves it marked: the next start then refuses it
+    /// offline and checks it again online (fail closed, never the other way).
+    private func clearUnverifiedMark(_ config: CertificateConfig) {
+        do {
+            if try configStore.isRolledBack(config) { try configStore.clearRolledBack() }
+        } catch {
+            Self.log.w("The verified config's mark could not be cleared: \(ErrorMessage.of(error) ?? "\(error)")")
+        }
+    }
+
     /// Undoes the config ``updateNow()`` just applied. The replay watermarks
     /// stay where the rejected config put them (the store never lowers them);
     /// the rejected config itself is remembered (`markRolledBack`) so exactly
@@ -327,17 +351,26 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             Self.log.w("Health check failed, but a newer config was applied meanwhile — not rolling back")
             return
         }
-        if let appliedConfig { try configStore.markRolledBack(appliedConfig) }
+        // In memory first: whatever the storage does next, this process does
+        // not pin with the config the check refused.
         if let previous {
-            // With its envelope: the restored config must pass the same check
-            // as any other stored config the next time it is read.
-            try configStore.save(previous.config, envelope: previous.envelope)
             httpClientProvider.swap(previous.config)
             Self.log.w("Rolled back to previous config v\(previous.config.computedVersion()) after the post-update health check failed")
         } else {
-            try configStore.clearActive(keepAsWatermarks: true)
             httpClientProvider.reset()
             Self.log.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
+        }
+        // Then the store: the refused config marked (normally done already,
+        // before the check), the previous config back with its envelope — the
+        // restored config must pass the same check as any other stored config
+        // the next time it is read — or the active one cleared. Should a write
+        // fail, the start fails; a stored config that IS the marked one is not
+        // used by the next start either (``loadStored()``).
+        if let appliedConfig { try configStore.markRolledBack(appliedConfig) }
+        if let previous {
+            try configStore.save(previous.config, envelope: previous.envelope)
+        } else {
+            try configStore.clearActive(keepAsWatermarks: true)
         }
     }
 
@@ -390,6 +423,13 @@ final class SSLCertificateUpdater: @unchecked Sendable {
                     let delayMs = Self.retryBaseDelayMs * Int64(attempt)
                     Self.log.w("Attempt \(attempt) failed, retrying in \(delayMs)ms")
                     await sleep(delayMs)
+                    // A cancelled start stops here (Kotlin: delay() throws). The
+                    // wait returns at once when cancelled; going on would make
+                    // the remaining attempts back to back, without any pause.
+                    if Task.isCancelled {
+                        Self.log.w("Config update cancelled — no further attempts")
+                        return .failed(reason: "Config update was cancelled", exception: CancellationError())
+                    }
                 }
             }
         }
@@ -532,7 +572,12 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             try configStore.setTrustAnchorsSeen(anchors)
         default:
             Self.log.w("The app's compiled-in signing keys changed — replay watermarks reset")
-            try configStore.resetWatermarks(keySetVersion: try configStore.keySetVersionSeen() ?? verifier.keySetVersion(), anchors: anchors)
+            // With the set in force NOW as the version on record (Kotlin the
+            // same): a set signed by recovery keys this build no longer ships
+            // does not count any more, and the version remembered from it would
+            // make the new epoch's first sets (v1, v2, …) "not newer" — they
+            // would never reset the watermarks a key they revoke pushed up.
+            try configStore.resetWatermarks(keySetVersion: try verifier.keySetVersion(), anchors: anchors)
             try configStore.setTrustAnchorsSeen(anchors)
             _ = try loadStored()
         }
@@ -554,6 +599,15 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     /// what the store holds is used as it is.
     private func loadStored() throws -> StoredConfig? {
         guard let stored = try configStore.load() else { return nil }
+        // The config a health check refused, still stored because the rollback
+        // could not write the previous one: not used (accepting it later
+        // clears the mark, so a stored config is the marked one only then).
+        if try configStore.isRolledBack(stored) {
+            Self.log.e("Stored config v\(stored.version) not used — a failed health check rolled it back")
+            if httpClientProvider.currentConfig != nil { httpClientProvider.reset() }
+            discardedStoredConfig.set("the stored config is not used because a failed health check rolled it back")
+            return nil
+        }
         guard let verifier else { return StoredConfig(config: stored, envelope: nil) }
         if try keySetBelowFloor(verifier) {
             // The signing-key set on disk is older than one this device applied

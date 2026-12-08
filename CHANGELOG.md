@@ -124,6 +124,26 @@
   failed handshake), and so does React Native's WebSocket client. Still open:
   the certificates of a reused connection or resumed TLS session are not
   compared with the pins again for an upgrade.
+- **Libraries: a config the health check refused is never the one a later
+  start comes up with.** The config a start just applied is marked as not yet
+  verified before the post-update health check, and the mark goes when the
+  check passes. A rollback is done in memory first, then written; should the
+  storage fail while writing it (or the process end mid-check), the start
+  fails and the next one does not use the marked config offline — online it
+  is applied and checked again. It used to stay live and stored, and the next
+  offline start came up with it. Both platforms.
+- **iOS: the first signing-key sets after an app update with other recovery
+  keys reset the replay watermarks.** At such an update iOS kept the key-set
+  version remembered from the old recovery keys, so the new keys' sets v1,
+  v2, … were "not newer" and never reset the watermarks a key they revoke had
+  pushed up: a valid config signed by the new key was refused as a replay.
+  Now the version in force is recorded, as on Android.
+- **Android: a trusted-clock reference lowered by a newer config is written
+  even when the first write fails.** It was tried once; after a restart the
+  reference that ran ahead was read again and the stored config looked
+  expired (iOS already retried).
+- **iOS: a cancelled start stops retrying.** The wait between attempts
+  returned at once when cancelled and the remaining attempts ran back to back.
 - **Libraries: `maxRetryCount` reaches the Config API blocks.** Every block
   made 3 start attempts whatever `PinVaultConfig.maxRetryCount` said (Android
   hard-coded 3, iOS did not pass the value); now the value is used, kept within

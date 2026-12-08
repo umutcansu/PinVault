@@ -334,6 +334,16 @@ final class CertificateConfigStore: Sendable {
             .apply()
     }
 
+    /// Forgets the mark of ``markRolledBack(_:)`` (a config that passed the
+    /// health check after all).
+    func clearRolledBack() throws {
+        try prefs.edit()
+            .remove(Self.keyRolledBackIssuedAt)
+            .remove(Self.keyRolledBackDigest)
+            .remove(Self.keyRolledBackShape)
+            .apply()
+    }
+
     /// True when `config` is the config ``markRolledBack(_:)`` recorded.
     func isRolledBack(_ config: CertificateConfig) throws -> Bool {
         guard config.issuedAt > 0 else { return false }

@@ -65,6 +65,47 @@ class ConfigExpiryTest {
         expiresAt = expiresAt
     )
 
+    // ── Phase 3.2: the storage fails while the health check's rollback writes ──
+
+    @Test
+    fun `a rollback the storage cannot write does not leave the unhealthy config to start with`() = runTest {
+        store.save(config(4, issuedAt = now - 2 * hour, expiresAt = now + hour))
+        val unhealthy = CertificateConfig(
+            version = 5, pins = listOf(HostPin("api.test", listOf(pin1, "C".repeat(43) + "="), version = 5)),
+            issuedAt = now - hour, expiresAt = now + hour
+        )
+        coEvery { api.fetchConfig(any()) } returns unhealthy
+        coEvery { api.healthCheck() } returns false
+        // Putting v4 back fails, as an unusable Keystore would.
+        val failing = io.mockk.spyk(store)
+        io.mockk.every { failing.save(match { it.version == 4 }, any()) } throws
+            io.github.umutcansu.pinvault.model.StoreUnreadableException("Keystore unavailable (test)")
+        fun updaterOver(s: CertificateConfigStore) = SSLCertificateUpdater(
+            context = mockk(relaxed = true), configApi = api, configStore = s, httpClientProvider = provider,
+            maxRetryCount = 1, clock = { now }
+        )
+
+        val result = updaterOver(failing).initializeAndUpdate()
+        assertTrue("$result", (result as InitResult.Failed).exception is io.github.umutcansu.pinvault.model.StoreUnreadableException)
+        assertEquals("rolled back in memory first", 4, provider.currentConfig?.version)
+        assertEquals("the store still holds the refused config…", 5, store.load()?.version)
+        assertTrue("…marked before the check", store.isRolledBack(unhealthy))
+
+        // Next init: storage works again, backend unreachable — not Ready with v5.
+        coEvery { api.fetchConfig(any()) } throws java.io.IOException("offline")
+        val offline = updater().initializeAndUpdate() as InitResult.Failed
+        assertTrue(offline.reason, offline.reason.contains("health check"))
+        assertTrue(offline.exception is io.github.umutcansu.pinvault.model.NoConfigAvailableException)
+
+        // Online again with the same config: applied again and checked again, then the mark goes.
+        coEvery { api.fetchConfig(any()) } returns unhealthy
+        coEvery { api.healthCheck() } returns true
+        assertEquals(InitResult.Ready(5), updater().initializeAndUpdate())
+        assertTrue(!store.isRolledBack(unhealthy))
+        coEvery { api.fetchConfig(any()) } throws java.io.IOException("offline")
+        assertEquals("a verified config starts offline", InitResult.Ready(5), updater().initializeAndUpdate())
+    }
+
     // ── Expiry at init ──────────────────────────────────────────────────
 
     @Test

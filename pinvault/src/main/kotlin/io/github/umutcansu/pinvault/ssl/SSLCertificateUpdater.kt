@@ -288,6 +288,17 @@ internal class SSLCertificateUpdater(
     private suspend fun verifyPinnedConnection(previous: StoredConfig?): InitResult {
         // The config updateNow just applied, remembered if it gets rolled back.
         val appliedConfig = httpClientProvider.currentConfig
+        // Marked as not yet verified BEFORE the check (the rollback mark): if
+        // the check fails and the storage then cannot write the rollback — or
+        // the process ends mid-check — the next init does not use it offline.
+        // A healthy check clears the mark again (iOS the same).
+        if (appliedConfig != null) {
+            try {
+                configStore.markRolledBack(appliedConfig)
+            } catch (e: Exception) {
+                Timber.w(e, "The new config could not be marked as unverified before the health check")
+            }
+        }
         val healthy = try {
             configApi.healthCheck()
         } catch (e: javax.net.ssl.SSLPeerUnverifiedException) {
@@ -310,6 +321,7 @@ internal class SSLCertificateUpdater(
 
         if (healthy) {
             Timber.d("Pinned connection verified — health check OK")
+            if (appliedConfig != null) clearUnverifiedMark(appliedConfig)
             return InitResult.Ready(configStore.getCurrentVersion())
         }
 
@@ -339,6 +351,19 @@ internal class SSLCertificateUpdater(
      * active config is cleared (watermarks kept) and the client is reset to
      * fail-closed, which is the same state the device had before this init.
      */
+    /**
+     * Takes the "not yet verified" mark off a config that passed the health
+     * check. A failed write leaves it marked: the next init then refuses it
+     * offline and checks it again online (fail closed, never the other way).
+     */
+    private fun clearUnverifiedMark(config: CertificateConfig) {
+        try {
+            if (configStore.isRolledBack(config)) configStore.clearRolledBack()
+        } catch (e: Exception) {
+            Timber.w(e, "The verified config's mark could not be cleared")
+        }
+    }
+
     private suspend fun rollBackAfterFailedHealthCheck(previous: StoredConfig?, appliedConfig: CertificateConfig?) = updateLock.withLock {
         // The health check ran outside the lock: a worker's or the pin
         // recovery's updateNow may have applied a newer config meanwhile.
@@ -347,21 +372,26 @@ internal class SSLCertificateUpdater(
             Timber.w("Health check failed, but a newer config was applied meanwhile — not rolling back")
             return@withLock
         }
-        appliedConfig?.let { configStore.markRolledBack(it) }
+        // In memory first: whatever the storage does next, this process does
+        // not pin with the config the check refused.
         if (previous != null) {
-            // With its envelope: the restored config must pass the same
-            // check as any other stored config the next time it is read.
-            configStore.save(previous.config, previous.envelope)
             httpClientProvider.swap(previous.config)
             Timber.w(
                 "Rolled back to previous config v%d after the post-update health check failed",
                 previous.config.computedVersion()
             )
         } else {
-            configStore.clearActive()
             httpClientProvider.reset()
             Timber.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
         }
+        // Then the store: the refused config marked (normally done already,
+        // before the check), the previous config back with its envelope — the
+        // restored config must pass the same check as any other stored config
+        // the next time it is read — or the active one cleared. Should a write
+        // fail, the init fails; a stored config that IS the marked one is not
+        // used by the next init either (loadStored).
+        appliedConfig?.let { configStore.markRolledBack(it) }
+        if (previous != null) configStore.save(previous.config, previous.envelope) else configStore.clearActive()
     }
 
     /**
@@ -631,6 +661,15 @@ internal class SSLCertificateUpdater(
      */
     private fun loadStored(): StoredConfig? {
         val stored = configStore.load() ?: return null
+        // The config a health check refused, still stored because the rollback
+        // could not write the previous one: not used (accepting it later
+        // clears the mark, so a stored config is the marked one only then).
+        if (configStore.isRolledBack(stored)) {
+            Timber.e("Stored config v%d not used — a failed health check rolled it back", stored.version)
+            if (httpClientProvider.currentConfig != null) httpClientProvider.reset()
+            discardedStoredConfig = "the stored config is not used because a failed health check rolled it back"
+            return null
+        }
         val verifier = verifier ?: return StoredConfig(stored, null)
 
         // The signing-key set this device applied is gone: what the stored

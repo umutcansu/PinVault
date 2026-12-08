@@ -223,6 +223,15 @@ internal class CertificateConfigStore private constructor(
             .apply()
     }
 
+    /** Forgets the mark of [markRolledBack] (a config that passed the health check after all). */
+    fun clearRolledBack() {
+        prefs.edit()
+            .remove(KEY_ROLLED_BACK_ISSUED_AT)
+            .remove(KEY_ROLLED_BACK_DIGEST)
+            .remove(KEY_ROLLED_BACK_SHAPE)
+            .apply()
+    }
+
     /** True when [config] is the config [markRolledBack] recorded. */
     fun isRolledBack(config: CertificateConfig): Boolean =
         config.issuedAt > 0L &&

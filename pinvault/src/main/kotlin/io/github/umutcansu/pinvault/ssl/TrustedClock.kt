@@ -55,11 +55,22 @@ internal class TrustedClock(
     private var lastLoadAttemptElapsed = Long.MIN_VALUE
     private var persisted = 0L
     private var nextWriteAttempt = Long.MIN_VALUE
+    /**
+     * A lowering ([resetTo]) that could not be persisted yet: written again
+     * at the next chance. The forward-only rule of [now] never would — the
+     * time is below what is on disk — and a restart would read the reference
+     * that ran ahead again (iOS `lowerPending`).
+     */
+    private var lowerPending = false
 
     /** The later of the wall clock and the carried-forward reference. Cheap: writes at most once per [PERSIST_STEP_MS]. */
     fun now(): Long = synchronized(lock) {
         val now = advance()
-        if (loaded && now - persisted >= PERSIST_STEP_MS && now >= nextWriteAttempt) write(now)
+        if (loaded && lowerPending && now >= nextWriteAttempt) {
+            writeLowered(now)
+        } else if (loaded && now - persisted >= PERSIST_STEP_MS && now >= nextWriteAttempt) {
+            write(now)
+        }
         now
     }
 
@@ -67,7 +78,7 @@ internal class TrustedClock(
     fun checkpoint() {
         synchronized(lock) {
             val now = advance()
-            if (loaded && now > persisted) write(now)
+            if (loaded && lowerPending) writeLowered(now) else if (loaded && now > persisted) write(now)
         }
     }
 
@@ -86,7 +97,7 @@ internal class TrustedClock(
             )
             reference = target
             referenceElapsed = elapsed()
-            write(target)
+            writeLowered(target)
         }
     }
 
@@ -126,6 +137,18 @@ internal class TrustedClock(
         } catch (e: Exception) {
             nextWriteAttempt = time + LOAD_RETRY_MS
             Timber.w(e, "Trusted clock: could not persist the reference — trying again later")
+        }
+    }
+
+    private fun writeLowered(time: Long) {
+        try {
+            persist(time)
+            persisted = time
+            lowerPending = false
+        } catch (e: Exception) {
+            lowerPending = true
+            nextWriteAttempt = time + LOAD_RETRY_MS
+            Timber.w(e, "Trusted clock: could not persist the lowered reference — trying again later")
         }
     }
 
