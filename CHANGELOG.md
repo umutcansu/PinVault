@@ -43,7 +43,7 @@
   characters. Listings read sizes without loading content.
 - **Server and dashboard: stored versions and "go back to this version".**
   The server kept only a file's latest content. It now keeps the last 20
-  versions of every file (within 32 MiB per file; migration `V35`, seeded with
+  versions of every file (within 32 MiB per file; migration `V37`, seeded with
   the version each file has today), listed in the file's page with size, date
   and SHA-256 (`GET …/vault/{key}/versions`). **Go back to this version**
   (`POST …/vault/{key}/versions/{n}/restore`, gated as `vault_restore`, audited
@@ -67,7 +67,7 @@
   issued for an alias; behind it the device's token for the file is accepted
   too. Files and aliases share one namespace per Config API, an alias points
   only at a file, and an alias whose file was deleted answers like a name
-  nobody has. Migration `V34`.
+  nobody has. Migration `V36`.
 
 - **Server: revoke and forget now reach a device whose id the enrollment
   proved.** An identity enrolled with a token an administrator bound to the
@@ -87,6 +87,13 @@
   alone. Identities revoked before this change keep what they kept: repeat the
   revocation (`DELETE /api/v1/client-certs/{id}` on a revoked id is allowed) to
   cut their device off.
+- **Server: the vault file migrations are V36 and V37.** They were added as
+  V34 and V35, numbers PinVault Cloud already uses for its own tables: a
+  server that has both would not start. Nothing released carried the old
+  numbers. A database that applied them from a build of `main` between
+  2026-12-08 and this release needs their two rows taken out of
+  `flyway_schema_history` and the columns and tables they made dropped
+  (or start from a fresh database).
 - **Libraries: a refused config stays out of the clients on iOS too.** A start
   that ends "Force update required but backend unreachable" (or, on a device
   without its client certificate, with a stored config that demands an
