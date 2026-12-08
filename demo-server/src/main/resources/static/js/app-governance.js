@@ -753,6 +753,7 @@ const AUDIT_ACTIONS = [
   'device_key_reset', 'device_key_refused', 'device_rate_limited', 'test_hook_used',
   'client_cert_generated', 'client_cert_uploaded', 'enrollment_token_created',
   'vault_file_uploaded', 'vault_file_deleted', 'vault_policy_changed', 'vault_token_issued', 'vault_token_revoked',
+  'vault_file_viewed', 'vault_file_restored', 'vault_alias_set', 'vault_alias_deleted',
   'vault_enabled_changed', 'host_acl_changed', 'private_key_downloaded', 'bootstrap_pins_changed',
   'trust_roots_updated', 'admin_request_refused',
   'attestation_policy_updated', 'attestation_policy_floor_refused', 'attestation_device_annotated', 'attestation_device_forgotten',

@@ -57,8 +57,19 @@ class VaultFileStore(
         accessPolicy: String? = null,
         encryption: String? = null,
         /** The file's expiry (`VaultExpiry.parse`): null keeps what the row has, [ExpirySetting] of null clears it. */
-        expiresAt: ExpirySetting? = null
-    ) {
+        expiresAt: ExpirySetting? = null,
+        /** Whether the dashboard may show and edit the content as text: null keeps what the row has (off for a new file). */
+        panelEditable: Boolean? = null,
+        /**
+         * The version the writer saw (0: no such file). Another one now —
+         * someone saved in between — throws [VaultVersionConflict] and
+         * writes nothing. Null writes whatever is there.
+         */
+        expectedVersion: Int? = null,
+        /** Set when the content is that of an earlier version ([restore]): noted in the history. */
+        restoredFrom: Int? = null
+    ): Int {
+        var written = 0
         // One IMMEDIATE transaction: the version is read and then written. As
         // two steps, two uploads of one file at the same time both got version
         // N with different content, and a device holding the first answered
@@ -70,6 +81,12 @@ class VaultFileStore(
             val watermark = versionWatermark(conn, configApiId, key)
             // Metadata only: a file that no longer decrypts can still be replaced.
             val existing = meta(configApiId, key)
+            if (expectedVersion != null && expectedVersion != (existing?.version ?: 0)) {
+                throw VaultVersionConflict(key, expectedVersion, existing?.version ?: 0)
+            }
+            // Files and aliases share one namespace: a file under an alias's name
+            // would answer in the alias's place, with a version of its own.
+            if (existing == null && aliasExists(conn, configApiId, key)) throw VaultNameTaken(key, "alias")
             // Past the highest version this file ever had, also when it was deleted in
             // between: devices keep the newest version they verified as a floor, and a
             // file that started over at v1 would be refused by all of them (V32).
@@ -77,6 +94,7 @@ class VaultFileStore(
             val finalPolicy = accessPolicy ?: existing?.accessPolicy ?: "token"
             val finalEncryption = encryption ?: existing?.encryption ?: "plain"
             val finalExpiry = if (expiresAt != null) expiresAt.value else existing?.expiresAt
+            val finalEditable = panelEditable ?: existing?.panelEditable ?: false
             // at_rest, end_to_end and user_auth: store the content AES-256-GCM
             // encrypted; reads decrypt it transparently (see toEntry). The wire format
             // is unchanged: plain for at_rest, per-device envelope for the other two.
@@ -84,8 +102,9 @@ class VaultFileStore(
 
             conn.prepareStatement("""
                 INSERT OR REPLACE INTO vault_files
-                    (config_api_id, key, content, version, access_policy, encryption, updated_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?)
+                    (config_api_id, key, content, version, access_policy, encryption, updated_at, expires_at,
+                     label, description, panel_editable)
+                VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?)
             """).use { stmt ->
                 stmt.setString(1, configApiId)
                 stmt.setString(2, key)
@@ -94,15 +113,26 @@ class VaultFileStore(
                 stmt.setString(5, finalPolicy)
                 stmt.setString(6, finalEncryption)
                 stmt.setString(7, finalExpiry)
+                // INSERT OR REPLACE writes a new row: what the upload does not set is carried over.
+                stmt.setString(8, existing?.label)
+                stmt.setString(9, existing?.description)
+                stmt.setInt(10, if (finalEditable) 1 else 0)
                 stmt.executeUpdate()
             }
             raiseVersionWatermark(conn, configApiId, key)
+            bumpAliasesOf(conn, configApiId, key)
+            recordVersion(conn, configApiId, key, newVersion, storedContent, finalEncryption in ENCRYPTED_MODES,
+                finalPolicy, finalEncryption, sha256Hex(content), restoredFrom)
+            // A file kept encrypted from this upload on: the versions it had in the clear are encrypted with it.
+            if (finalEncryption in ENCRYPTED_MODES) sealHistory(conn, configApiId, key)
             conn.commit()
+            written = newVersion
             } catch (e: Exception) {
                 runCatching { conn.rollback() }
                 throw e
             }
         }
+        return written
     }
 
     private fun versionWatermark(conn: java.sql.Connection, configApiId: String, key: String): Int =
@@ -185,6 +215,14 @@ class VaultFileStore(
                 stmt.setString(7, key)
                 val updated = stmt.executeUpdate() > 0
                 if (updated) raiseVersionWatermark(conn, configApiId, key)
+                // A new version of the file is a new version of every alias that answers with it.
+                if (updated && (current.accessPolicy != accessPolicy || current.encryption != encryption)) {
+                    bumpAliasesOf(conn, configApiId, key)
+                    recordVersion(conn, configApiId, key, current.version + 1, storedContent, encryption in ENCRYPTED_MODES,
+                        accessPolicy, encryption, sha256Hex(current.content), null)
+                    // A file that is now kept encrypted keeps no earlier version in the clear.
+                    if (encryption in ENCRYPTED_MODES) sealHistory(conn, configApiId, key)
+                }
                 conn.commit()
                 return updated
             }
@@ -255,13 +293,147 @@ class VaultFileStore(
     fun meta(configApiId: String, key: String): VaultFileSummary? {
         db.connection().use { conn ->
             conn.prepareStatement("""
-                SELECT version, access_policy, encryption, expires_at FROM vault_files WHERE config_api_id = ? AND key = ?
+                SELECT version, access_policy, encryption, expires_at, label, description, panel_editable
+                FROM vault_files WHERE config_api_id = ? AND key = ?
             """).use { stmt ->
                 stmt.setString(1, configApiId)
                 stmt.setString(2, key)
                 val rs = stmt.executeQuery()
-                return if (rs.next()) VaultFileSummary(key, rs.getInt(1), 0, rs.getString(2), rs.getString(3), rs.getString(4)) else null
+                return if (rs.next()) VaultFileSummary(key, rs.getInt(1), 0, rs.getString(2), rs.getString(3), rs.getString(4),
+                    label = rs.getString(5), description = rs.getString(6), panelEditable = rs.getInt(7) == 1) else null
             }
+        }
+    }
+
+    /**
+     * Sets what administrators see of a file and whether the dashboard may
+     * open it: metadata only, the version does not move. A null argument
+     * keeps the value, an empty [label] / [description] clears it. False when
+     * there is no such file.
+     */
+    fun setInfo(configApiId: String, key: String, label: String?, description: String?, panelEditable: Boolean?): Boolean =
+        db.connection().use { conn ->
+            conn.prepareStatement("""
+                UPDATE vault_files SET
+                    label = CASE WHEN ? = 1 THEN ? ELSE label END,
+                    description = CASE WHEN ? = 1 THEN ? ELSE description END,
+                    panel_editable = COALESCE(?, panel_editable)
+                WHERE config_api_id = ? AND key = ?
+            """).use { stmt ->
+                stmt.setInt(1, if (label != null) 1 else 0)
+                stmt.setString(2, label?.ifEmpty { null })
+                stmt.setInt(3, if (description != null) 1 else 0)
+                stmt.setString(4, description?.ifEmpty { null })
+                if (panelEditable == null) stmt.setNull(5, java.sql.Types.INTEGER) else stmt.setInt(5, if (panelEditable) 1 else 0)
+                stmt.setString(6, configApiId)
+                stmt.setString(7, key)
+                stmt.executeUpdate() > 0
+            }
+        }
+
+    // ── Aliases: a second name a file is served under ─────────────────
+
+    /** The alias [alias] of this Config API, or null. */
+    fun alias(configApiId: String, alias: String): VaultAlias? = db.connection().use { conn ->
+        conn.prepareStatement(
+            "SELECT alias, target_key, version, updated_at FROM vault_aliases WHERE config_api_id = ? AND alias = ?"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, alias)
+            val rs = stmt.executeQuery()
+            if (rs.next()) VaultAlias(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4)) else null
+        }
+    }
+
+    /** Every alias of this Config API, by name. */
+    fun aliases(configApiId: String): List<VaultAlias> = db.connection().use { conn ->
+        conn.prepareStatement(
+            "SELECT alias, target_key, version, updated_at FROM vault_aliases WHERE config_api_id = ? ORDER BY alias"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            val rs = stmt.executeQuery()
+            buildList { while (rs.next()) add(VaultAlias(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4))) }
+        }
+    }
+
+    /**
+     * Points [alias] at the file [targetKey], making the alias when there is
+     * none. Its version goes past every version the name ever had — as an
+     * alias or as a file — so devices that fetched under it take the new
+     * content. Pointing it at the file it already answers with changes nothing.
+     *
+     * @throws VaultNameTaken when a file has that name
+     * @throws VaultAliasTargetMissing when [targetKey] is not a file (an alias cannot point at an alias)
+     */
+    fun setAlias(configApiId: String, alias: String, targetKey: String): VaultAlias {
+        db.immediateConnection().use { conn ->
+            inTransaction(conn) {
+                val watermark = versionWatermark(conn, configApiId, alias)   // first statement: takes the write lock
+                if (meta(configApiId, alias) != null) throw VaultNameTaken(alias, "file")
+                if (meta(configApiId, targetKey) == null) throw VaultAliasTargetMissing(targetKey)
+                val existing = conn.prepareStatement(
+                    "SELECT target_key, version FROM vault_aliases WHERE config_api_id = ? AND alias = ?"
+                ).use { stmt ->
+                    stmt.setString(1, configApiId)
+                    stmt.setString(2, alias)
+                    val rs = stmt.executeQuery()
+                    if (rs.next()) rs.getString(1) to rs.getInt(2) else null
+                }
+                if (existing?.first != targetKey) {
+                    conn.prepareStatement("""
+                        INSERT OR REPLACE INTO vault_aliases (config_api_id, alias, target_key, version, updated_at)
+                        VALUES (?, ?, ?, ?, datetime('now'))
+                    """).use { stmt ->
+                        stmt.setString(1, configApiId)
+                        stmt.setString(2, alias)
+                        stmt.setString(3, targetKey)
+                        stmt.setInt(4, maxOf(existing?.second ?: 0, watermark) + 1)
+                        stmt.executeUpdate()
+                    }
+                    raiseAliasWatermark(conn, configApiId, "alias = ?", alias)
+                }
+            }
+        }
+        return alias(configApiId, alias)!!
+    }
+
+    /** Removes an alias; its version high-water mark stays. False when there was none. */
+    fun deleteAlias(configApiId: String, alias: String): Boolean = db.connection().use { conn ->
+        conn.prepareStatement("DELETE FROM vault_aliases WHERE config_api_id = ? AND alias = ?").use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, alias)
+            stmt.executeUpdate() > 0
+        }
+    }
+
+    private fun aliasExists(conn: java.sql.Connection, configApiId: String, name: String): Boolean =
+        conn.prepareStatement("SELECT 1 FROM vault_aliases WHERE config_api_id = ? AND alias = ?").use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, name)
+            stmt.executeQuery().next()
+        }
+
+    /** The file [key] has a new version: so has every alias that answers with it. */
+    private fun bumpAliasesOf(conn: java.sql.Connection, configApiId: String, key: String) {
+        conn.prepareStatement(
+            "UPDATE vault_aliases SET version = version + 1, updated_at = datetime('now') WHERE config_api_id = ? AND target_key = ?"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            if (stmt.executeUpdate() == 0) return
+        }
+        raiseAliasWatermark(conn, configApiId, "target_key = ?", key)
+    }
+
+    private fun raiseAliasWatermark(conn: java.sql.Connection, configApiId: String, where: String, value: String) {
+        conn.prepareStatement(
+            """INSERT INTO vault_version_watermark (config_api_id, key, max_version)
+               SELECT config_api_id, alias, version FROM vault_aliases WHERE config_api_id = ? AND $where
+               ON CONFLICT(config_api_id, key) DO UPDATE SET max_version = MAX(max_version, excluded.max_version)"""
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, value)
+            stmt.executeUpdate()
         }
     }
 
@@ -276,16 +448,207 @@ class VaultFileStore(
         "pinvault-vault-at-rest:v1:$configApiId:$key".toByteArray(Charsets.UTF_8)
 
     fun delete(configApiId: String, key: String) {
-        db.connection().use { conn ->
-            conn.prepareStatement(
-                "DELETE FROM vault_files WHERE config_api_id = ? AND key = ?"
-            ).use { stmt ->
-                stmt.setString(1, configApiId)
-                stmt.setString(2, key)
-                stmt.executeUpdate()
+        // One transaction: an upload landing between the two deletes would lose the version it just stored.
+        db.immediateConnection().use { conn ->
+            inTransaction(conn) {
+                // Its stored versions go with it: a deleted file leaves no content behind.
+                for (table in listOf("vault_files", "vault_file_versions")) {
+                    conn.prepareStatement("DELETE FROM $table WHERE config_api_id = ? AND key = ?").use { stmt ->
+                        stmt.setString(1, configApiId)
+                        stmt.setString(2, key)
+                        stmt.executeUpdate()
+                    }
+                }
             }
         }
     }
+
+    // ── Stored versions: what "go back to this version" reads ─────────
+
+    /** The stored versions of a file, newest first, without content. */
+    fun versions(configApiId: String, key: String): List<VaultFileVersion> = db.connection().use { conn ->
+        conn.prepareStatement("""
+            SELECT version, length(content) AS stored, substr(content, 1, ${VaultAtRestCipher.MARKER_LEN}) AS head,
+                   sealed, access_policy, encryption, sha256, restored_from, created_at
+            FROM vault_file_versions WHERE config_api_id = ? AND key = ? ORDER BY version DESC
+        """).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            val rs = stmt.executeQuery()
+            buildList {
+                while (rs.next()) {
+                    // The size from the length and the first bytes: a listing loads no content.
+                    val stored = rs.getInt("stored")
+                    add(VaultFileVersion(
+                        version = rs.getInt("version"),
+                        size = if (rs.getInt("sealed") == 1) VaultAtRestCipher.plaintextSize(rs.getBytes("head") ?: ByteArray(0), stored) else stored,
+                        accessPolicy = rs.getString("access_policy"),
+                        encryption = rs.getString("encryption"),
+                        sha256 = rs.getString("sha256"),
+                        restoredFrom = rs.getInt("restored_from").takeIf { !rs.wasNull() },
+                        createdAt = rs.getString("created_at")
+                    ))
+                }
+            }
+        }
+    }
+
+    /**
+     * The content the file had at [version], or null when that version is not
+     * stored (never was, trimmed, or the file was deleted since).
+     *
+     * @throws VaultKeyMismatchException when it is kept encrypted and does not open with the current password
+     */
+    fun versionContent(configApiId: String, key: String, version: Int): ByteArray? {
+        val (stored, sealed) = db.connection().use { conn ->
+            conn.prepareStatement(
+                "SELECT content, sealed FROM vault_file_versions WHERE config_api_id = ? AND key = ? AND version = ?"
+            ).use { stmt ->
+                stmt.setString(1, configApiId)
+                stmt.setString(2, key)
+                stmt.setInt(3, version)
+                val rs = stmt.executeQuery()
+                if (rs.next()) rs.getBytes(1) to (rs.getInt(2) == 1) else null
+            }
+        } ?: return null
+        if (!sealed) return stored
+        return try {
+            cipher.decrypt(stored, placeOf(configApiId, key), boundOnly = !bindLegacy)
+        } catch (e: VaultKeyMismatchException) {
+            throw VaultKeyMismatchException("version $version of vault file '$key' does not open with VAULT_AT_REST_PASSWORD")
+        }
+    }
+
+    /**
+     * Makes the content of [version] the file's content again — as a NEW
+     * version, never by going back: devices refuse a version lower than the
+     * newest they verified. The file keeps the access policy, encryption and
+     * expiry it has now. Returns the new version, or null when [version] is
+     * not stored.
+     *
+     * @throws VaultVersionConflict when [expectedVersion] is given and the file is at another version
+     */
+    fun restore(configApiId: String, key: String, version: Int, expectedVersion: Int? = null): Int? {
+        if (meta(configApiId, key) == null) return null
+        val content = versionContent(configApiId, key, version) ?: return null
+        // The version this write made, not whatever the file is at a moment later.
+        return put(configApiId, key, content, expectedVersion = expectedVersion, restoredFrom = version)
+    }
+
+    /** Size of the file's content without loading or decrypting it; null when there is no such file. */
+    fun contentSize(configApiId: String, key: String): Int? = db.connection().use { conn ->
+        conn.prepareStatement("""
+            SELECT length(content), substr(content, 1, ${VaultAtRestCipher.MARKER_LEN}), encryption
+            FROM vault_files WHERE config_api_id = ? AND key = ?
+        """).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            val rs = stmt.executeQuery()
+            if (!rs.next()) null
+            else if (rs.getString(3) in ENCRYPTED_MODES) VaultAtRestCipher.plaintextSize(rs.getBytes(2) ?: ByteArray(0), rs.getInt(1))
+            else rs.getInt(1)
+        }
+    }
+
+    private fun recordVersion(
+        conn: java.sql.Connection, configApiId: String, key: String, version: Int, stored: ByteArray, sealed: Boolean,
+        accessPolicy: String, encryption: String, sha256: String, restoredFrom: Int?
+    ) {
+        conn.prepareStatement("""
+            INSERT OR REPLACE INTO vault_file_versions
+                (config_api_id, key, version, content, sealed, access_policy, encryption, sha256, restored_from, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        """).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            stmt.setInt(3, version)
+            stmt.setBytes(4, stored)
+            stmt.setInt(5, if (sealed) 1 else 0)
+            stmt.setString(6, accessPolicy)
+            stmt.setString(7, encryption)
+            stmt.setString(8, sha256)
+            if (restoredFrom == null) stmt.setNull(9, java.sql.Types.INTEGER) else stmt.setInt(9, restoredFrom)
+            stmt.executeUpdate()
+        }
+        // Newest first: keep while both limits hold, drop everything older than the first that breaks one.
+        val sizes = conn.prepareStatement(
+            "SELECT version, length(content) FROM vault_file_versions WHERE config_api_id = ? AND key = ? ORDER BY version DESC"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            val rs = stmt.executeQuery()
+            buildList { while (rs.next()) add(rs.getInt(1) to rs.getLong(2)) }
+        }
+        var total = 0L
+        var kept = 0
+        val firstDropped = sizes.firstOrNull { (_, size) ->
+            total += size
+            kept++
+            kept > HISTORY_MAX_VERSIONS || total > HISTORY_MAX_BYTES
+        }?.first ?: return
+        conn.prepareStatement("DELETE FROM vault_file_versions WHERE config_api_id = ? AND key = ? AND version <= ?").use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            stmt.setInt(3, firstDropped)
+            stmt.executeUpdate()
+        }
+    }
+
+    /** Encrypts the stored versions of a file that are still in the clear. */
+    private fun sealHistory(conn: java.sql.Connection, configApiId: String, key: String) {
+        val plain = conn.prepareStatement(
+            "SELECT version, content FROM vault_file_versions WHERE config_api_id = ? AND key = ? AND sealed = 0"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            val rs = stmt.executeQuery()
+            buildList { while (rs.next()) add(rs.getInt(1) to rs.getBytes(2)) }
+        }
+        for ((version, content) in plain) writeSealed(conn, configApiId, key, version, content)
+    }
+
+    private fun writeSealed(conn: java.sql.Connection, configApiId: String, key: String, version: Int, plaintext: ByteArray) {
+        conn.prepareStatement(
+            "UPDATE vault_file_versions SET content = ?, sealed = 1 WHERE config_api_id = ? AND key = ? AND version = ?"
+        ).use { stmt ->
+            stmt.setBytes(1, cipher.encrypt(plaintext, placeOf(configApiId, key)))
+            stmt.setString(2, configApiId)
+            stmt.setString(3, key)
+            stmt.setInt(4, version)
+            stmt.executeUpdate()
+        }
+    }
+
+    /**
+     * The startup pass for stored versions, after [secureStoredFiles]: those
+     * of a file that is kept encrypted are encrypted too, and those that open
+     * only with a previous password are re-encrypted with the current one.
+     * One that opens with none is left as it is (it cannot be restored).
+     */
+    fun secureStoredVersions() {
+        db.immediateConnection().use { conn ->
+            inTransaction(conn) {
+                val rows = conn.createStatement().use { stmt ->
+                    val rs = stmt.executeQuery("""
+                        SELECT h.config_api_id, h.key, h.version, h.content, h.sealed
+                        FROM vault_file_versions h JOIN vault_files f ON f.config_api_id = h.config_api_id AND f.key = h.key
+                        WHERE h.sealed = 1 OR f.encryption IN ('at_rest', 'end_to_end', 'user_auth')
+                    """)
+                    buildList { while (rs.next()) add(listOf(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getBytes(4), rs.getInt(5) == 1)) }
+                }
+                for ((scope, key, version, content, sealed) in rows) {
+                    scope as String; key as String; version as Int; content as ByteArray
+                    if (sealed == false) { writeSealed(conn, scope, key, version, content); continue }
+                    if (!VaultAtRestCipher.isBound(content) && !bindLegacy) continue
+                    val opened = cipher.open(content, placeOf(scope, key))
+                    if (opened is VaultAtRestCipher.Opened.Previous) writeSealed(conn, scope, key, version, opened.plaintext)
+                }
+            }
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
     /**
      * The admin listing: sizes come from the stored blob, nothing is
@@ -295,7 +658,7 @@ class VaultFileStore(
     fun summaries(configApiId: String): List<VaultFileSummary> {
         db.connection().use { conn ->
             conn.prepareStatement("""
-                SELECT key, version, content, access_policy, encryption, expires_at
+                SELECT key, version, content, access_policy, encryption, expires_at, label, description, panel_editable
                 FROM vault_files
                 WHERE config_api_id = ?
                 ORDER BY key
@@ -312,7 +675,10 @@ class VaultFileStore(
                             size = if (encryption in ENCRYPTED_MODES) VaultAtRestCipher.plaintextSize(stored) else stored.size,
                             accessPolicy = rs.getString("access_policy"),
                             encryption = encryption,
-                            expiresAt = rs.getString("expires_at")
+                            expiresAt = rs.getString("expires_at"),
+                            label = rs.getString("label"),
+                            description = rs.getString("description"),
+                            panelEditable = rs.getInt("panel_editable") == 1
                         ))
                     }
                 }
@@ -387,6 +753,9 @@ class VaultFileStore(
 
     private companion object {
         val ENCRYPTED_MODES = setOf("at_rest", "end_to_end", "user_auth")
+        /** How many versions of a file are kept, and how many stored bytes of them. */
+        const val HISTORY_MAX_VERSIONS = 20
+        const val HISTORY_MAX_BYTES = 32L * 1024 * 1024
     }
 }
 
@@ -398,8 +767,39 @@ data class VaultFileSummary(
     val accessPolicy: String,
     val encryption: String,
     /** ISO instant the file stops being valid; null = no expiry. */
-    val expiresAt: String? = null
+    val expiresAt: String? = null,
+    /** A name and a note for administrators; devices never see either. */
+    val label: String? = null,
+    val description: String? = null,
+    /** Whether the dashboard may show and edit the content as text. */
+    val panelEditable: Boolean = false
 )
+
+/** A second name a file is served under ([VaultFileStore.alias]). [version] is the alias's own counter. */
+@kotlinx.serialization.Serializable
+data class VaultAlias(val alias: String, val targetKey: String, val version: Int, val updatedAt: String)
+
+/** A stored version of a file ([VaultFileStore.versions]), without its content. [sha256] is null for versions from before the history was kept. */
+data class VaultFileVersion(
+    val version: Int,
+    val size: Int,
+    val accessPolicy: String,
+    val encryption: String,
+    val sha256: String?,
+    /** The version whose content this one brought back, or null. */
+    val restoredFrom: Int?,
+    val createdAt: String
+)
+
+/** A save that named the version it edited, when the file has another one by now. */
+class VaultVersionConflict(val key: String, val expected: Int, val current: Int) :
+    RuntimeException("vault file '$key' is at version $current, not $expected")
+
+/** A file or alias name that is already the other kind ([kind]: `file` or `alias`) in this Config API. */
+class VaultNameTaken(val name: String, val kind: String) : RuntimeException("'$name' is already a vault $kind")
+
+/** An alias pointed at a file that does not exist. */
+class VaultAliasTargetMissing(val target: String) : RuntimeException("no vault file '$target'")
 
 /** A file's expiry as a write wants it: [value] null clears it. */
 class ExpirySetting(val value: String?)

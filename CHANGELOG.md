@@ -1,6 +1,73 @@
 # Changelog
 
-## Unreleased — revoking an identity cuts off the device its enrollment proved
+## Unreleased — vault files: edit text in the dashboard, save as, stored versions, aliases; revoking an identity cuts off the device its enrollment proved
+
+- **Server and dashboard: a text vault file can be edited in the dashboard.**
+  An administrator could upload a file but never read it back; that stays the
+  default. A file switched to "editable in the dashboard" (`panel_editable`, on
+  the policy request or `?editable=` on upload; named on the approval card) can
+  be opened as text (`GET …/vault/{key}/content`: UTF-8, up to 256 KiB, each
+  read audited as `vault_file_viewed`). **Save** writes the next version of the
+  same file and names the version it edited (`?ifVersion=`): when someone saved
+  in between it is refused (`409 version_conflict`) and nothing is overwritten.
+  **Save as** writes the text as a new file under another name (`ifVersion=0`,
+  never over an existing one) with the same policy and encryption; the original
+  stays as it is. Files also get a display name and a description for
+  administrators (`label`, `description`); devices never see them.
+- **Dashboard: the text editor is CodeMirror, with JSON and XML help.** The
+  editor and the stored-version view colour JSON and XML and number the lines
+  (CodeMirror 5.65.21, MIT, vendored under `static/vendor/codemirror`; the CSP
+  is unchanged, nothing is loaded from elsewhere). A line under the editor says
+  whether the JSON / XML is well-formed and where it is not; saving text that
+  is not asks first. **Format** re-indents JSON token by token, so a long
+  number or a repeated name is written back as typed. The text no longer passes
+  through a `<textarea>`: a file with CRLF line ends keeps them when saved.
+- **Dashboard: "New token" asks for the device id in a window.** The box next
+  to the button read as a search field. The window lists the devices that
+  already fetched the file (a click fills the id) and says where an app reads
+  its id on Android (`ANDROID_ID`) and on iOS (`identifierForVendor`).
+- **Server: review of the above before release.** Found by a security read of
+  this change, none of it released. An alias request's approval card is written
+  for the Config API in its path (it was written for `default-tls`, or for a
+  `?configApiId=` beside the path, while the request ran on the path's).
+  Deleting a file revokes the tokens issued for its aliases too, so they do not
+  open a later file of that name; `DELETE …/vault/{name}` refuses an alias's
+  name (`409 name_is_alias`). A policy card states the end state of `label`,
+  `description` and `panel_editable` whenever the request sets them, also when
+  the file already had that value. An upload that switches a file to an
+  encrypted mode encrypts its stored versions in the same transaction. Cards
+  say more: a restore names the access rule and encryption the version was
+  stored under, a token for an alias says which file it opens, pointing an
+  alias elsewhere counts the tokens that follow, deleting a file names the
+  aliases left empty. A label or description takes no invisible formatting
+  characters. Listings read sizes without loading content.
+- **Server and dashboard: stored versions and "go back to this version".**
+  The server kept only a file's latest content. It now keeps the last 20
+  versions of every file (within 32 MiB per file; migration `V35`, seeded with
+  the version each file has today), listed in the file's page with size, date
+  and SHA-256 (`GET …/vault/{key}/versions`). **Go back to this version**
+  (`POST …/vault/{key}/versions/{n}/restore`, gated as `vault_restore`, audited
+  as `vault_file_restored`) writes that content as the file's NEXT version —
+  the version never goes back, devices take the content at their next fetch —
+  under the access policy, encryption and expiry the file has now. It works for
+  any file and never shows the content; an earlier version's text can be viewed
+  only for a file that is editable in the dashboard. Versions of a file that is
+  kept encrypted are kept encrypted (also those from before it was), are
+  re-encrypted with the files when `VAULT_AT_REST_PASSWORD` changes, and are
+  deleted with the file.
+- **Server and dashboard: aliases.** An alias is a second name devices fetch a
+  file under: the app asks for `current-model`, the administrator decides which
+  file answers and can change it without an app update (`GET` / `PUT` / `DELETE
+  /api/v1/config-apis/{id}/vault-aliases[/{alias}]`, gated as `vault_alias`,
+  audited as `vault_alias_set` / `vault_alias_deleted`). The access policy and
+  the encryption are the file's. The alias has a version of its own that rises
+  when it is pointed at another file and with every new version of that file,
+  and never goes back, also when it is removed and made again; the signature
+  names the alias and that version, so no library changes. Tokens can be
+  issued for an alias; behind it the device's token for the file is accepted
+  too. Files and aliases share one namespace per Config API, an alias points
+  only at a file, and an alias whose file was deleted answers like a name
+  nobody has. Migration `V34`.
 
 - **Server: revoke and forget now reach a device whose id the enrollment
   proved.** An identity enrolled with a token an administrator bound to the

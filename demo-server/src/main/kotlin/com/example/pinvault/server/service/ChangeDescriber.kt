@@ -113,13 +113,14 @@ class ChangeDescriber(
             "bootstrap" -> if (parts.size == 1) planner.bootstrapState() else malformed()
             "port" -> (parts.takeIf { it.size == 2 }?.get(1)?.toIntOrNull() ?: malformed()).let { portHolder?.invoke(it) }
             "vault" -> if (parts.size == 3) vaultState(parts[1], parts[2]) else malformed()
+            "vault-alias" -> if (parts.size == 3) vaultFiles?.alias(parts[1], parts[2])?.let { "${it.targetKey}|v${it.version}" } else malformed()
             "device-key" -> if (parts.size == 4) deviceKeyOf?.invoke(parts[1], parts[3], parts[2] == "user_auth")?.let { sha256Hex(it.toByteArray(Charsets.UTF_8)) } else malformed()
             else -> malformed()
         }
     }
 
     private fun vaultState(scope: String, key: String): String? =
-        vaultFiles?.meta(scope, key)?.let { "v${it.version}|${it.accessPolicy}|${it.encryption}|${it.expiresAt ?: "-"}" }
+        vaultFiles?.meta(scope, key)?.let { "v${it.version}|${it.accessPolicy}|${it.encryption}|${it.expiresAt ?: "-"}" + if (it.panelEditable) "|editable" else "" }
 
     /** [ref] with its current fingerprint, for [ApprovalService.Description.stateRefs]. */
     private fun ref(vararg parts: String): Pair<String, String> {
@@ -353,8 +354,9 @@ class ChangeDescriber(
             }
 
             // ── Vault: what devices are handed ──────────────────────────
-            "vault_upload", "vault_delete", "vault_policy", "vault_token_issue", "vault_token_revoke", "device_key_reset" ->
+            "vault_upload", "vault_delete", "vault_policy", "vault_restore", "vault_token_issue", "vault_token_revoke", "device_key_reset" ->
                 describeVault(input, scope, detail, json)
+            "vault_alias" -> describeAlias(input, scope, detail, json)
             "vault_enabled" -> {
                 val enabled = (json?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: throw IllegalArgumentException("'enabled' boolean required")
                 Description(scope, "$scope: turn vault downloads ${if (enabled) "ON" else "OFF"}", JsonObject(detail + mapOf("enabled" to JsonPrimitive(enabled))))
@@ -745,6 +747,37 @@ class ChangeDescriber(
         }
     }
 
+    /** `PUT` / `DELETE …/vault-aliases/{alias}`: which file a name devices ask for answers with. */
+    private fun describeAlias(input: ChangeInput, scope: String, detail: JsonObject, json: JsonObject?): Description {
+        val name = input.path.substringAfterLast('/')
+        val current = vaultFiles?.alias(scope, name)
+        if (input.method.equals("DELETE", ignoreCase = true)) {
+            return Description(scope, "$scope: remove vault alias $name" +
+                (current?.let { " (answers with ${it.targetKey}); devices asking for it get nothing, its tokens are revoked" } ?: " (no such alias now)"),
+                detail, stateRefs = mapOf(ref("vault-alias", scope, name)))
+        }
+        val target = (json?.get("target") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        com.example.pinvault.server.route.vaultAliasError(name, target)?.let { throw IllegalArgumentException(it) }
+        val file = vaultFiles?.meta(scope, target!!) ?: throw IllegalArgumentException("there is no vault file '$target' in $scope")
+        require(vaultFiles.meta(scope, name) == null) { "'$name' is a vault file in $scope: an alias needs a name of its own" }
+        return Description(
+            scope,
+            "$scope: " + (if (current == null) "new vault alias $name answers with" else "vault alias $name: ${current.targetKey} →") +
+                " file $target (v${file.version}, access ${file.accessPolicy}, encryption ${file.encryption})" +
+                (if (file.accessPolicy == "public") " — anyone who reaches the Config API can download it under this name too" else "") +
+                "; every device that fetches $name takes the new content" +
+                (vaultTokens?.listForFile(scope, name)?.count { !it.revoked }?.takeIf { it > 0 && current != null }
+                    ?.let { ", and the $it token(s) issued for $name open the new file" } ?: ""),
+            JsonObject(detail + mapOf("vaultAlias" to buildJsonObject {
+                put("alias", name); put("target", target)
+                put("accessPolicy", file.accessPolicy); put("encryption", file.encryption)
+                current?.let { put("previousTarget", it.targetKey) }
+            })),
+            // The alias as it is and the file it will answer with: either one changed is another change.
+            stateRefs = mapOf(ref("vault-alias", scope, name), ref("vault", scope, target!!))
+        )
+    }
+
     private fun describeVault(input: ChangeInput, scope: String, detail: JsonObject, json: JsonObject?): Description {
         val segments = PinAffectingRoutes.vaultSegments(input.path)
         val query = ExactQuery.parse(input.query)
@@ -755,23 +788,36 @@ class ChangeDescriber(
                 val encryption = query["encryption"]
                 vaultUploadError(key, policy, encryption)?.let { throw IllegalArgumentException(it) }
                 val current = vaultFiles?.meta(scope, key)
+                require(current != null || vaultFiles?.alias(scope, key) == null) { "'$key' is an alias in $scope: remove the alias first, or pick another name" }
                 val digest = sha256Hex(input.body)
                 // What the store does with an absent value: keep the file's own, else the defaults.
                 val newPolicy = policy ?: current?.accessPolicy ?: "token"
                 val newEncryption = encryption ?: current?.encryption ?: "plain"
                 val expiry = query["expiresAt"]?.let { VaultExpiry.parse(it) ?: "" }   // "" = cleared; null = kept
                 val newExpiry = if (expiry != null) expiry.ifEmpty { null } else current?.expiresAt
+                // The handler's rules: `editable` true or false, `ifVersion` the version the writer edited.
+                val editable = query["editable"]?.let { it.toBooleanStrictOrNull() ?: throw IllegalArgumentException("editable must be true or false") }
+                val ifVersion = query["ifVersion"]?.let { it.toIntOrNull()?.takeIf { v -> v >= 0 } ?: throw IllegalArgumentException("ifVersion must be a version number, or 0 for a new file") }
+                if (ifVersion != null && ifVersion != (current?.version ?: 0)) {
+                    throw IllegalArgumentException("vault file $key is at v${current?.version ?: 0} now, not v$ifVersion: it was saved in between")
+                }
+                val editableNote = when {
+                    editable == null || editable == (current?.panelEditable ?: false) -> ""
+                    editable -> ", content OPENED to the dashboard (${com.example.pinvault.server.route.VaultFileInfo.OPEN_MEANS})"
+                    else -> ", content closed to the dashboard"
+                }
                 Description(
                     scope,
                     "$scope: ${if (current == null) "upload new vault file $key" else "replace vault file $key (v${current.version})"} — " +
                         "${input.body.size} bytes, SHA-256 ${digest.take(16)}…, access " +
                         (if (current != null && current.accessPolicy != newPolicy) "${current.accessPolicy} → $newPolicy" else newPolicy) +
                         ", encryption " + (if (current != null && current.encryption != newEncryption) "${current.encryption} → $newEncryption" else newEncryption) +
-                        (newExpiry?.let { ", valid until ${it.take(10)}" } ?: ""),
+                        (newExpiry?.let { ", valid until ${it.take(10)}" } ?: "") + editableNote,
                     JsonObject(detail + mapOf("vaultFile" to buildJsonObject {
                         put("key", key); put("size", input.body.size); put("sha256", digest)
                         put("accessPolicy", newPolicy); put("encryption", newEncryption)
                         newExpiry?.let { put("expiresAt", it) }
+                        editable?.let { put("panelEditable", it) }
                         current?.let { put("replacesVersion", it.version); put("previousAccessPolicy", it.accessPolicy); put("previousEncryption", it.encryption) }
                     })),
                     // An absent ?policy / ?encryption keeps the file's own: the content
@@ -779,10 +825,40 @@ class ChangeDescriber(
                     stateRefs = mapOf(ref("vault", scope, key))
                 )
             }
+            "vault_restore" -> {
+                val key = segments.first()
+                val version = segments.getOrNull(2)?.toIntOrNull() ?: throw IllegalArgumentException("Invalid version")
+                val current = vaultFiles?.meta(scope, key) ?: throw IllegalArgumentException("there is no vault file '$key' in $scope")
+                require(version != current.version) { "v$version is the file's current version" }
+                val stored = vaultFiles.versions(scope, key).firstOrNull { it.version == version }
+                    ?: throw IllegalArgumentException("version $version of '$key' is not stored (any more)")
+                query["ifVersion"]?.let {
+                    val expected = it.toIntOrNull()?.takeIf { v -> v > 0 } ?: throw IllegalArgumentException("ifVersion must be the file's version")
+                    require(expected == current.version) { "vault file $key is at v${current.version} now, not v$expected: it was saved in between" }
+                }
+                Description(
+                    scope,
+                    "$scope: vault file $key — bring back the content of v$version (${stored.size} bytes" +
+                        (stored.sha256?.let { ", SHA-256 ${it.take(16)}…" } ?: "") + ", stored ${stored.createdAt.take(10)}) as v${current.version + 1}, " +
+                        "replacing v${current.version}; access ${current.accessPolicy} and encryption ${current.encryption} stay as they are now" +
+                        (if (stored.accessPolicy != current.accessPolicy || stored.encryption != current.encryption)
+                            " (v$version was stored under access ${stored.accessPolicy}, encryption ${stored.encryption})" else ""),
+                    JsonObject(detail + mapOf("vaultFile" to buildJsonObject {
+                        put("key", key); put("restoredFrom", version); put("size", stored.size)
+                        stored.sha256?.let { put("sha256", it) }
+                        put("replacesVersion", current.version); put("accessPolicy", current.accessPolicy); put("encryption", current.encryption)
+                    })),
+                    // The file as the card describes it: saved or re-ruled in between is another change.
+                    stateRefs = mapOf(ref("vault", scope, key))
+                )
+            }
             "vault_delete" -> {
                 val key = segments.first()
                 val current = vaultFiles?.meta(scope, key)
-                Description(scope, "$scope: delete vault file $key" + (current?.let { " (v${it.version}, ${it.accessPolicy})" } ?: " (no such file now)"), detail)
+                require(current != null || vaultFiles?.alias(scope, key) == null) { "'$key' is an alias in $scope, not a file: remove it as an alias" }
+                val aliases = vaultFiles?.aliases(scope)?.filter { it.targetKey == key }?.map { it.alias }.orEmpty()
+                Description(scope, "$scope: delete vault file $key" + (current?.let { " (v${it.version}, ${it.accessPolicy})" } ?: " (no such file now)") +
+                    (if (aliases.isNotEmpty()) "; alias(es) ${aliases.joinToString()} answer with nothing after it and their tokens are revoked" else ""), detail)
             }
             "vault_policy" -> {
                 val key = segments.first()
@@ -799,13 +875,17 @@ class ChangeDescriber(
                     expiry.isEmpty() -> ", no expiry" + (current?.expiresAt?.let { " (was ${it.take(10)})" } ?: "")
                     else -> ", valid until ${expiry.take(10)}" + (current?.expiresAt?.let { " (was ${it.take(10)})" } ?: "")
                 }
+                val info = com.example.pinvault.server.route.VaultFileInfo.read(json ?: JsonObject(emptyMap()))
                 Description(
                     scope,
                     "$scope: vault file $key — access ${current?.accessPolicy ?: "?"} → $policy, encryption ${current?.encryption ?: "?"} → $encryption" +
-                        (if (policy == "public") " (anyone who reaches the Config API can download it)" else "") + expiryNote,
+                        (if (policy == "public") " (anyone who reaches the Config API can download it)" else "") + expiryNote + info.endState(),
                     JsonObject(detail + mapOf("vaultFile" to buildJsonObject {
                         put("key", key); put("accessPolicy", policy); put("encryption", encryption)
                         expiry?.let { put("expiresAt", it) }
+                        info.label?.let { put("label", it) }
+                        info.description?.let { put("description", it) }
+                        info.panelEditable?.let { put("panelEditable", it) }
                         current?.let { put("previousAccessPolicy", it.accessPolicy); put("previousEncryption", it.encryption); it.expiresAt?.let { e -> put("previousExpiresAt", e) } }
                     }))
                 )
@@ -814,7 +894,9 @@ class ChangeDescriber(
                 val key = segments.first()
                 val device = (json?.get("deviceId") as? JsonPrimitive)?.content ?: throw IllegalArgumentException("deviceId field required")
                 require(isValidIdentifier(device)) { "deviceId: letters, digits, '.', '_', ':' and '-' only, at most 64" }
-                Description(scope, "$scope: vault token for device $device to download $key (replaces the device's earlier token for it)", detail)
+                val alias = vaultFiles?.alias(scope, key)
+                Description(scope, "$scope: vault token for device $device to download $key (replaces the device's earlier token for it)" +
+                    (alias?.let { " — $key is an alias: the token opens file ${it.targetKey} now, and whichever file the alias answers with later" } ?: ""), detail)
             }
             "vault_token_revoke" -> {
                 val id = segments.last().toLongOrNull() ?: throw IllegalArgumentException("Invalid tokenId")
@@ -874,10 +956,12 @@ class ChangeDescriber(
             "vault_upload" to setOf(Staleness.STATE_REFS),
             "vault_delete" to setOf(Staleness.END_STATE),
             "vault_policy" to setOf(Staleness.END_STATE),
+            "vault_restore" to setOf(Staleness.STATE_REFS),
             "vault_token_issue" to setOf(Staleness.REQUESTER_RUN),
             "vault_token_revoke" to setOf(Staleness.END_STATE),
             "device_key_reset" to setOf(Staleness.STATE_REFS),
             "vault_enabled" to setOf(Staleness.END_STATE),
+            "vault_alias" to setOf(Staleness.STATE_REFS),
             "attestation_policy" to setOf(Staleness.STATE_KEY),
             "attestation_device" to setOf(Staleness.STATE_KEY),
             "attestation_token_secrets" to setOf(Staleness.REQUESTER_RUN),

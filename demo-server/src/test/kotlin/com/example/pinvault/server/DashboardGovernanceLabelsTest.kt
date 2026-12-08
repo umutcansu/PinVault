@@ -50,6 +50,7 @@ class DashboardGovernanceLabelsTest {
         // Admin writes with their own action (routes) and refused cross-site admin requests (Main)
         "client_cert_generated", "client_cert_uploaded", "enrollment_token_created",
         "vault_file_uploaded", "vault_file_deleted", "vault_policy_changed", "vault_token_issued", "vault_token_revoked",
+        "vault_file_viewed", "vault_file_restored", "vault_alias_set", "vault_alias_deleted",
         "vault_enabled_changed", "host_acl_changed", "private_key_downloaded", "bootstrap_pins_changed", "trust_roots_updated",
         "admin_request_refused",
         // Attestation (ATTESTATION.md §6: routes, AttestationService, the AuthFailureRecorder in Main)

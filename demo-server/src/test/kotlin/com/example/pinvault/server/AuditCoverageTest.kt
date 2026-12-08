@@ -138,6 +138,15 @@ class AuditCoverageTest {
             assertEquals(200, token.status, token.body)
             val tokenId = token.json["id"]!!.jsonPrimitive.content
             assertEquals(200, h.call("DELETE", "$base/vault/tokens/$tokenId", ALICE).status)
+            // Opening a file to the dashboard, reading it there, and an alias made, moved and removed.
+            assertEquals(200, h.call("PUT", "$base/vault/flags/policy", ALICE, """{"access_policy":"public","encryption":"plain","panel_editable":true}""").status)
+            assertEquals(200, h.call("GET", "$base/vault/flags/content", ALICE).status)
+            assertEquals(200, h.call("PUT", "$base/vault/flags", ALICE, "v2".toByteArray(), "application/octet-stream").status)
+            assertEquals(200, h.call("POST", "$base/vault/flags/versions/1/restore", ALICE).status)
+            assertEquals(200, h.call("PUT", "$base/vault/other", ALICE, "o".toByteArray(), "application/octet-stream").status)
+            assertEquals(200, h.call("PUT", "$base/vault-aliases/current", ALICE, """{"target":"flags"}""").status)
+            assertEquals(200, h.call("PUT", "$base/vault-aliases/current", ALICE, """{"target":"other"}""").status)
+            assertEquals(200, h.call("DELETE", "$base/vault-aliases/current", ALICE).status)
             assertEquals(200, h.call("DELETE", "$base/vault/flags", ALICE).status)
             assertEquals(200, h.call("PUT", "$base/vault-enabled", ALICE, """{"enabled":false}""").status)
             assertEquals(200, h.call("PUT", "$base/default-host-acl", ALICE, """{"hostnames":["a.example.com","b.example.com"]}""").status)
@@ -147,6 +156,7 @@ class AuditCoverageTest {
 
             val expected = listOf(
                 "vault_file_uploaded", "vault_policy_changed", "vault_token_issued", "vault_token_revoked", "vault_file_deleted",
+                "vault_file_viewed", "vault_file_restored", "vault_alias_set", "vault_alias_deleted",
                 "vault_enabled_changed", "host_acl_changed", "enrollment_token_created", "client_cert_generated"
             )
             val actions = h.actions()
@@ -200,6 +210,7 @@ class AuditCoverageTest {
         for (action in listOf(
             "client_cert_issued", "client_cert_generated", "client_cert_uploaded", "enrollment_token_created",
             "vault_file_uploaded", "vault_file_deleted", "vault_policy_changed", "vault_token_issued", "vault_token_revoked",
+            "vault_file_viewed", "vault_file_restored", "vault_alias_set", "vault_alias_deleted",
             "vault_enabled_changed", "host_acl_changed", "private_key_downloaded", "bootstrap_pins_changed", "admin_request_refused"
         )) assertTrue(notifier.wants(action), action)
 
