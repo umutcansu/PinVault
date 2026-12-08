@@ -575,6 +575,7 @@ public class App extends Application {
         if (signers.length > 0) builder.expectedSignerSha256(signers);
         if (AppSettings.requireUnlockedDevice(this)) builder.requireUnlockedDevice();
         if (AppSettings.requireHardwareBackedKeys(this)) builder.requireHardwareBackedKeys();
+        builder.maxRetryCount(AppSettings.maxRetryCount(this));
     }
 
     // ── Config parçaları ─────────────────────────────────────────────────────

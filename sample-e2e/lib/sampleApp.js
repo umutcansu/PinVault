@@ -403,6 +403,12 @@ class SampleApp {
     return this.press('resetButton', RESULT.settings, 'sıfırlama sonucu');
   }
 
+  /** Ayarlar → açılışta config deneme sayısı (maxRetryCount) → "Uygula". Sonuç metnini döndürür. */
+  async setMaxRetry(count) {
+    await this.enterText('maxRetryInput', String(count));
+    return this.press('applyButton', RESULT.settings, `deneme sayısı ${count}`, 90_000);
+  }
+
   /** Ayarlar → "İstemciyi tut": şimdiki kurulumdan bir pinli istemci saklanır. */
   holdClient() {
     return this.press('holdClientButton', RESULT.settings, 'istemci tutuldu');

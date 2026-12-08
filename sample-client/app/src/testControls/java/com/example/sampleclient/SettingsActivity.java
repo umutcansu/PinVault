@@ -36,6 +36,7 @@ public class SettingsActivity extends ActionActivity {
     private CheckBox unlockedDeviceCheck;
     private CheckBox hardwareKeysCheck;
     private EditText dedupMsInput;
+    private EditText maxRetryInput;
     private Button applyButton;
     private Button settingsClientButton;
     private Button resetButton;
@@ -64,6 +65,7 @@ public class SettingsActivity extends ActionActivity {
         unlockedDeviceCheck = findViewById(R.id.unlockedDeviceCheck);
         hardwareKeysCheck = findViewById(R.id.hardwareKeysCheck);
         dedupMsInput = findViewById(R.id.dedupMsInput);
+        maxRetryInput = findViewById(R.id.maxRetryInput);
         applyButton = findViewById(R.id.applyButton);
         settingsClientButton = findViewById(R.id.settingsClientButton);
         resetButton = findViewById(R.id.resetButton);
@@ -84,6 +86,7 @@ public class SettingsActivity extends ActionActivity {
         unlockedDeviceCheck.setChecked(AppSettings.requireUnlockedDevice(this));
         hardwareKeysCheck.setChecked(AppSettings.requireHardwareBackedKeys(this));
         dedupMsInput.setText(String.valueOf(AppSettings.dedupMs(this)));
+        maxRetryInput.setText(String.valueOf(AppSettings.maxRetryCount(this)));
         statusView.setText(getString(R.string.settings_intro, App.ACTIVE_MODE.label()));
 
         applyButton.setOnClickListener(v -> apply());
@@ -135,8 +138,9 @@ public class SettingsActivity extends ActionActivity {
         holdAtStartButton.setEnabled(idle);
         heldClientButton.setEnabled(idle);
         settingsClientButton.setEnabled(idle && ready);
-        workInfoButton.setEnabled(idle && ready);
-        cancelWorkButton.setEnabled(idle && ready);
+        // Planlı iş PinVault'tan bağımsız yaşar (reset, başarısız açılış): görmek ve iptal etmek her zaman.
+        workInfoButton.setEnabled(idle);
+        cancelWorkButton.setEnabled(idle);
         scheduleWorkButton.setEnabled(idle && ready);
     }
 
@@ -151,6 +155,11 @@ public class SettingsActivity extends ActionActivity {
             dedup = 0L;
         }
         AppSettings.setTelemetry(this, reportSuccessCheck.isChecked(), dedup);
+        try {
+            AppSettings.setMaxRetryCount(this, Integer.parseInt(maxRetryInput.getText().toString().trim()));
+        } catch (NumberFormatException e) {
+            // Boş ya da sayı değil: önceki değer kalır.
+        }
         // Pin kapsamı (wantPinsFor): config isteğine ?hosts=<hedef> ekler.
         AppSettings.setScopedPins(this, scopedPinsCheck.isChecked());
         final long dedupMs = dedup;
@@ -170,7 +179,7 @@ public class SettingsActivity extends ActionActivity {
             return getString(R.string.settings_applied, mode.label(),
                     reportSuccessCheck.isChecked() ? "evet" : "hayır", dedupMs,
                     scoped ? "yalnızca " + App.TARGET_HOST : "bütün host'lar",
-                    describeInit(s), required);
+                    describeInit(s), required, AppSettings.maxRetryCount(this));
         });
     }
 

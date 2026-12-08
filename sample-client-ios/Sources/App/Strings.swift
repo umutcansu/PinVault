@@ -256,14 +256,16 @@ enum S {
     static let settingsTelemetryTitle = "Telemetri (dashboard raporları)"
     static let settingsReportSuccess = "Başarılı el sıkışmaları da raporla"
     static let settingsDedupHint = "Tekrar bastırma penceresi (ms, 0 = kapalı)"
+    static let settingsMaxRetryHint = "Açılışta config deneme sayısı (maxRetryCount, 1–10)"
     static let settingsScopedPins = "Yalnızca hedef host'un pin'lerini iste (wantPinsFor)"
     static let settingsEnvironmentGuard = "Ortam kontrolü: jailbreak / debugger / hooking görülürse kayıt ve dosyaları reddet"
     static let settingsApply = "Uygula ve yeniden başlat"
     static func settingsApplying(_ mode: String) -> String { "Uygulanıyor: \(mode)…" }
     static func settingsApplied(
-        _ mode: String, _ reportSuccess: String, _ dedupMs: Int64, _ scope: String, _ initState: String, _ required: Int
+        _ mode: String, _ reportSuccess: String, _ dedupMs: Int64, _ scope: String, _ initState: String, _ required: Int,
+        _ maxRetry: Int
     ) -> String {
-        "✅ Ayarlar uygulandı\nMod: \(mode)\nBaşarı raporu: \(reportSuccess), tekrar bastırma: \(dedupMs) ms\nPin kapsamı: \(scope)\nGereken imza: \(required)\nPinVault: \(initState)"
+        "✅ Ayarlar uygulandı\nMod: \(mode)\nBaşarı raporu: \(reportSuccess), tekrar bastırma: \(dedupMs) ms\nPin kapsamı: \(scope)\nGereken imza: \(required)\nDeneme sayısı: \(maxRetry)\nPinVault: \(initState)"
     }
     static let settingsTwoSignatures = "İki imza iste (m-of-n: her config iki ayrı anahtarla imzalı olmalı)"
     static func signingStatus(_ required: Int, _ trusted: Int, _ keySet: Int, _ signers: String) -> String {

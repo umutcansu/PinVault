@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var twoSignatures = AppSettings.requiredSignatures() >= 2
     @State private var environmentGuard = DeviceShield.enabled
     @State private var dedupMs = String(AppSettings.dedupMs())
+    @State private var maxRetry = String(AppSettings.maxRetryCount())
 
     private static let radios: [(id: String, mode: AppSettings.Mode, title: String)] = [
         ("modeTls", .tls, S.modeTls),
@@ -41,6 +42,7 @@ struct SettingsView: View {
             CheckBox(id: "twoSignaturesCheck", title: S.settingsTwoSignatures, isOn: $twoSignatures)
             CheckBox(id: "environmentGuardCheck", title: S.settingsEnvironmentGuard, isOn: $environmentGuard)
             InputField(id: "dedupMsInput", hint: S.settingsDedupHint, text: $dedupMs, keyboard: .numberPad)
+            InputField(id: "maxRetryInput", hint: S.settingsMaxRetryHint, text: $maxRetry, keyboard: .numbersAndPunctuation)
             ActionButton(id: "applyButton", title: S.settingsApply, enabled: idle) { apply() }
 
             SectionTitle(text: S.settingsAdvancedTitle)
@@ -58,8 +60,9 @@ struct SettingsView: View {
                 ActionButton(id: "heldClientButton", title: S.settingsHeldClient, enabled: idle) { probeHeldClient() }
             }
             HStack(spacing: 8) {
-                ActionButton(id: "workInfoButton", title: S.settingsWorkInfo, enabled: idle && ready) { showWork() }
-                ActionButton(id: "cancelWorkButton", title: S.settingsWorkCancel, enabled: idle && ready) { cancelWork() }
+                // Planlı iş PinVault'tan bağımsız yaşar (reset, başarısız açılış): görmek ve iptal etmek her zaman.
+                ActionButton(id: "workInfoButton", title: S.settingsWorkInfo, enabled: idle) { showWork() }
+                ActionButton(id: "cancelWorkButton", title: S.settingsWorkCancel, enabled: idle) { cancelWork() }
                 ActionButton(id: "scheduleWorkButton", title: S.settingsWorkSchedule, enabled: idle && ready) { scheduleWork() }
             }
             StatusText(id: "statusView", text: state.status, minHeight: 90)
@@ -76,6 +79,8 @@ struct SettingsView: View {
         let dedup = Int64(dedupMs.trimmingCharacters(in: .whitespaces)) ?? 0
         let report = reportSuccess
         AppSettings.setTelemetry(reportSuccess: report, dedupMs: dedup)
+        if let retries = Int(maxRetry.trimmingCharacters(in: .whitespaces)) { AppSettings.setMaxRetryCount(retries) }
+        let retries = AppSettings.maxRetryCount()
         // Pin kapsamı (wantPinsFor): config isteğine ?hosts=<hedef> ekler.
         let scoped = scopedPins
         AppSettings.setScopedPins(scoped)
@@ -91,7 +96,7 @@ struct SettingsView: View {
             return S.settingsApplied(
                 mode.label, report ? "evet" : "hayır", dedup,
                 scoped ? "yalnızca \(Endpoints.targetHost)" : "bütün host'lar",
-                Self.describeInit(settled), required
+                Self.describeInit(settled), required, retries
             )
         }
     }

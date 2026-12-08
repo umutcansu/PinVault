@@ -488,6 +488,7 @@ final class AppModel: ObservableObject {
     /// depolar kilitli cihazda açılmaz.
     private static func harden(_ builder: PinVaultConfig.Builder) {
         builder.environmentGuard { DeviceShield.allows($0) }
+        builder.maxRetryCount(AppSettings.maxRetryCount())
         #if !TEST_CONTROLS
         builder.expectedBundleId("com.example.sampleclient")
         builder.requireHardwareBackedKeys()

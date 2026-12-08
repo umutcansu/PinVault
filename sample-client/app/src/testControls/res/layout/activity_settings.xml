@@ -120,6 +120,15 @@
             android:inputType="number"
             android:singleLine="true" />
 
+        <EditText
+            android:id="@+id/maxRetryInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/settings_max_retry_hint"
+            android:importantForAutofill="no"
+            android:inputType="numberSigned"
+            android:singleLine="true" />
+
         <Button
             android:id="@+id/applyButton"
             android:layout_width="match_parent"
