@@ -279,13 +279,51 @@ if (result is InitResultReady) {
 
 Fail closed: until `start` returns `InitResultReady`, every pinned request is refused.
 
-### Which requests are pinned
+### Which networking libraries are pinned
 
 Only `PinVault.fetch` and `PinVaultWebSocket` go through the native pinned
-client. Dart's own networking — `dart:io` `HttpClient`, `package:http`,
-`dio`, `Image.network` — does **not**: it uses the platform's trust store and
-none of PinVault's pins or client certificate. Send every request to a pinned
-host through `PinVault.fetch`.
+client. Dart's own networking — `dart:io` `HttpClient`, and everything built on
+it: `package:http`'s default client, `dio`'s default adapter, `Image.network`,
+`cached_network_image`, `web_socket_channel`, `webview_flutter` — does **not**:
+it uses the platform's trust store and none of PinVault's pins or client
+certificate, and nothing warns you.
+
+**Dio and `package:http`** can send through `PinVault.fetch` with a small
+adapter. Copy the file you need from
+[`example/lib/network_libraries`](example/lib/network_libraries) into your app
+(the plugin does not depend on either package):
+
+```dart
+// After PinVault.start returned InitResultReady.
+
+// Dio: pinvault_dio_adapter.dart
+final dio = Dio()..httpClientAdapter = PinVaultDioAdapter();
+final me = await dio.get<Map<String, dynamic>>('https://api.example.com/v1/me');
+
+// package:http: pinvault_http_client.dart
+final client = PinVaultHttpClient();
+final response = await client.get(Uri.parse('https://api.example.com/v1/me'));
+```
+
+Every request then gets what `PinVault.fetch` gives: the pin check, the
+attestation token, the client certificate, and pin-mismatch recovery (after the
+server's certificate changes, the next request fetches the new config and is
+sent again). A refusal arrives as dio's `DioException` (type
+`connectionError`, `error` = the `PinVaultError`) or as package:http's
+`ClientException`. Limits, from `PinVault.fetch`: the whole body is held in
+memory (10 MiB each way by default, `maxResponseBytes` up to 50 MiB), no
+upload or download progress, repeated response headers arrive joined with
+`, `, HTTPS only, and the redirect rules of the native client (no `https` →
+`http`; dio's and http's own redirect settings are not used).
+
+For an image from a pinned host, fetch the bytes with `PinVault.fetch`
+(`responseEncoding: ContentEncoding.base64`) and show them with
+`Image.memory`.
+
+Tests: `example/test/network_libraries_test.dart` (mapping, no device) and
+`example/integration_test/network_libraries_test.dart` (against the
+demo-server: right pin, wrong pin, certificate change; see
+[example/README.md](example/README.md)).
 
 ## API
 

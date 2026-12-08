@@ -290,6 +290,7 @@ val response = PinVault.getClient()                // an OkHttpClient
 ```
 
 Your own `OkHttpClient`? `PinVault.applyTo(builder)` adds pinning and recovery to it.
+Retrofit, Ktor, Coil, Glide, Apollo, Volley: [which libraries are pinned](#which-networking-libraries-are-pinned).
 
 </details>
 
@@ -313,6 +314,7 @@ let (data, response) = try await PinVault.shared.session()
 ```
 
 Your own `URLSessionConfiguration`? `PinVault.shared.applyTo(configuration)` returns a pinned session over it.
+Alamofire, Kingfisher: [which libraries are pinned](#which-networking-libraries-are-pinned).
 
 </details>
 
@@ -335,7 +337,8 @@ if (result.type !== 'ready') return;               // fail closed
 const res = await PinVault.fetch('https://api.example.com/v1/me');
 ```
 
-React Native's own `fetch`, `XMLHttpRequest`, `<Image>` and `WebSocket` are pinned too. Release
+React Native's own `fetch`, `XMLHttpRequest`, `<Image>` and `WebSocket` are pinned too
+([which libraries](#which-networking-libraries-are-pinned)). Release
 builds ship the trust anchors natively and refuse to start without them unless the
 app opts out: [native security file](pinvault-react-native/README.md#native-security-file).
 
@@ -361,7 +364,8 @@ final res = await PinVault.fetch('https://api.example.com/v1/me');
 ```
 
 Only `PinVault.fetch` and `PinVaultWebSocket` are pinned — Dart's own `HttpClient`,
-`package:http` and `dio` are not. Release builds take the trust anchors from a
+`package:http` and `dio` are not, unless you route them through `PinVault.fetch`
+([which libraries](#which-networking-libraries-are-pinned)). Release builds take the trust anchors from a
 [native security file](pinvault_flutter/README.md#native-security-file-required-for-release).
 
 </details>
@@ -373,6 +377,166 @@ Only `PinVault.fetch` and `PinVaultWebSocket` are pinned — Dart's own `HttpCli
 >   | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der \
 >   | openssl dgst -sha256 -binary | openssl base64
 > ```
+
+### Which networking libraries are pinned
+
+PinVault checks the pins of requests that go through its own client. A
+networking library is pinned only when it sends through that client, or when a
+small piece of glue code hands its TLS decision to PinVault. A client you create
+yourself somewhere else (`OkHttpClient()`, `URLSession.shared`, Dart's
+`HttpClient`) is **not** pinned, and nothing warns you.
+
+| | Ready: give it the pinned client | Needs glue code (tested example in this repo) | Not pinned |
+|---|---|---|---|
+| **Android** | Retrofit, Ktor with the OkHttp engine, Coil, Glide (`okhttp3-integration`), Apollo Kotlin | Volley: [`PinVaultStack`](demo-app/src/main/kotlin/com/example/pinvault/demo/networklibraries/PinVaultStack.kt) | `HttpsURLConnection` (also Volley's default stack), `WebView`, Ktor's other engines, a plain `OkHttpClient()` |
+| **iOS** | `PinVault.shared.session()` / `applyTo(configuration)` | Alamofire, Kingfisher: [`sample-client-ios/NetworkLibraries`](sample-client-ios/NetworkLibraries) | `URLSession.shared` or a session of your own, `AsyncImage`, `WKWebView`, SDWebImage |
+| **React Native** | `fetch`, axios, `XMLHttpRequest`, `<Image>`, `WebSocket`; on Android also `react-native-fast-image` and `expo-image` | — | `react-native-webview`; on iOS `react-native-fast-image` and `expo-image` |
+| **Flutter** | `PinVault.fetch`, `PinVaultWebSocket` | Dio, `package:http`: [`example/lib/network_libraries`](pinvault_flutter/example/lib/network_libraries) | `dart:io` `HttpClient`, `Image.network`, `cached_network_image`, `web_socket_channel`, `webview_flutter` |
+
+The glue code is not part of the libraries (PinVault has no third-party
+dependencies): copy the file into your app. Each one is tested against the
+reference server: the right pin passes, a wrong pin is refused, and after the
+server's certificate changes the next request recovers on its own.
+
+<details open>
+<summary><b>Android</b> · Kotlin</summary>
+
+Libraries that take an `OkHttpClient` get `PinVault.getClient()` (or your own
+builder after `PinVault.applyTo(builder)`). Build them after `PinVault.init`
+returned `InitResult.Ready`: `getClient()` throws before init. A client taken
+after that keeps working when the pins change (it reads the live config), so a
+singleton is fine. From
+[`ReadyLibraries.kt`](demo-app/src/main/kotlin/com/example/pinvault/demo/networklibraries/ReadyLibraries.kt):
+
+```kotlin
+// 1. Start PinVault first, once (e.g. in Application.onCreate; config: see the quick start above)
+if (PinVault.init(context, config) !is InitResult.Ready) return   // fail closed
+
+// 2. Only then build the libraries: getClient() throws before init
+
+// Retrofit
+Retrofit.Builder().baseUrl(baseUrl).client(PinVault.getClient())
+    .addConverterFactory(ScalarsConverterFactory.create()).build()
+
+// Ktor: the OkHttp engine only
+HttpClient(OkHttp) { engine { preconfigured = PinVault.getClient() } }
+
+// Coil 3 (coil-network-okhttp)
+ImageLoader.Builder(context)
+    .components { add(OkHttpNetworkFetcherFactory(callFactory = { PinVault.getClient() })) }
+    .build()
+
+// Glide (okhttp3-integration), in your AppGlideModule.registerComponents or at run time
+Glide.get(context).registry.replace(
+    GlideUrl::class.java, InputStream::class.java, OkHttpUrlLoader.Factory(PinVault.getClient())
+)
+
+// Apollo Kotlin 4
+ApolloClient.Builder().serverUrl(serverUrl).okHttpClient(PinVault.getClient()).build()
+
+// Volley: copy PinVaultStack.kt into your app
+Volley.newRequestQueue(context, PinVaultStack())
+```
+
+Only `applyTo(builder)` and `getClient()` are offered, no bare
+`SSLSocketFactory`, on purpose: besides the pins they add the per-request
+re-check of pooled connections, pin-mismatch recovery, TLS-only connection
+specs and the cross-origin redirect guard. Set your cookie jar before
+`applyTo`. Run the tests: `NetworkLibrariesTest` (no server needed) and
+`VolleyPinRecoveryTest` (demo-server) in `demo-app/src/androidTest`.
+
+</details>
+
+<details>
+<summary><b>iOS</b> · Swift</summary>
+
+Use `PinVault.shared.session()` (or `applyTo(configuration)`) for your own
+requests. Alamofire and Kingfisher open their own `URLSession`; copy
+`PinVaultAlamofire.swift` / `PinVaultKingfisher.swift` and
+`PinVaultRecoveryGate.swift` from
+[`sample-client-ios/NetworkLibraries`](sample-client-ios/NetworkLibraries): they
+hand every handshake to `PinVault.shared.evaluateServerTrust(_:host:port:)`.
+
+```swift
+// 1. Start PinVault first (config: see the quick start above)
+guard case .ready = await PinVault.shared.start(config: config) else { return }   // fail closed
+
+// 2. Then build the sessions
+
+// Alamofire: PinVaultAlamofire.swift
+let session = PinVaultAlamofire.makeSession()
+let text = try await session.request("https://api.example.com/v1/me").serializingString().value
+
+// Kingfisher: PinVaultKingfisher.swift (the downloader holds it weakly: keep it)
+let pinning = PinVaultKingfisher()
+pinning.install()          // KingfisherManager.shared: KFImage, imageView.kf.setImage
+```
+
+Compared with `session()` they get no client certificate (use `session()` for an
+mTLS host), no attestation token and no refusal of `http://`, and Alamofire
+assumes port 443. The full list and how to run the tests:
+[iOS README](pinvault-ios/README.md#which-networking-libraries-are-pinned).
+
+</details>
+
+<details>
+<summary><b>React Native</b> · TypeScript</summary>
+
+No glue code: RN's own networking is pinned by the plugin's native hooks, so
+`fetch`, axios (it sends through `XMLHttpRequest`), `<Image>` and `WebSocket`
+work as they are.
+
+```tsx
+// 1. Start PinVault first (options: see the quick start above)
+const result = await PinVault.start(options);
+if (result.type !== 'ready') return;               // fail closed
+
+// 2. Then use RN's own networking as usual
+const me = await fetch('https://api.example.com/v1/me').then(r => r.json());
+const user = await axios.get('https://api.example.com/v1/me');
+const ws = new WebSocket('wss://api.example.com/live');
+
+// and in a component
+<Image source={{ uri: 'https://cdn.example.com/avatar.png' }} />
+```
+
+`react-native-fast-image` and `expo-image` are pinned on Android only (on iOS
+they use SDWebImage and their own `URLSession`); a WebView is never pinned.
+How each row was checked:
+[React Native README](pinvault-react-native/README.md#which-networking-libraries-are-pinned).
+
+</details>
+
+<details>
+<summary><b>Flutter</b> · Dart</summary>
+
+Only `PinVault.fetch` and `PinVaultWebSocket` go through the native pinned
+client. Dio and `package:http` can send through `PinVault.fetch` with a small
+adapter; copy the file you need from
+[`example/lib/network_libraries`](pinvault_flutter/example/lib/network_libraries):
+
+```dart
+// 1. Start PinVault first (config: see the quick start above)
+final result = await PinVault.start(config);
+if (result is! InitResultReady) return;            // fail closed
+
+// 2. Then build the clients
+
+// Dio: pinvault_dio_adapter.dart
+final dio = Dio()..httpClientAdapter = PinVaultDioAdapter();
+final me = await dio.get<Map<String, dynamic>>('https://api.example.com/v1/me');
+
+// package:http: pinvault_http_client.dart
+final client = PinVaultHttpClient();
+final response = await client.get(Uri.parse('https://api.example.com/v1/me'));
+```
+
+The whole body is held in memory (10 MiB by default) and there is no upload or
+download progress. For an image from a pinned host, fetch the bytes with
+`PinVault.fetch` and show them with `Image.memory`. Limits and tests:
+[Flutter README](pinvault_flutter/README.md#which-networking-libraries-are-pinned).
+
+</details>
 
 ### Or start from a file
 
@@ -1038,7 +1202,7 @@ Complete apps that use every feature against one server (their READMEs are in Tu
 |---|---|
 | [`sample-host/`](sample-host) | The reference server in Docker, set up for phones on your LAN; `--production` starts from the hardened profile. |
 | [`sample-client/`](sample-client) | Android app (Java) |
-| [`sample-client-ios/`](sample-client-ios) | iOS app (SwiftUI), the same screens |
+| [`sample-client-ios/`](sample-client-ios) | iOS app (SwiftUI), the same screens; [`NetworkLibraries/`](sample-client-ios/NetworkLibraries): Alamofire and Kingfisher over PinVault |
 | [`sample-client-rn/`](sample-client-rn) | React Native app |
 | [`pinvault_flutter/example/`](pinvault_flutter/example) | Flutter example app: a static-pins offline demo plus the remote pattern against the demo-server |
 | [`sample-e2e/`](sample-e2e) | Playwright end-to-end tests on Android and the iOS simulator: an action in the dashboard is checked on the phone, and the other way round. |

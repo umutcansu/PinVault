@@ -594,6 +594,35 @@ signer check of attestation (`expectedSignerSha256`, `expectedTeamIds`) reports.
   = NO (both the https handler and the WebSocket hook).
   Keep App Transport Security on (no `NSAllowsArbitraryLoads`).
 
+### Which networking libraries are pinned
+
+| Library | Android | iOS |
+|---|---|---|
+| `PinVault.fetch` | pinned | pinned |
+| `fetch`, `XMLHttpRequest`, axios (it sends through `XMLHttpRequest`), `<Image>`, `WebSocket` | pinned (the hooks above) | pinned (the hooks above) |
+| `react-native-fast-image` (`@d11/react-native-fast-image`) | pinned: its Glide client comes from `OkHttpClientProvider.getOkHttpClient()` | **not pinned**: SDWebImage, its own `URLSession` |
+| `expo-image` | pinned: its Glide client comes from `OkHttpClientProvider.createClient()` | **not pinned**: SDWebImage, its own `URLSession` |
+| `react-native-webview` | **not pinned** (Android `WebView`) | **not pinned** (`WKWebView`) |
+
+How the rows were checked (RN 0.87, New Architecture, local demo-server):
+the `fetch`, axios, `<Image>` and `WebSocket` row is the debug "network
+libraries" card of [sample-client-rn](../sample-client-rn/README.md) — each
+connects to the pinned host and is refused by a host outside the pin list, on
+the Android emulator and the iOS simulator. `@d11/react-native-fast-image`
+8.13.0 and `expo-image` 58.0.19 were tried once in that app, not kept in it: on
+Android both loaded an image from a pinned host with a self-signed certificate
+(only PinVault's client accepts that) and were refused by an unpinned host.
+On iOS fast-image did the opposite: it failed on the pinned self-signed host
+and loaded from a host the simulator trusts but the pin list does not cover,
+which RN's `<Image>` refused. `expo-image` was not run on iOS (Expo SDK 58 does
+not build with RN 0.87 there); its iOS row is read from its source. On iOS load such images with
+RN's own `<Image>`, or fetch the bytes with `PinVault.fetch` and show them
+from a data URI. Any other native module that opens its own connections (a
+download or upload module, an analytics SDK) is pinned on Android only when it
+builds its client from RN's `OkHttpClientProvider`, and on iOS only when it
+sends through RCTNetworking: check its source. A WebView loads its pages with
+the system's trust; keep pinned traffic out of it.
+
 ## Enrollment and vault tokens
 
 Tokens cross the bridge once, as an argument, and the plugin keeps them on the

@@ -1,0 +1,56 @@
+# Host app + tests for Alamofire and Kingfisher over PinVault (XcodeGen).
+#
+#   xcodegen generate
+#   TEST_RUNNER_PINVAULT_HOST=<the Mac's LAN address> xcodebuild test \
+#     -project NetworkLibrariesDemo.xcodeproj -scheme NetworkLibrariesDemo \
+#     -destination 'platform=iOS Simulator,id=<udid>'
+#
+# Ad-hoc signing ("-"): an unsigned app gets -34018 from the simulator's Keychain.
+name: NetworkLibrariesDemo
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  PinVaultNetworkLibraries:
+    path: .
+settings:
+  base:
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "6.0"
+targets:
+  NetworkLibrariesDemo:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: PinVaultNetworkLibraries
+        product: PinVaultNetworkLibrariesDynamic
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.pinvault.networklibraries
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  NetworkLibrariesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/NetworkLibrariesTests]
+    dependencies:
+      - target: NetworkLibrariesDemo
+      - package: PinVaultNetworkLibraries
+        product: PinVaultNetworkLibrariesDynamic
+        embed: false
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/NetworkLibrariesDemo.app/NetworkLibrariesDemo
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  NetworkLibrariesDemo:
+    build:
+      targets:
+        NetworkLibrariesDemo: all
+    test:
+      targets: [NetworkLibrariesTests]

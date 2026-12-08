@@ -119,6 +119,8 @@ val response = PinVault.getClient()
 
 If you maintain your own `OkHttpClient` (custom timeouts, interceptors,
 dispatcher), call `PinVault.applyTo(builder)` on your builder instead.
+Retrofit, Ktor, Coil, Glide, Apollo and Volley: see
+[which networking libraries are pinned](README.md#which-networking-libraries-are-pinned).
 Both `getClient()` and `applyTo(builder)` install the **pin-recovery
 interceptor**, so a pin mismatch is automatically retried after a
 config refresh.

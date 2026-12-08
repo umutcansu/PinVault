@@ -127,7 +127,11 @@ const host = {
   clientCaPins: csv(checked('host.clientCaPin', 'pins')),
   expectedSignerSha256: csv(checked('host.expectedSignerSha256', 'sha256s')),
   targetHost: checked('target.host', 'host'),
+  targetPort: checked('target.port', 'port'),
   targetRequireCaTrust: checked('target.requireCaTrust', 'bool') !== 'false',
+  // Pin listesinde olmayan, TLS konuşan bir sunucu: test kontrolleri bunun reddedildiğini dener.
+  unpinnedHost: checked('target.unpinnedHost', 'host') || 'www.example.org',
+  unpinnedPort: checked('target.unpinnedPort', 'port'),
 };
 for (const required of ['ip', 'httpsPort', 'mtlsPort', 'signingPublicKey', 'targetHost']) {
   if (!host[required]) fail(`${props}: '${required}' boş; uygulama host'a bağlanamaz.`);
