@@ -37,6 +37,14 @@ public final class PinnedSession: @unchecked Sendable {
     /// A session that runs `interceptors` (outermost first) around `transport`.
     convenience init(interceptors: [any PinnedInterceptor], transport: any PinnedTransport) {
         self.init(transport: interceptors.isEmpty ? transport : InterceptedTransport(interceptors: interceptors, base: transport))
+        // A socket refused in its handshake for its pins asks this session's pin
+        // recovery for a refetch, as a request does (the app opens it again).
+        if let recovery = interceptors.lazy.compactMap({ $0 as? PinRecoveryInterceptor }).first,
+           let sessions = transport as? URLSessionTransport {
+            sessions.onWebSocketPinFailure = { host, failure in
+                Task { _ = await recovery.recoverWebSocket(host: host, failure: failure) }
+            }
+        }
     }
 
     /// Sends `request` and returns the body and the response (`URLSession.data(for:)`).
@@ -243,13 +251,35 @@ struct InterceptedTransport: PinnedTransport {
     func webSocketTask(for request: URLRequest) throws -> URLSessionWebSocketTask {
         var request = request
         for interceptor in interceptors { interceptor.addWebSocketHeaders(&request) }
-        return try base.webSocketTask(for: request)
+        do {
+            return try base.webSocketTask(for: request)
+        } catch {
+            // This form cannot wait for a refetch; it starts one, so the next
+            // socket opens (``preparedWebSocketTask(for:)`` waits and retries).
+            if let recovery = interceptors.lazy.compactMap({ $0 as? PinRecoveryInterceptor }).first,
+               PinRecoveryInterceptor.isPinMismatch(error),
+               let host = request.url?.host.map({ DynamicSSLManager.bareHost($0).lowercased() }) {
+                Task { _ = await recovery.recoverWebSocket(host: host, failure: error) }
+            }
+            throw error
+        }
     }
 
     func preparedWebSocketTask(for request: URLRequest) async throws -> URLSessionWebSocketTask {
         var request = request
         for interceptor in interceptors { await interceptor.fetchWebSocketHeaders(&request) }
-        return try await base.preparedWebSocketTask(for: request)
+        do {
+            return try await base.preparedWebSocketTask(for: request)
+        } catch {
+            // Refused before it opened (no usable config: expired, none): one
+            // refetch through the pin recovery, then the socket once more — the
+            // same as the Kotlin client's upgrade, which runs inside the
+            // recovery interceptor.
+            guard let recovery = interceptors.lazy.compactMap({ $0 as? PinRecoveryInterceptor }).first,
+                  let host = request.url?.host.map({ DynamicSSLManager.bareHost($0).lowercased() }),
+                  await recovery.recoverWebSocket(host: host, failure: error) else { throw error }
+            return try await base.preparedWebSocketTask(for: request)
+        }
     }
 
     func invalidate() {

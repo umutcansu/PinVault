@@ -150,6 +150,24 @@ final class PinRecoveryInterceptor: PinnedInterceptor, @unchecked Sendable {
         }
     }
 
+    /// Recovery for a WebSocket upgrade refused for its pins (Kotlin: the
+    /// upgrade runs through this interceptor like any call): one refetch,
+    /// within the same budget and cooldown as a request. True when a config
+    /// came in that may let the socket open. The caller retries the socket if
+    /// it still can; a socket refused in its handshake cannot be — the app
+    /// opens it again, and the pins are repaired for that.
+    func recoverWebSocket(host: String, failure: any Error) async -> Bool {
+        guard Self.isPinMismatch(failure) else { return false }
+        let startedAtNanos = LibraryClock.monotonicNanos()
+        do {
+            let updated = try await refetch(host: host, startedAtNanos: startedAtNanos, failure: failure)
+            if updated { recordSuccess(host) } else { recordFailure(host) }
+            return updated
+        } catch {
+            return false
+        }
+    }
+
     /// The refetch for a failed request (or the outcome of one that finished
     /// since it started); throws `failure` when recovery must not try.
     private func refetch(host: String, startedAtNanos: UInt64, failure: any Error) async throws -> Bool {

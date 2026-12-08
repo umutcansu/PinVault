@@ -1070,6 +1070,8 @@ object PinVault {
             builder.addNetworkInterceptor(it.networkSide)
         }
         builder.addInterceptor(provider.recoveryInterceptor)
+        // Inside the recovery: a refused upgrade is refetched for, as a request is.
+        sslManager.addWebSocketCheck(builder) { provider.currentConfig }
     }
 
     /**

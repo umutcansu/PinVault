@@ -68,7 +68,8 @@ class WebSocketConfigCheckTest {
     )
 
     private fun appClient(config: () -> CertificateConfig?): OkHttpClient =
-        OkHttpClient.Builder().hostnameVerifier { _, _ -> true }.also { manager.applyTo(it, config) }.build()
+        OkHttpClient.Builder().hostnameVerifier { _, _ -> true }
+            .also { manager.applyTo(it, config); manager.addWebSocketCheck(it, config) }.build()
 
     private class Outcome : WebSocketListener() {
         val done = CountDownLatch(1)
@@ -157,6 +158,49 @@ class WebSocketConfigCheckTest {
         assertNull(outcome.opened)
         assertTrue("${outcome.failure?.cause}", outcome.failure?.cause is UnpinnedHostException)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `an upgrade refused for an expired config is recovered by a refetch, as a request is`() {
+        var live = config(expiresAt = now + hour)
+        var refetches = 0
+        val recovery = PinRecoveryInterceptor(updater = {
+            refetches++
+            live = config(expiresAt = now + 3 * hour)
+            true
+        })
+        val client = manager.buildDynamicClient({ live }, recoveryInterceptor = recovery)
+            .newBuilder().hostnameVerifier { _, _ -> true }.build()
+        warmUp(client)
+        now += 2 * hour
+
+        val outcome = openSocket(client)
+
+        assertNull("${outcome.failure}", outcome.failure)
+        assertNotNull("the socket opens after the refetch", outcome.opened)
+        assertEquals(1, refetches)
+    }
+
+    // An app client limited to HTTP/1.1 shares its pooled connections with the
+    // upgrade (OkHttp's WebSocket call is HTTP/1.1 only, so its address matches).
+    @Test
+    fun `an http1-only client's pooled connection does not carry an upgrade once its pin is gone`() {
+        val rotated = CertificateConfig(
+            version = 2,
+            pins = listOf(HostPin(server.hostName, listOf(TestCertUtil.generateSelfSigned(cn = "rotated").sha256Pin, TestCertUtil.generateSelfSigned(cn = "rotated2").sha256Pin), version = 2))
+        )
+        var live: CertificateConfig = config()
+        val client = OkHttpClient.Builder().hostnameVerifier { _, _ -> true }
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .also { manager.applyTo(it) { live }; manager.addWebSocketCheck(it) { live } }.build()
+        warmUp(client)
+        live = rotated
+        manager.onPinsChanged()   // what HttpClientProvider.swap does
+
+        val outcome = openSocket(client)
+
+        assertNull("the socket must not open over a connection its pins no longer admit", outcome.opened)
+        assertTrue("${outcome.failure}", outcome.failure is SSLHandshakeException)
     }
 
     @Test

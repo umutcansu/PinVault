@@ -146,6 +146,13 @@ internal class PinRecoveryInterceptor(
                 throw e
             }
 
+            // A body that can be sent once only was spent by the first
+            // attempt: re-sending it would send nothing or fail. The pins are
+            // repaired for the next request; this one fails as it did (iOS the same).
+            if (request.body?.isOneShot() == true) {
+                Timber.w("Pins updated, but the request body to %s can be sent once only — not retried", host)
+                throw e
+            }
             Timber.d("Pins updated — retrying request to %s", host)
             try {
                 retry(chain, request).also { recordSuccess(host) }

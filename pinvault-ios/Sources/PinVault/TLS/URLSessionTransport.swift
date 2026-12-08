@@ -110,6 +110,14 @@ final class URLSessionTransport: PinnedTransport, @unchecked Sendable {
     }
 
     private let state = Locked(State())
+    /// Told when a WebSocket task of this transport is refused in its
+    /// handshake for its pins (host, error): the session's pin recovery
+    /// refetches the config (``PinnedSession``). Nil = nobody listens.
+    var onWebSocketPinFailure: (@Sendable (String, any Error) -> Void)? {
+        get { webSocketPinFailure.withLock { $0 } }
+        set { webSocketPinFailure.withLock { $0 = newValue } }
+    }
+    private let webSocketPinFailure = Locked<(@Sendable (String, any Error) -> Void)?>(nil)
     /// Tests only: every delegate built from now on forgets the challenges it
     /// was asked (``PinnedSessionDelegate/testOnlyForgetChallenges``).
     var testOnlyForgetChallenges = false
@@ -382,6 +390,8 @@ final class URLSessionTransport: PinnedTransport, @unchecked Sendable {
                 tls: scheme == "https"
             ))
             delegate.testOnlyForgetChallenges = testOnlyForgetChallenges
+            let listener = webSocketPinFailure
+            delegate.onWebSocketPinFailure = { host, failure in listener.withLock { $0 }?(host, failure) }
             let configuration = template.copy() as! URLSessionConfiguration
             let entry = Entry(session: URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil), delegate: delegate)
             state.entries[key] = entry

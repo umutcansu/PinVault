@@ -121,9 +121,22 @@
   runs a WebSocket upgrade without network interceptors, so over a pooled
   connection a socket opened after the config had expired or after `reset()`.
   `applyTo` clients now refuse such an upgrade (`SSLHandshakeException`, as a
-  failed handshake), and so does React Native's WebSocket client. Still open:
-  the certificates of a reused connection or resumed TLS session are not
-  compared with the pins again for an upgrade.
+  failed handshake), and so does React Native's WebSocket client. The check
+  runs inside the pin recovery, so a socket refused for an expired config is
+  recovered by a refetch, as a request is. An upgrade never rides a pooled
+  connection made under pins (or an identity) changed since — an
+  HTTP/1.1-only client shares its pool with upgrades: those idle connections
+  are closed first, and the new one is a full handshake.
+- **WebSockets and pin recovery, the same on both platforms.** iOS: a socket
+  refused for its pins asks the session's pin recovery for a config refetch,
+  within the same budget as a request; `makeWebSocketTask` (async) waits for
+  it and opens the socket once more when it was refused before opening (an
+  expired config), the synchronous form starts it for the next socket, and a
+  socket refused in its handshake gets it for the app's next attempt. Android
+  retries the upgrade itself, as OkHttp lets it.
+- **Android: a request whose body can be sent once only is not sent again
+  after a pin recovery.** The pins are repaired and the request fails as it
+  did — as on iOS, where a stream body was never re-sent.
 - **Libraries: a config the health check refused is never the one a later
   start comes up with.** The config a start just applied is marked as not yet
   verified before the post-update health check, and the mark goes when the
