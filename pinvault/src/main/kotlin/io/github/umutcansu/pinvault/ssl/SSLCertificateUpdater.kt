@@ -46,7 +46,7 @@ internal class SSLCertificateUpdater(
     private val sslManager: DynamicSSLManager? = null,
     private val certStore: ClientCertSecureStore? = null,
     private val clientKeyPassword: String = "",
-    private val maxRetryCount: Int = DEFAULT_MAX_RETRY,
+    maxRetryCount: Int = DEFAULT_MAX_RETRY,
     /**
      * Hostnames this Config API block declared via
      * `ConfigApiBlock.Builder.wantPinsFor(...)`. When non-empty every fetch
@@ -96,6 +96,14 @@ internal class SSLCertificateUpdater(
         // vault files as well — reads it from here (see missingKeySet).
         verifier?.let { v -> v.rememberKeySetVersion { configStore.keySetVersionSeenUnder(v.anchorsFingerprint()) } }
     }
+
+    /**
+     * Fetch attempts at init: `PinVaultConfig.maxRetryCount`, kept within
+     * [MIN_RETRY]–[MAX_RETRY] (iOS the same). 0 or less is one attempt, not
+     * none; more than 10 waits too long before an offline start may use the
+     * stored config.
+     */
+    private val maxRetryCount: Int = maxRetryCount.coerceIn(MIN_RETRY, MAX_RETRY)
 
     /** One fetch-and-apply at a time; a rollback waits for it too. */
     private val updateLock = Mutex()
@@ -1101,36 +1109,12 @@ internal class SSLCertificateUpdater(
     }
 
     fun cancelPeriodicUpdates() {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        cancelPeriodicUpdates(context)
         Timber.d("Periodic certificate updates cancelled")
     }
 
-    fun getScheduledWorkInfo(callback: (List<io.github.umutcansu.pinvault.model.ScheduledTaskInfo>) -> Unit) {
-        val future = WorkManager.getInstance(context).getWorkInfosByTag(WORK_TAG)
-        future.addListener({
-            try {
-                val infos = future.get().map { wi ->
-                    io.github.umutcansu.pinvault.model.ScheduledTaskInfo(
-                        id = wi.id.toString(),
-                        state = when (wi.state) {
-                            WorkInfo.State.ENQUEUED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.ENQUEUED
-                            WorkInfo.State.RUNNING -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.RUNNING
-                            WorkInfo.State.SUCCEEDED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.SUCCEEDED
-                            WorkInfo.State.FAILED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.FAILED
-                            WorkInfo.State.CANCELLED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.CANCELLED
-                            WorkInfo.State.BLOCKED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.BLOCKED
-                            else -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.UNKNOWN
-                        },
-                        runAttemptCount = wi.runAttemptCount
-                    )
-                }
-                callback(infos)
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to get work info")
-                callback(emptyList())
-            }
-        }, { it.run() })
-    }
+    fun getScheduledWorkInfo(callback: (List<io.github.umutcansu.pinvault.model.ScheduledTaskInfo>) -> Unit) =
+        getScheduledWorkInfo(context, callback)
 
     /**
      * What is stored for a host: its key in the Keystore (a P12 an earlier
@@ -1267,6 +1251,45 @@ internal class SSLCertificateUpdater(
         private const val WORK_TAG = "ssl_cert"
         private const val DEFAULT_INTERVAL_HOURS = 12L
         private const val DEFAULT_MAX_RETRY = 3
+
+        /** The periodic update job's state; needs no updater (PinVault may not be initialized). */
+        internal fun getScheduledWorkInfo(
+            context: Context,
+            callback: (List<io.github.umutcansu.pinvault.model.ScheduledTaskInfo>) -> Unit
+        ) {
+            val future = WorkManager.getInstance(context).getWorkInfosByTag(WORK_TAG)
+            future.addListener({
+                try {
+                    val infos = future.get().map { wi ->
+                        io.github.umutcansu.pinvault.model.ScheduledTaskInfo(
+                            id = wi.id.toString(),
+                            state = when (wi.state) {
+                                WorkInfo.State.ENQUEUED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.ENQUEUED
+                                WorkInfo.State.RUNNING -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.RUNNING
+                                WorkInfo.State.SUCCEEDED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.SUCCEEDED
+                                WorkInfo.State.FAILED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.FAILED
+                                WorkInfo.State.CANCELLED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.CANCELLED
+                                WorkInfo.State.BLOCKED -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.BLOCKED
+                                else -> io.github.umutcansu.pinvault.model.ScheduledTaskInfo.State.UNKNOWN
+                            },
+                            runAttemptCount = wi.runAttemptCount
+                        )
+                    }
+                    callback(infos)
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to get work info")
+                    callback(emptyList())
+                }
+            }, { it.run() })
+        }
+
+        /** Cancels the periodic update job; needs no updater (PinVault may not be initialized). */
+        internal fun cancelPeriodicUpdates(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        }
+
+        internal const val MIN_RETRY = 1
+        internal const val MAX_RETRY = 10
         private const val RETRY_BASE_DELAY_MS = 2000L
 
         /**

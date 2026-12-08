@@ -65,6 +65,8 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     private static let log = PinVaultLog.tag("SSLCertificateUpdater")
 
     static let defaultMaxRetry = 3
+    static let minRetry = 1
+    static let maxRetry = 10
     static let retryBaseDelayMs: Int64 = 2000
 
     /// How far ahead of the device clock a config's issuedAt may be. An hour:
@@ -131,7 +133,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         self.sslManager = sslManager
         self.certStore = certStore
         self.clientKeyPassword = clientKeyPassword
-        self.maxRetryCount = maxRetryCount
+        // Kept within 1–10 (Kotlin the same): 0 or less is one attempt, not
+        // none; more waits too long before an offline start may use the stored config.
+        self.maxRetryCount = min(max(maxRetryCount, Self.minRetry), Self.maxRetry)
         self.wantPinsFor = wantPinsFor
         self.deviceIdProvider = deviceIdProvider
         self.expiredConfigGraceMs = expiredConfigGraceMs
@@ -375,7 +379,7 @@ final class SSLCertificateUpdater: @unchecked Sendable {
 
     private func updateWithRetry() async -> UpdateResult {
         var lastResult = UpdateResult.failed(reason: "No attempt made")
-        for attempt in 1...max(maxRetryCount, 1) {
+        for attempt in 1...maxRetryCount {
             Self.log.d("Update attempt \(attempt)/\(maxRetryCount)")
             lastResult = await updateNow()
             switch lastResult {
@@ -554,8 +558,14 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         if try keySetBelowFloor(verifier) {
             // The signing-key set on disk is older than one this device applied
             // before (an older container put back): nothing it vouches for is
-            // used until a fetch brings a set at least as new.
+            // used until a fetch brings a set at least as new. Not deleted
+            // either: nothing is known to be wrong with it, and it verifies
+            // again once the set is back (Kotlin `missingKeySet`).
             Self.log.e("Stored config not used — the signing-key set in force is older than one this device applied")
+            if httpClientProvider.currentConfig != nil { httpClientProvider.reset() }
+            discardedStoredConfig.set(
+                "the stored config is not used because the signing-key set in force is older than one this device applied before"
+            )
             return nil
         }
 

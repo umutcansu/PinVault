@@ -11,6 +11,8 @@ final class CertificateUpdateWorkerTests: XCTestCase {
         let update = Locked(UpdateResult.alreadyCurrent)
         let calls = Locked<[String]>([])
         let notified = Locked<[UpdateResult]>([])
+        let started = Locked(true)
+        var isStartedForWork: Bool { started.get() }
 
         func updateNow() async -> UpdateResult {
             calls.withLock { $0.append("updateNow") }
@@ -35,6 +37,14 @@ final class CertificateUpdateWorkerTests: XCTestCase {
     }
 
     // MARK: The worker
+
+    func testNotStartedTheJobDoesNothingAndAsksForNoRetry() async {
+        target.started.set(false)
+        let result = await doWork()
+        XCTAssertEqual(result, .success, "no retry: there is nothing to update")
+        XCTAssertEqual(target.calls.get(), [])
+        XCTAssertEqual(target.notified.get(), [], "the listener does not hear \"not initialized\" every period")
+    }
 
     func testSuccessOnUpdated() async {
         target.update.set(.updated(newVersion: 5))

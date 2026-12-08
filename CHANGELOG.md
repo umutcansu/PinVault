@@ -124,6 +124,25 @@
   failed handshake), and so does React Native's WebSocket client. Still open:
   the certificates of a reused connection or resumed TLS session are not
   compared with the pins again for an upgrade.
+- **Libraries: `maxRetryCount` reaches the Config API blocks.** Every block
+  made 3 start attempts whatever `PinVaultConfig.maxRetryCount` said (Android
+  hard-coded 3, iOS did not pass the value); now the value is used, kept within
+  1–10 on both platforms (Android took 0 as no attempt at all).
+- **Libraries: starting and stopping, the same on both platforms.**
+  `cancelPeriodicUpdates()` works when PinVault is not initialized (Android
+  threw, iOS did nothing); Android `cancelPeriodicUpdates(context)` and
+  `getScheduledWorkInfo` before init. A periodic run while not initialized does
+  nothing and asks for no retry (iOS told the update listener "not initialized"
+  every period and retried; Android failed the job). Android
+  `attestationStatus()` before init returns a FAILED status instead of throwing.
+  iOS: a failed start stops its attestation loops; a config rolled back by the
+  health check and accepted later is no longer remembered as rolled back (it
+  was re-applied, with another health check, at every start while forced);
+  with the signing-key set below the floor the stored config is taken out of
+  the sessions and the start says why ("signing-key set", not "no stored
+  config"). The start decisions both platforms share are written down in
+  `pinvault-ios/Tests/PinVaultTests/Fixtures/parity/start-offline.json`
+  (`StartDecisionParityTest(s)`).
 - **Docs and samples: which networking libraries are pinned.** The READMEs say,
   per platform, which libraries are pinned as they are (Retrofit, Ktor's OkHttp
   engine, Coil, Glide, Apollo; RN's `fetch` / axios / `<Image>`), which need

@@ -20,6 +20,22 @@ answers Ready before a config is loaded.
 **iOS: a second `start(config:)` keeps the running config.** Call `reset()`
 first to start with another one (the React Native and Flutter bridges do).
 
+**`maxRetryCount` is applied now.** It used to reach only static-pin mode:
+every Config API block made 3 attempts at start whatever the config said. It
+is kept within 1–10 on both platforms (0 or less is one attempt; the bridges'
+0 now means one, not none on Android). An app that set it now gets what it
+asked for — check the value if your offline start time matters.
+
+**Android: `attestationStatus()` before init returns a FAILED status** instead
+of throwing (iOS has always done so); the React Native and Flutter wrappers
+resolve with that status instead of rejecting.
+
+**`cancelPeriodicUpdates()` works when PinVault is not initialized** (after
+`reset()` or a failed init); Android adds `cancelPeriodicUpdates(context)` for a
+process that has never called `init`, and `getScheduledWorkInfo` answers too.
+A periodic run while PinVault is not initialized does nothing and asks for no
+retry; it no longer reports "not initialized" to the update listener (iOS).
+
 ## Upgrading from 2.14.0 to 2.15.0
 
 **An app whose Config API block uses an unusual client certificate label may
@@ -1175,7 +1191,7 @@ Top-level setters (on the outer `Builder`):
 
 | Setter | Purpose |
 |---|---|
-| `maxRetryCount(n)` | Default: 3 |
+| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since the release after 2.16.0) |
 | `updateIntervalHours(n)` / `updateIntervalMinutes(n)` | Periodic refresh cadence |
 | `deviceAlias(name)` | Human-readable device label |
 | `vaultFile(key) { … }` | Register a vault file |

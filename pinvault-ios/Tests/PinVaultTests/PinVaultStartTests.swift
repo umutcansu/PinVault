@@ -179,6 +179,48 @@ final class PinVaultStartTests: XCTestCase {
         XCTAssertEqual(update, .alreadyCurrent, "the newer start's block was not retired or refused")
     }
 
+    func testAFailedStartStopsItsAttestationLoops() async throws {
+        let attesting = try config(block: { $0.attestation() })
+        healthy.set(false)
+        guard case .failed = await vault.start(config: attesting) else { return XCTFail("the health check fails the start") }
+        let failedRun = try XCTUnwrap(vault.state.withLock { $0.attestation }).managers
+        XCTAssertEqual(failedRun.count, 1)
+        XCTAssertFalse(failedRun[0].isRunning, "the failed start's loop stopped")
+
+        // The next start has one loop per attesting block: its own.
+        healthy.set(true)
+        let ready = await vault.start(config: attesting)
+        XCTAssertEqual(ready, .ready(version: 3))
+        let running = try XCTUnwrap(vault.state.withLock { $0.attestation }).managers
+        XCTAssertEqual(running.filter(\.isRunning).count, 1)
+        XCTAssertFalse(failedRun[0].isRunning)
+    }
+
+    func testMaxRetryCountReachesTheConfigApiBlocks() async throws {
+        let config = try PinVaultConfig.Builder()
+            .configApi("api", url: server.baseURL) { $0.bootstrapPins(configApiServerPins).allowUnsigned() }
+            .maxRetryCount(5)
+            .build()
+        let offline = FakeConfigApi()
+        offline.fails("offline")
+        guard case .failed = await vault.start(config: config, configApi: offline) else { return XCTFail("nothing stored, backend down") }
+        XCTAssertEqual(offline.fetches, 5, "it used to be 3 whatever the config said")
+    }
+
+    func testCancelPeriodicUpdatesWorksAfterReset() async throws {
+        _ = await vault.start(config: try config())
+        XCTAssertTrue(vault.schedulePeriodicUpdates())
+        vault.reset()
+        // The bridges call reset() before a second start: the schedule is the app's, reset leaves it.
+        let kept = await vault.scheduledTasks()
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertNotEqual(kept.first?.state, .cancelled)
+
+        vault.cancelPeriodicUpdates()
+        let cancelled = await vault.scheduledTasks()
+        XCTAssertEqual(cancelled.map(\.state), [.cancelled], "it used to do nothing while not started")
+    }
+
     func testABlockItsConfigurationRefusesNeverAttests() async throws {
         // Signing keys + a custom API that cannot hand over envelopes, no allowUnsigned(): refused.
         let refused = try config(block: { $0.attestation() })

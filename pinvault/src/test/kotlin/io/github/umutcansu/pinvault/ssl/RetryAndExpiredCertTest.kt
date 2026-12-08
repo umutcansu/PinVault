@@ -81,6 +81,28 @@ class RetryAndExpiredCertTest {
         assertTrue("Expected Failed but got $result", result is io.github.umutcansu.pinvault.model.InitResult.Failed)
     }
 
+    // PinVaultConfig.maxRetryCount reaches Config API blocks now; it is kept within 1–10.
+    @Test
+    fun `maxRetryCount is kept within 1 to 10 and the waits grow by 2 s`() = runTest {
+        every { configStore.getCurrentVersion() } returns 0
+        every { configStore.load() } returns null
+        var calls = 0
+        coEvery { configApi.fetchConfig(0) } answers {
+            calls++
+            throw java.io.IOException("offline")
+        }
+
+        for ((asked, expected) in listOf(0 to 1, 1 to 1, -3 to 1, 11 to 10, 5 to 5)) {
+            calls = 0
+            val started = testScheduler.currentTime
+            createUpdater(maxRetry = asked).initializeAndUpdate()
+            assertEquals("maxRetryCount $asked", expected, calls)
+            // Waits of 2 s, 4 s, 6 s, … between attempts; none after the last.
+            val waited = (1 until expected).sumOf { it * 2_000L }
+            assertEquals("waits for maxRetryCount $asked", waited, testScheduler.currentTime - started)
+        }
+    }
+
     @Test
     fun `E31 — ilk 2 fail, 3 basarili ise Ready doner`() = runTest {
         val config = CertificateConfig(

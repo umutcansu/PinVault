@@ -700,7 +700,8 @@ object PinVault {
                     onIdentityRevoked = { wipeOnRevocation(id) },
                     expectedSignerSha256 = config.expectedSignerSha256,
                     integrityVerdictProvider = config.integrityVerdictProvider,
-                    managedTrustRoots = config.managedTrustRoots
+                    managedTrustRoots = config.managedTrustRoots,
+                    maxRetryCount = config.maxRetryCount
                 )
             }
             configApiClients = clients
@@ -1233,8 +1234,15 @@ object PinVault {
      */
     @JvmOverloads
     fun attestationStatus(configApiId: String? = null): io.github.umutcansu.pinvault.model.AttestationStatus {
-        checkInitialized()
         val id = configApiId ?: pinManagerConfig?.defaultConfigApi?.id ?: ""
+        // Not started: a status, not an exception (iOS the same).
+        if (!initialized) {
+            return io.github.umutcansu.pinvault.model.AttestationStatus(
+                configApiId = id,
+                result = io.github.umutcansu.pinvault.model.AttestationResult.FAILED,
+                lastError = "PinVault not initialized"
+            )
+        }
         return configApiClients[id]?.attestation?.status ?: notAttesting(id)
     }
 
@@ -1296,19 +1304,38 @@ object PinVault {
     }
 
     /**
-     * Cancels periodic updates.
+     * Cancels periodic updates — also when PinVault is not initialized (after
+     * [reset], or a failed [init]): the WorkManager job outlives both. In a
+     * process that has never called [init], pass a context
+     * ([cancelPeriodicUpdates] with one).
      */
     fun cancelPeriodicUpdates() {
-        checkInitialized()
-        updater.cancelPeriodicUpdates()
+        if (!::appContext.isInitialized) {
+            Timber.w("cancelPeriodicUpdates: no context yet in this process — call cancelPeriodicUpdates(context)")
+            return
+        }
+        cancelPeriodicUpdates(appContext)
     }
+
+    /** [cancelPeriodicUpdates] with a [context], usable before any [init]. */
+    fun cancelPeriodicUpdates(context: Context) {
+        io.github.umutcansu.pinvault.ssl.SSLCertificateUpdater.cancelPeriodicUpdates(context.applicationContext)
+    }
+
+    /** Whether the periodic worker has anything to update: false before init, after reset() or a failed init. */
+    internal fun isInitializedForWorker(): Boolean = initialized
 
     /**
      * Returns info about scheduled pin update tasks.
      */
     fun getScheduledWorkInfo(callback: (List<io.github.umutcansu.pinvault.model.ScheduledTaskInfo>) -> Unit) {
-        checkInitialized()
-        updater.getScheduledWorkInfo(callback)
+        // Also when not initialized (after reset(), a failed init): the job
+        // outlives both (iOS `scheduledTasks()` the same).
+        if (!::appContext.isInitialized) {
+            Timber.w("getScheduledWorkInfo: no context yet in this process — nothing to report")
+            return callback(emptyList())
+        }
+        io.github.umutcansu.pinvault.ssl.SSLCertificateUpdater.getScheduledWorkInfo(appContext, callback)
     }
 
     /**

@@ -19,6 +19,14 @@ class CertificateUpdateWorker(
     override suspend fun doWork(): Result {
         Timber.d("CertificateUpdateWorker started (attempt: %d)", runAttemptCount)
 
+        // Not initialized (reset(), a failed init, a process the job woke
+        // before the app started PinVault): nothing to update. Quiet — no
+        // listener call, no retry (iOS the same).
+        if (!PinVault.isInitializedForWorker()) {
+            Timber.d("Worker: PinVault is not initialized — nothing to update")
+            return Result.success()
+        }
+
         val updateResult = PinVault.updateNow()
         PinVault.notifyUpdateResult(updateResult)
 

@@ -58,6 +58,30 @@ class UpdateNowRoutingTest {
     }
 
     @Test
+    fun `attestationStatus before init is a failed status, not an exception`() {
+        val status = PinVault.attestationStatus("api")
+        assertSame(io.github.umutcansu.pinvault.model.AttestationResult.FAILED, status.result)
+        org.junit.Assert.assertEquals("api", status.configApiId)
+        org.junit.Assert.assertEquals("PinVault not initialized", status.lastError)
+    }
+
+    @Test
+    fun `cancelPeriodicUpdates works without an initialized PinVault`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val workManager = androidx.work.WorkManager.getInstance(context)
+        val request = androidx.work.PeriodicWorkRequestBuilder<io.github.umutcansu.pinvault.worker.CertificateUpdateWorker>(
+            1, java.util.concurrent.TimeUnit.HOURS
+        ).build()
+        workManager.enqueueUniquePeriodicWork("ssl_cert_update", androidx.work.ExistingPeriodicWorkPolicy.REPLACE, request).result.get()
+
+        PinVault.cancelPeriodicUpdates(context)
+
+        val infos = workManager.getWorkInfosForUniqueWork("ssl_cert_update").get()
+        org.junit.Assert.assertTrue("$infos", infos.all { it.state == androidx.work.WorkInfo.State.CANCELLED })
+    }
+
+    @Test
     fun `static-pin mode updates through its own updater`() = runTest {
         val static = UpdateResult.AlreadyCurrent
         val staticUpdater = mockk<SSLCertificateUpdater> { coEvery { updateNow() } returns static }

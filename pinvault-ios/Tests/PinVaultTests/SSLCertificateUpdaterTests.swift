@@ -445,6 +445,21 @@ final class SSLCertificateUpdaterTests: XCTestCase {
         XCTAssertEqual(sleeps.recorded, [2_000, 4_000], "retrying in 2000ms, then 4000ms")
     }
 
+    // PinVaultConfig.maxRetryCount reaches Config API blocks now; it is kept within 1–10 (Kotlin the same).
+    func testMaxRetryCountIsKeptWithinOneToTenAndTheWaitsGrowByTwoSeconds() async throws {
+        api.fails("offline")
+        for (asked, expected) in [(0, 1), (1, 1), (-3, 1), (11, 10), (5, 5)] {
+            let sleeps = SleepRecorder()
+            let calls = api.fetches
+            let updater = SSLCertificateUpdater(
+                configApi: api, configStore: store, httpClientProvider: provider, maxRetryCount: asked, sleep: sleeps.sleep
+            )
+            _ = try await updater.initializeAndUpdate()
+            XCTAssertEqual(api.fetches - calls, expected, "maxRetryCount \(asked)")
+            XCTAssertEqual(sleeps.recorded, (1..<expected).map { Int64($0) * 2_000 }, "waits for maxRetryCount \(asked)")
+        }
+    }
+
     func testAForceUpdateConfigOfflineIsForceUpdateFailed() async throws {
         try stored(config(3, pins: [host(3, forceUpdate: true)], forceUpdate: true))
         api.fails()
@@ -499,6 +514,27 @@ final class SSLCertificateUpdaterTests: XCTestCase {
         try stored(config(7, pins: [host(7, forceUpdate: true)], forceUpdate: true))
         _ = try await updater().initializeAndUpdate(needsClientCertificate: true)
         XCTAssertNil(provider.currentConfig)
+    }
+
+    // Kotlin CertificateConfigStore.save: the rollback mark goes when the config is accepted.
+    func testAForcedConfigRolledBackThenAcceptedIsNotReappliedAtTheNextStart() async throws {
+        try stored(config(4, pins: [host(4)], issuedAt: 1_000))
+        let forced = config(5, pins: [host(5, pins: [pin1, pin3], forceUpdate: true)], forceUpdate: true, issuedAt: 2_000)
+        api.returns(forced)
+        api.healthy = { false }
+        guard case .failed = try await updater().initializeAndUpdate() else { return XCTFail("the health check rolls it back") }
+        XCTAssertEqual(provider.getVersion(), 4)
+
+        // The backend is healthy again: the same config is taken this time.
+        api.healthy = { true }
+        let accepted = try await updater().initializeAndUpdate()
+        XCTAssertEqual(accepted, .ready(version: 5))
+        let checks = api.healthChecks
+
+        // The same envelope again: current, not a re-application with another health check.
+        let again = try await updater().initializeAndUpdate()
+        XCTAssertEqual(again, .ready(version: 5))
+        XCTAssertEqual(api.healthChecks, checks, "no second health check for a config already accepted")
     }
 
     func testAStoredConfigStartsOfflineWithItsVersion() async throws {

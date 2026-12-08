@@ -160,6 +160,45 @@ final class SSLCertificateUpdaterApplySignedTests: XCTestCase {
         XCTAssertEqual(healed, .updated(newVersion: 6))
     }
 
+    // Kotlin `missingKeySet`: below the floor the stored config is taken out of
+    // the sessions and kept; the set coming back with the same envelope loads it.
+    func testBelowTheKeySetFloorTheStoredConfigIsUnloadedAndComesBackWithTheSet() async throws {
+        store = CertificateConfigStore(prefs: InMemoryPreferences(), mirror: WatermarkMirrorTests.MemoryMirror())
+        let now = self.now
+        store.clock = { now }
+        let response = signed(payload(4, issuedAt: now), signer: keyB, keySet: keySet(1, [keyB]))
+        let serving = SignedFakeApi()
+        serving.next = response
+        let first = trust(keys: [keyA], withRecovery: true)
+        let firstStore = store!
+        first.setFloorProvider { try firstStore.keySetFloor() }
+        let started = try await updater(trust: first, configApi: serving).initializeAndUpdate()
+        XCTAssertEqual(started, .ready(version: 4))
+
+        // The signing-key set's own record is removed; the config store (and its floor) stays.
+        keyStore = SigningKeyStore(prefs: InMemoryPreferences())
+        let second = trust(keys: [keyA], withRecovery: true)
+        second.setFloorProvider { try firstStore.keySetFloor() }
+        XCTAssertTrue(try second.keySetBelowFloor())
+        let restarted = updater(trust: second, configApi: serving)
+
+        // Offline: no config, and the reason says why — not "nothing stored".
+        serving.failure = PinVaultError.io(message: "offline")
+        let offline = try await restarted.initializeAndUpdate()
+        guard case .failed(let reason, let exception) = offline, case .noConfigAvailable? = exception as? PinVaultError else {
+            return XCTFail("\(offline)")
+        }
+        XCTAssertTrue(reason.contains("signing-key set"), reason)
+        XCTAssertNil(provider.currentConfig, "a config loaded before is taken out too")
+        XCTAssertNotNil(try store.load(), "kept on disk")
+
+        // The backend serves the same envelope, its key set riding along.
+        serving.failure = nil
+        let back = try await restarted.initializeAndUpdate()
+        XCTAssertEqual(back, .ready(version: 4))
+        XCTAssertEqual(provider.currentConfig?.pins.first?.sha256, [pin1, pin2])
+    }
+
     func testTheFloorHoldsOnlyUnderTheAnchorsItWasRecordedUnder() throws {
         let t = trust(keys: [keyA], withRecovery: true)
         t.setFloorProvider { KeySetFloor(version: 2, anchors: t.recoveryFingerprint()) }

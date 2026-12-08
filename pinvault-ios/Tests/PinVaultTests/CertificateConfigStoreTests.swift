@@ -372,6 +372,17 @@ final class CertificateConfigStoreTests: XCTestCase {
         XCTAssertTrue(try store.isRolledBack(reordered))
     }
 
+    func testARolledBackConfigAcceptedLaterIsNoLongerMarked() throws {
+        let rejected = hostConfig(5, issuedAt: 2_000)
+        try store.markRolledBack(rejected)
+        // The rollback's own save (of the previous config) keeps the mark.
+        try store.save(hostConfig(4, issuedAt: 1_000))
+        XCTAssertTrue(try store.isRolledBack(rejected))
+        // Accepted after all: the active config, no longer "the rolled-back one".
+        try store.save(rejected)
+        XCTAssertFalse(try store.isRolledBack(rejected))
+    }
+
     func testTrustAnchorsAndKeySetVersionSeenAreRecorded() throws {
         XCTAssertNil(try store.trustAnchorsSeen())
         try store.setTrustAnchorsSeen("abc")

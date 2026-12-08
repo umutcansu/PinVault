@@ -33,6 +33,7 @@ class CertificateUpdateWorkerTest {
         io.mockk.every { PinVault.notifyUpdateResult(any()) } returns Unit
         io.mockk.coEvery { PinVault.renewClientCertsIfNeeded() } returns Unit
         io.mockk.coEvery { PinVault.pickUpPendingEnrollments() } returns Unit
+        io.mockk.every { PinVault.isInitializedForWorker() } returns true
     }
 
     @After
@@ -44,6 +45,17 @@ class CertificateUpdateWorkerTest {
         return TestListenableWorkerBuilder<CertificateUpdateWorker>(context)
             .setRunAttemptCount(runAttemptCount)
             .build()
+    }
+
+    @Test
+    fun `not initialized the worker does nothing and asks for no retry`() = runTest {
+        io.mockk.every { PinVault.isInitializedForWorker() } returns false
+
+        val result = buildWorker().doWork()
+
+        assertEquals("no retry: there is nothing to update", Result.success(), result)
+        io.mockk.coVerify(exactly = 0) { PinVault.updateNow() }
+        io.mockk.verify(exactly = 0) { PinVault.notifyUpdateResult(any()) }
     }
 
     @Test

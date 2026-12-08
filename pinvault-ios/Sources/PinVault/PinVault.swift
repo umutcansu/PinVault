@@ -441,6 +441,7 @@ public final class PinVault: @unchecked Sendable {
                 caTrustHosts: config.caTrustHosts,
                 managedTrustRoots: config.managedTrustRoots,
                 resolvedHosts: config.resolvedHosts,
+                maxRetryCount: config.maxRetryCount,
                 collaborators: factory(block, self),
                 storeEnvironment: environment,
                 sleep: sleep
@@ -611,19 +612,23 @@ public final class PinVault: @unchecked Sendable {
         return defaultResult
     }
 
-    /// A start that did not come up: the library is uninitialized again, and
-    /// the sessions this attempt handed out stay fail-closed, as after
-    /// ``reset()`` — their pin recovery fetches nothing (Kotlin `initFailed`).
+    /// A start that did not come up: the library is uninitialized again, the
+    /// sessions this attempt handed out stay fail-closed, as after ``reset()``
+    /// — their pin recovery fetches nothing — and its attestation loops stop
+    /// (Kotlin `initFailed`).
     ///
     /// A start that ``reset()`` let go of changes nothing: the clients and the
     /// flag belong to the next start by then.
     private func startFailed(_ attempt: UUID) {
-        let clients = state.withLock { state -> [ConfigApiClient] in
-            guard state.starting?.id == attempt else { return [] }
+        let (clients, attestation) = state.withLock { state -> ([ConfigApiClient], AttestationCoordinator?) in
+            guard state.starting?.id == attempt else { return ([], nil) }
             state.initialized = false
-            return Array(state.clients.values)
+            return (Array(state.clients.values), state.attestation)
         }
         clients.forEach { $0.retire() }
+        // The attestation loops of this attempt stop too: the next start makes
+        // its own, and these would keep attesting for a setup that is gone.
+        attestation?.stopAll()
     }
 
     /// True when `error` (or a cause of it) is the Keychain's "the device is
@@ -879,11 +884,10 @@ public final class PinVault: @unchecked Sendable {
     }
 
     /// Cancels the periodic update.
+    ///
+    /// Works also when PinVault is not started (after ``reset()`` or a failed
+    /// start): the schedule outlives both.
     public func cancelPeriodicUpdates() {
-        guard isInitialized else {
-            log.w(Self.notInitializedMessage)
-            return
-        }
         scheduler.cancel()
     }
 
@@ -1587,7 +1591,9 @@ public final class PinVault: @unchecked Sendable {
     }
 }
 
-extension PinVault: PeriodicWorkTarget {}
+extension PinVault: PeriodicWorkTarget {
+    var isStartedForWork: Bool { isInitialized }
+}
 
 // MARK: - E2E control hooks (PORTING.md §8)
 

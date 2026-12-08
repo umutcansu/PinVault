@@ -72,7 +72,9 @@ internal class ConfigApiClient(
     /** `PinVaultConfig.integrityVerdictProvider`: a second opinion forwarded in the attestation report. */
     private val integrityVerdictProvider: io.github.umutcansu.pinvault.integrity.IntegrityVerdictProvider? = null,
     /** `PinVaultConfig.managedTrustRoots`: hosts without a pin entry may validate to a root the signed config lists. */
-    managedTrustRoots: Boolean = false
+    managedTrustRoots: Boolean = false,
+    /** `PinVaultConfig.maxRetryCount`: config fetch attempts at init (the updater keeps it within 1–10). */
+    maxRetryCount: Int = io.github.umutcansu.pinvault.model.PinVaultConfig.DEFAULT_MAX_RETRY
 ) {
     /**
      * The block's store for the server it points at now: each server (scope,
@@ -213,7 +215,7 @@ internal class ConfigApiClient(
             sslManager = sslManager,
             certStore = certStore,
             clientKeyPassword = block.clientKeyPassword,
-            maxRetryCount = 3,
+            maxRetryCount = maxRetryCount,
             // Pin scoping: forward the block's declared host list (and the
             // device identity the server ACL is keyed on) to every fetch.
             wantPinsFor = block.wantPinsFor,
