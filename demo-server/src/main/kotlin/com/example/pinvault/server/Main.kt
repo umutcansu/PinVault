@@ -661,6 +661,9 @@ private fun startServer() {
                 "(VAULT_AT_REST_PASSWORD_PREVIOUS) nor the demo password; downloads of them fail until one is supplied or they are uploaded again")
         }
     }
+    // …and so does every stored version of them (the dashboard's "go back to this version").
+    runCatching { vaultFileStore.secureStoredVersions() }
+        .onFailure { System.err.println("Vault: the stored versions could not be re-encrypted on this start: ${it.message}") }
     val vaultDistStore = com.example.pinvault.server.store.VaultDistributionStore(db)
     val vaultTokenStore = com.example.pinvault.server.store.VaultFileTokenStore(db)
     val devicePublicKeyStore = com.example.pinvault.server.store.DevicePublicKeyStore(db)

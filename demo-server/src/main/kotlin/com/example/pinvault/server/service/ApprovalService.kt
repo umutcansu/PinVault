@@ -68,10 +68,15 @@ object PinAffectingRoutes {
         Triple(HttpMethod.Put, Regex("^/api/v1/config-apis/[^/]+/vault/[^/]+$"), "vault_upload"),
         Triple(HttpMethod.Delete, Regex("^/api/v1/config-apis/[^/]+/vault/[^/]+$"), "vault_delete"),
         Triple(HttpMethod.Put, Regex("^/api/v1/config-apis/[^/]+/vault/[^/]+/policy$"), "vault_policy"),
+        // An earlier version's content becomes what devices fetch: a replacement like an upload.
+        Triple(HttpMethod.Post, Regex("^/api/v1/config-apis/[^/]+/vault/[^/]+/versions/[^/]+/restore$"), "vault_restore"),
         Triple(HttpMethod.Post, Regex("^/api/v1/config-apis/[^/]+/vault/[^/]+/tokens$"), "vault_token_issue"),
         Triple(HttpMethod.Delete, Regex("^/api/v1/config-apis/[^/]+/vault/tokens/[^/]+$"), "vault_token_revoke"),
         Triple(HttpMethod.Delete, Regex("^/api/v1/config-apis/[^/]+/vault/devices/[^/]+/public-key$"), "device_key_reset"),
         Triple(HttpMethod.Put, Regex("^/api/v1/config-apis/[^/]+/vault-enabled$"), "vault_enabled"),
+        // Which file a name devices ask for answers with: pointing it elsewhere hands them other content.
+        Triple(HttpMethod.Put, Regex("^/api/v1/config-apis/[^/]+/vault-aliases/[^/]+$"), "vault_alias"),
+        Triple(HttpMethod.Delete, Regex("^/api/v1/config-apis/[^/]+/vault-aliases/[^/]+$"), "vault_alias"),
         // Attestation (ATTESTATION.md §6): the policy decides which devices get
         // pins and a token; an override lets one device through (or none); a
         // forgotten key lets a new one register; the token secrets are what
@@ -141,7 +146,7 @@ object PinAffectingRoutes {
         Regex("^/api/v1/config/([^/]+)/update$"),
         Regex("^/api/v1/management/hosts/([^/]+)/generate-cert$"),
         Regex("^/api/v1/config-apis/([^/]+)/(?:default-host-acl|devices/[^/]+/host-acl)$"),
-        Regex("^/api/v1/config-apis/([^/]+)/(?:vault-enabled|vault/.+)$"),
+        Regex("^/api/v1/config-apis/([^/]+)/(?:vault-enabled|vault/.+|vault-aliases/[^/]+)$"),
         Regex("^/api/v1/config-apis/([^/]+)/attestation/.+$")
     )
 

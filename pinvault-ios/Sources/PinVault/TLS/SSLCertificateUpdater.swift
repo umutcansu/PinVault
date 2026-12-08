@@ -65,6 +65,8 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     private static let log = PinVaultLog.tag("SSLCertificateUpdater")
 
     static let defaultMaxRetry = 3
+    static let minRetry = 1
+    static let maxRetry = 10
     static let retryBaseDelayMs: Int64 = 2000
 
     /// How far ahead of the device clock a config's issuedAt may be. An hour:
@@ -131,7 +133,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         self.sslManager = sslManager
         self.certStore = certStore
         self.clientKeyPassword = clientKeyPassword
-        self.maxRetryCount = maxRetryCount
+        // Kept within 1–10 (Kotlin the same): 0 or less is one attempt, not
+        // none; more waits too long before an offline start may use the stored config.
+        self.maxRetryCount = min(max(maxRetryCount, Self.minRetry), Self.maxRetry)
         self.wantPinsFor = wantPinsFor
         self.deviceIdProvider = deviceIdProvider
         self.expiredConfigGraceMs = expiredConfigGraceMs
@@ -191,6 +195,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
                 return .ready(version: storedConfig.version)
             }
             Self.log.w("No client certificate yet — enroll before init; backend not contacted")
+            // A stored config that demands an update must not be used until
+            // one succeeds: take it out of the sessions again.
+            await unloadRefusedConfig(storedConfig)
             let error = PinVaultError.clientCertificateRequired()
             return .failed(reason: error.message, exception: error)
         }
@@ -239,6 +246,10 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             }
             if storedConfig.forceUpdate {
                 Self.log.e("Init failed — forceUpdate=true but backend unreachable")
+                // The app is told not to proceed with this config; the sessions
+                // it already holds must not handshake with it either. The next
+                // update that succeeds loads it again.
+                await unloadRefusedConfig(storedConfig)
                 return .failed(
                     reason: "Force update required but backend unreachable: \(reason)",
                     exception: PinVaultError.forceUpdateFailed(cause: exception)
@@ -330,6 +341,29 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         }
     }
 
+    /// Takes the stored config ``loadFromStore()`` put into the sessions out
+    /// again (fail-closed: TLS refused), for a start that ends "must not
+    /// proceed". The store is untouched — the config is still the newest one
+    /// known, and ``loadIfUnloaded()`` brings it back once the backend has
+    /// answered (Kotlin `unloadRefusedConfig`).
+    ///
+    /// Under ``updateLock``, and only while `refused` is still the config in
+    /// use: an update by the worker or a recovery that got through after this
+    /// start's last attempt has applied a config of its own, and that one stays.
+    private func unloadRefusedConfig(_ refused: CertificateConfig?) async {
+        guard let refused else { return }
+        await updateLock.lock()
+        defer { updateLock.unlock() }
+        if httpClientProvider.currentConfig == refused { httpClientProvider.reset() }
+    }
+
+    /// After an update that found nothing new: when no config is loaded (a
+    /// start refused the stored one, see ``unloadRefusedConfig(_:)``) the
+    /// stored config — just confirmed as current by the backend — is loaded now.
+    private func loadIfUnloaded() throws {
+        if httpClientProvider.currentConfig == nil { _ = try loadFromStore() }
+    }
+
     private func loadFromStore() throws -> StoredConfig? {
         let stored = try loadStored()
         if let stored {
@@ -345,7 +379,7 @@ final class SSLCertificateUpdater: @unchecked Sendable {
 
     private func updateWithRetry() async -> UpdateResult {
         var lastResult = UpdateResult.failed(reason: "No attempt made")
-        for attempt in 1...max(maxRetryCount, 1) {
+        for attempt in 1...maxRetryCount {
             Self.log.d("Update attempt \(attempt)/\(maxRetryCount)")
             lastResult = await updateNow()
             switch lastResult {
@@ -524,8 +558,14 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         if try keySetBelowFloor(verifier) {
             // The signing-key set on disk is older than one this device applied
             // before (an older container put back): nothing it vouches for is
-            // used until a fetch brings a set at least as new.
+            // used until a fetch brings a set at least as new. Not deleted
+            // either: nothing is known to be wrong with it, and it verifies
+            // again once the set is back (Kotlin `missingKeySet`).
             Self.log.e("Stored config not used — the signing-key set in force is older than one this device applied")
+            if httpClientProvider.currentConfig != nil { httpClientProvider.reset() }
+            discardedStoredConfig.set(
+                "the stored config is not used because the signing-key set in force is older than one this device applied before"
+            )
             return nil
         }
 
@@ -597,7 +637,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
 
             try syncKeySetEpoch()
             let fetched = try await fetch(currentVersion)
-            return try await applyFetched(fetched, currentVersion)
+            let result = try await applyFetched(fetched, currentVersion)
+            if case .alreadyCurrent = result { try loadIfUnloaded() }
+            return result
         } catch is CancellationError {
             return .failed(reason: "Config update was cancelled", exception: CancellationError())
         } catch {
@@ -645,7 +687,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
                 payload: verified.envelope.payload,
                 expected: ConfigViewBinding.expected(wantPinsFor: wantPinsFor, deviceIds: requestDeviceId)
             )
-            return try await applyFetched(Fetched(config: verified.config, envelope: verified.envelope), currentVersion)
+            let result = try await applyFetched(Fetched(config: verified.config, envelope: verified.envelope), currentVersion)
+            if case .alreadyCurrent = result { try loadIfUnloaded() }
+            return result
         } catch is CancellationError {
             return .failed(reason: "Config update was cancelled", exception: CancellationError())
         } catch {

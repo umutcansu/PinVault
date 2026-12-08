@@ -133,7 +133,7 @@ With `PIN_CHANGE_APPROVALS=2` a gated request is stored and answered `202`; noth
 |---|---|
 | Pins and what devices verify | `pins_update`, `pins_restore` (a stored pin set brought back), `force_on`, `force_off`, `host_add`, `host_cert`, `bootstrap_pins`, `signing_key`, `signing_keyset`, `host_acl`, `config_api_lifecycle`, `config_api_delete` |
 | Who the mTLS listeners let in | `client_cert_upload`, `client_cert_generate`, `enrollment_policy_create`, `enrollment_open` (turning code-less applications on), `enrollment_token` |
-| What the vault hands out | `vault_upload` (new file or replacement), `vault_delete`, `vault_policy` (access rule or encryption), `vault_token_issue`, `vault_token_revoke`, `device_key_reset` (E2E and user-auth keys), `vault_enabled` |
+| What the vault hands out | `vault_upload` (new file or replacement), `vault_delete`, `vault_policy` (access rule or encryption), `vault_restore` (an earlier version's content brought back), `vault_token_issue`, `vault_token_revoke`, `device_key_reset` (E2E and user-auth keys), `vault_enabled`, `vault_alias` (which file a second name answers with; made, pointed elsewhere or removed) |
 | Which devices attest and what backends trust | `attestation_policy`, `attestation_device` (a device override set or removed), `attestation_token_secrets` (reading the `PinVault-Token` secrets), `attestation_token_secret_rotate`, `attestation_token_secret_delete` |
 | How the server runs | `server_settings` (settings saved from the setup wizard: approvals themselves, the live check, enrollment and attestation modes — one admin must not turn the two-person rule off alone), `settings_import` (a settings file: everything above that it lists, on one card) |
 

@@ -25,10 +25,11 @@ async function renderApiVaultTab(apiId) {
   const base = `/api/v1/config-apis/${encodeURIComponent(apiId)}/vault`;
 
   try {
-    const [filesRes, statsRes, distRes] = await Promise.all([
+    const [filesRes, statsRes, distRes, aliasRes] = await Promise.all([
       apiFetch(base),
       apiFetch(`${base}/stats`),
-      apiFetch(`${base}/distributions`)
+      apiFetch(`${base}/distributions`),
+      apiFetch(vaultAliasBase(apiId), { quiet: true }).catch(() => null)
     ]);
     // Defansif: 401/403 dönerse response bir error object olur; array beklendiği için .map() patlar.
     if (!filesRes.ok || !distRes.ok) {
@@ -38,6 +39,8 @@ async function renderApiVaultTab(apiId) {
     const files = await filesRes.json();
     const stats = await statsRes.json();
     const dists = await distRes.json();
+    const aliasList = aliasRes && aliasRes.ok ? await aliasRes.json().catch(() => []) : [];
+    const aliases = Array.isArray(aliasList) ? aliasList : [];
     if (!Array.isArray(files) || !Array.isArray(dists)) {
       content.innerHTML = `<div class="card"><div class="empty-msg">${t('vaultUnexpectedResponse', esc(JSON.stringify(files).slice(0, 120)))}</div></div>`;
       return;
@@ -57,7 +60,7 @@ async function renderApiVaultTab(apiId) {
               f.encryption === 'end_to_end' ? '🔒' :
               f.encryption === 'at_rest'    ? '🔐' : '·';
           return `<tr class="${filesPagInfo.page === 0 && i === 0 ? 'row-latest' : ''}" style="cursor:pointer" data-action="showVaultFileDetail" data-arg0="${esc(apiId)}" data-arg1="${esc(f.key)}">
-            <td style="font-weight:700;color:#7dd3fc">${esc(f.key)}</td>
+            <td><span style="font-weight:700;color:#7dd3fc">${esc(f.key)}</span>${f.panel_editable === 'true' ? ` <span title="${esc(t('vaultEditableBadge'))}" style="color:#a78bfa">✎</span>` : ''}${f.label ? `<div style="color:#94a3b8;font-size:11px">${esc(f.label)}</div>` : ''}</td>
             <td>v${f.version}</td>
             <td>${formatBytes(f.size || 0)}</td>
             <td><span style="background:${policyColor};color:#fff;padding:2px 8px;border-radius:10px;font-size:10px">${esc(f.access_policy || 'token')}</span></td>
@@ -193,6 +196,8 @@ async function renderApiVaultTab(apiId) {
         </table>${filesPagNav}
       </div>
 
+      ${renderVaultAliasCard(apiId, aliases, files)}
+
       <div class="card">
         <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span>${t('vaultDistTitle')} (${filteredDists.length}${activeFilter ? ` / ${dists.length}` : ''})</span>
@@ -211,6 +216,420 @@ async function renderApiVaultTab(apiId) {
 /** Shared URL builder for scoped vault admin endpoints. */
 function vaultBase(apiId) {
   return `/api/v1/config-apis/${encodeURIComponent(apiId)}/vault`;
+}
+
+function vaultAliasBase(apiId) {
+  return `/api/v1/config-apis/${encodeURIComponent(apiId)}/vault-aliases`;
+}
+
+/** The message of a refused request, or [fallback]. */
+async function vaultErrorText(res, fallback) {
+  const err = await res.json().catch(() => null);
+  return (err && (err.message || err.error)) || fallback;
+}
+
+// ── Aliases: a second name a file is fetched under ────────────────
+//
+// The app asks for the alias; which file answers is chosen here and can be
+// changed without an app update. The alias has a version of its own that rises
+// with every change of target and with every new version of the file.
+
+function vaultFileOptions(files, selected) {
+  return files.map(f => `<option value="${esc(f.key)}" ${f.key === selected ? 'selected' : ''}>${esc(f.key)}${f.label ? ' — ' + esc(f.label) : ''} (v${f.version})</option>`).join('');
+}
+
+function renderVaultAliasCard(apiId, aliases, files) {
+  const rows = aliases.length === 0
+    ? `<tr><td colspan="5" class="empty-msg">${t('vaultAliasNone')}</td></tr>`
+    : aliases.map(a => `<tr data-alias="${esc(a.alias)}" style="cursor:pointer" data-action="showVaultFileDetail" data-arg0="${esc(apiId)}" data-arg1="${esc(a.alias)}">
+        <td style="font-weight:700;color:#c4b5fd">${esc(a.alias)}</td>
+        <td>${a.target_exists
+            ? `<span style="color:#7dd3fc">${esc(a.target)}</span> <span style="color:#64748b;font-size:11px">v${a.target_version}</span>`
+            : `<span style="color:#ef4444" title="${esc(t('vaultAliasTargetGoneHint'))}">✗ ${esc(a.target)} — ${t('vaultAliasTargetGone')}</span>`}</td>
+        <td>v${a.version}</td>
+        <td style="font-size:12px">${esc(a.target_exists ? a.access_policy + ' · ' + a.encryption : '—')}</td>
+        <td><span style="cursor:pointer;color:#ef4444;font-size:11px" data-action="deleteVaultAlias" data-arg0="${esc(apiId)}" data-arg1="${esc(a.alias)}" data-stop="1">&#x2715;</span></td>
+      </tr>`).join('');
+  const form = files.length === 0
+    ? `<div style="color:#64748b;font-size:12px">${t('vaultAliasNeedsFile')}</div>`
+    : `<form data-action-submit="addVaultAlias" data-arg0="${esc(apiId)}" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
+        <div class="form-group" style="margin:0">
+          <label class="form-label">${t('vaultAliasName')}</label>
+          <input type="text" id="vault-alias-name" placeholder="current-model" required class="form-input" style="width:180px"/>
+        </div>
+        <div class="form-group" style="margin:0">
+          <label class="form-label">${t('vaultAliasTarget')}</label>
+          <select id="vault-alias-target" class="form-input" style="min-width:220px">${vaultFileOptions(files)}</select>
+        </div>
+        <button type="submit" class="btn btn-primary" id="vault-alias-add">${t('vaultAliasAdd')}</button>
+      </form>`;
+  return `<div class="card" id="vault-alias-card">
+      <div class="card-title">${t('vaultAliasTitle')} (${aliases.length})</div>
+      <div style="color:#94a3b8;font-size:12px;margin-bottom:10px;line-height:1.4">${t('vaultAliasHint')}</div>
+      ${form}
+      <table class="data-table">
+        <thead><tr><th>${t('vaultAliasName')}</th><th>${t('vaultAliasTarget')}</th><th>${t('vaultVersion')}</th><th>Policy</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+/** PUT …/vault-aliases/{alias}: true when it was written (false: refused, or waiting for a second admin). */
+async function putVaultAlias(apiId, alias, target) {
+  const res = await apiFetch(`${vaultAliasBase(apiId)}/${encodeURIComponent(alias)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target })
+  });
+  if (res.status === 202) return false; // waits for a second admin; apiFetch said so
+  if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return false; }
+  const data = await res.json();
+  toast(t('vaultAliasSaved', data.alias, data.target, data.version), 'success');
+  return true;
+}
+
+async function addVaultAlias(e, apiId) {
+  e.preventDefault();
+  const alias = document.getElementById('vault-alias-name').value.trim();
+  const target = document.getElementById('vault-alias-target').value;
+  if (!alias || !target) return;
+  try {
+    if (await putVaultAlias(apiId, alias, target)) setConfigApiTab('vault', apiId);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function retargetVaultAlias(apiId, alias) {
+  const target = document.getElementById('vault-alias-retarget')?.value;
+  if (!target) return;
+  try {
+    if (await putVaultAlias(apiId, alias, target)) showVaultFileDetail(apiId, alias);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function deleteVaultAlias(apiId, alias) {
+  if (!confirm(t('vaultAliasDeleteConfirm', alias))) return;
+  try {
+    const res = await apiFetch(`${vaultAliasBase(apiId)}/${encodeURIComponent(alias)}`, { method: 'DELETE' });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error'); return; }
+    toast(t('vaultAliasDeleted', alias), 'success');
+    setConfigApiTab('vault', apiId);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+// ── Stored versions: go back to an earlier one ────────────────────
+
+/** The versions the server still keeps, newest first; every one but the current can be brought back. */
+function renderVaultStoredVersions(apiId, key, versions, editable, locale) {
+  const current = (versions.find(v => v.current) || {}).version || 0;
+  const rows = versions.length === 0
+    ? `<tr><td colspan="5" class="empty-msg">${t('vaultStoredNone')}</td></tr>`
+    : versions.map(v => `<tr data-stored-version="${v.version}" class="${v.current ? 'row-latest' : ''}">
+        <td style="font-weight:700;color:#a78bfa">v${v.version}${v.current ? ` <span style="color:#22c55e;font-size:11px;font-weight:600">${t('vaultStoredCurrent')}</span>` : ''}</td>
+        <td style="color:#64748b;font-size:11px">${esc(new Date(v.created_at).toLocaleString(locale))}</td>
+        <td>${formatBytes(v.size || 0)}</td>
+        <td style="font-size:11px;color:#94a3b8">${v.restored_from ? esc(t('vaultStoredRestoredFrom', v.restored_from)) + ' · ' : ''}<span class="mono" title="SHA-256">${esc(v.sha256 ? v.sha256.slice(0, 12) + '…' : '—')}</span></td>
+        <td style="white-space:nowrap">${v.current ? '' : `
+          ${editable ? `<span style="cursor:pointer;color:#60a5fa;font-size:11px;margin-right:12px" data-action="viewVaultVersion" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}" data-arg2="${v.version}">${t('vaultStoredView')}</span>` : ''}
+          <span style="cursor:pointer;color:#f59e0b;font-size:11px" data-action="restoreVaultVersion" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}" data-arg2="${v.version}" data-arg3="${current}">${t('vaultStoredRestore')}</span>`}</td>
+      </tr>`).join('');
+  return `<div class="card" id="vault-stored-versions">
+      <div class="card-title">${t('vaultStoredTitle')} (${versions.length})</div>
+      <div style="color:#94a3b8;font-size:12px;margin-bottom:10px;line-height:1.4">${t('vaultStoredHint')}</div>
+      <table class="data-table">
+        <thead><tr><th>${t('vaultVersion')}</th><th>${t('vaultStoredSaved')}</th><th>${t('vaultSize')}</th><th>${t('vaultStoredContent')}</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+/** Shows an earlier version's text (only for a file open to the dashboard; the server audits the read). */
+async function viewVaultVersion(apiId, key, version) {
+  try {
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}/versions/${encodeURIComponent(version)}/content`, { quiet: true });
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return; }
+    const data = await res.json();
+    pvResultDialog(t('vaultStoredViewTitle', key, data.version), '<div id="vault-version-text" class="vault-cm vault-cm-view"></div>');
+    vaultMountEditor(document.getElementById('vault-version-text'), data.text, vaultTextKind(key, data.text), true);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/** Brings an earlier version's content back as the file's next version. */
+async function restoreVaultVersion(apiId, key, version, current) {
+  if (!confirm(t('vaultStoredRestoreConfirm', key, version, Number(current) + 1))) return;
+  try {
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}/versions/${encodeURIComponent(version)}/restore?ifVersion=${encodeURIComponent(current)}`, { method: 'POST' });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    if (res.status === 409) {
+      const err = await res.json().catch(() => null);
+      toast(err && err.error === 'version_conflict' ? t('vaultStoredRestoreConflict', err.currentVersion) : t('vaultStoredUnreadable', version), 'error', 8000);
+      return;
+    }
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return; }
+    const data = await res.json();
+    toast(t('vaultStoredRestored', key, version, data.version), 'success');
+    showVaultFileDetail(apiId, key);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+// ── A file's name, description and the dashboard's editor ─────────
+
+/**
+ * Saves the label, the description and whether the dashboard may open the
+ * content. It is the policy request with the file's current policy, so the
+ * same approval covers it.
+ */
+async function saveVaultFileInfo(apiId, key, policy, encryption) {
+  const body = {
+    access_policy: policy, encryption,
+    label: document.getElementById('vault-info-label')?.value || '',
+    description: document.getElementById('vault-info-description')?.value || '',
+    panel_editable: !!document.getElementById('vault-info-editable')?.checked
+  };
+  try {
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}/policy`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    if (!res.ok) { toast(await vaultErrorText(res, t('policySaveError')), 'error', 6000); return; }
+    toast(t('vaultInfoSaved'), 'success');
+    showVaultFileDetail(apiId, key);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+// ── Text editor ─────────────────────────────────────────
+// CodeMirror 5 (MIT), kept in static/vendor/codemirror: the dashboard loads no
+// script from anywhere else. The text never passes through a <textarea>, whose
+// value turns CRLF into LF: the file is saved with the line ends it had.
+
+let vaultEditorCm = null;
+let vaultEditorKind = '';
+
+/** 'json' | 'xml' | '' — from the name, else from how the text starts. */
+function vaultTextKind(key, text) {
+  const name = String(key || '').toLowerCase();
+  if (/\.(json|geojson|webmanifest)$/.test(name)) return 'json';
+  if (/\.(xml|plist|svg|xsd|xsl)$/.test(name)) return 'xml';
+  const head = String(text || '').replace(/^﻿/, '').trimStart();
+  if (head.startsWith('{') || head.startsWith('[')) return 'json';
+  if (head.startsWith('<') && !/^<(!doctype\s+html|html)/i.test(head)) return 'xml';
+  return '';
+}
+
+/** null when the text is well-formed for its kind, else where it breaks ({line, column}, either may be missing). */
+function vaultTextProblem(kind, text) {
+  const body = String(text).replace(/^﻿/, '');
+  if (kind === 'json') {
+    try { JSON.parse(body); return null; } catch (e) {
+      const said = String(e.message);
+      const lc = said.match(/line (\d+) column (\d+)/);
+      if (lc) return { line: Number(lc[1]), column: Number(lc[2]) };
+      const pos = said.match(/position (\d+)/);
+      if (!pos) return {};
+      const before = body.slice(0, Number(pos[1])).split(/\r\n|\n|\r/);
+      return { line: before.length, column: before[before.length - 1].length + 1 };
+    }
+  }
+  if (kind === 'xml') {
+    const err = new DOMParser().parseFromString(body, 'application/xml').getElementsByTagName('parsererror')[0];
+    if (!err) return null;
+    const lc = err.textContent.match(/line (\d+) at column (\d+)/i) || err.textContent.match(/Line Number (\d+), Column (\d+)/i);
+    return lc ? { line: Number(lc[1]), column: Number(lc[2]) } : {};
+  }
+  return null;
+}
+
+/**
+ * Re-indents JSON without reading its values: every token is written back as
+ * it was typed. JSON.parse + JSON.stringify would round a long number
+ * (12345678901234567890 becomes ...567000) and drop a repeated name.
+ */
+function vaultFormatJson(text, eol) {
+  let out = '', depth = 0, inString = false, escaped = false;
+  const line = () => eol + '  '.repeat(depth);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') inString = false;
+    } else if (ch === '"') { inString = true; out += ch; }
+    else if (ch === '{' || ch === '[') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j++;
+      const close = ch === '{' ? '}' : ']';
+      if (text[j] === close) { out += ch + close; i = j; } else { depth++; out += ch + line(); }
+    }
+    else if (ch === '}' || ch === ']') { depth = Math.max(0, depth - 1); out += line() + ch; }
+    else if (ch === ',') out += ',' + line();
+    else if (ch === ':') out += ': ';
+    else if (!/\s/.test(ch)) out += ch;
+  }
+  return out;
+}
+
+/** Puts an editor (or a read-only view) of [text] into [host]. Returns the CodeMirror, or null when it is not loaded. */
+function vaultMountEditor(host, text, kind, readOnly) {
+  host.textContent = '';
+  if (typeof CodeMirror !== 'function') {
+    // The vendored script did not load: a plain box still edits the text.
+    const area = document.createElement('textarea');
+    area.className = 'form-input';
+    area.rows = 14; area.spellcheck = false; area.readOnly = !!readOnly;
+    area.style.cssText = 'width:100%;resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:12px';
+    area.value = text;
+    host.appendChild(area);
+    return null;
+  }
+  // A file whose line ends are all CRLF keeps them; in any other, a stray CR stays a character (shown as a red dot).
+  const crlfOnly = text.includes('\r\n') && !/\r(?!\n)|(^|[^\r])\n/.test(text);
+  return CodeMirror(host, {
+    value: text,
+    mode: kind === 'json' ? { name: 'javascript', json: true } : kind === 'xml' ? 'xml' : null,
+    theme: 'pinvault',
+    lineSeparator: crlfOnly ? '\r\n' : '\n',
+    lineNumbers: true,
+    lineWrapping: true,
+    matchBrackets: true,
+    indentUnit: 2,
+    tabSize: 2,
+    readOnly: !!readOnly,
+    viewportMargin: readOnly ? Infinity : 10,
+    extraKeys: { Tab: cm => cm.somethingSelected() ? cm.indentSelection('add') : cm.replaceSelection('  ', 'end') }
+  });
+}
+
+function vaultEditorText() {
+  if (vaultEditorCm) return vaultEditorCm.getValue();
+  return document.querySelector('#vault-edit-text textarea')?.value ?? '';
+}
+
+/** The line under the editor: whether the JSON / XML in it is well-formed, and where it is not. */
+function vaultEditorCheck() {
+  const status = document.getElementById('vault-edit-status');
+  if (!status || !vaultEditorKind) return null;
+  const name = vaultEditorKind.toUpperCase();
+  const problem = vaultTextProblem(vaultEditorKind, vaultEditorText());
+  status.className = 'vault-edit-status ' + (problem ? 'bad' : 'ok');
+  status.textContent = !problem ? t('vaultEditKindOk', name)
+    : problem.line ? t('vaultEditKindBad', name, problem.line, problem.column)
+    : t('vaultEditKindBadNoPlace', name);
+  return problem;
+}
+
+/** Before a save: text that is not well-formed JSON / XML is saved only after the admin says so. */
+function vaultEditorSaveOk() {
+  if (!vaultEditorKind || !vaultEditorCheck()) return true;
+  return confirm(t('vaultEditInvalidConfirm', vaultEditorKind.toUpperCase()));
+}
+
+function formatVaultEdit() {
+  if (!vaultEditorCm || vaultEditorKind !== 'json') return;
+  if (vaultEditorCheck()) { toast(t('vaultEditFormatBad'), 'error'); return; }
+  const text = vaultEditorCm.getValue();
+  const bom = text.startsWith('﻿') ? '﻿' : '';
+  const eol = vaultEditorCm.lineSeparator();
+  const tail = /\r?\n$/.test(text) ? eol : '';
+  vaultEditorCm.setValue(bom + vaultFormatJson(text.slice(bom.length), eol) + tail);
+  vaultEditorCheck();
+}
+
+/** Loads the file's text into the editor card. The version it was read at goes with every save. */
+async function openVaultEditor(apiId, key) {
+  const box = document.getElementById('vault-editor');
+  if (!box) return;
+  try {
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}/content`, { quiet: true });
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return; }
+    const data = await res.json();
+    const aliasRes = await apiFetch(vaultAliasBase(apiId), { quiet: true }).catch(() => null);
+    const aliases = aliasRes && aliasRes.ok ? (await aliasRes.json().catch(() => [])).filter(a => a.target === key) : [];
+    const moveAliases = aliases.length === 0 ? '' : `
+        <div style="color:#94a3b8;font-size:12px;margin-top:8px">${t('vaultEditMoveAliases')}
+          ${aliases.map(a => `<label style="margin-left:10px;color:#c4b5fd"><input type="checkbox" class="vault-edit-move-alias" value="${esc(a.alias)}"/> ${esc(a.alias)}</label>`).join('')}
+        </div>`;
+    const kind = vaultTextKind(key, data.text);
+    box.innerHTML = `
+      <div style="color:#94a3b8;font-size:12px;margin-bottom:6px" id="vault-edit-version" data-version="${esc(data.version)}">${esc(t('vaultEditEditing', key, data.version))}</div>
+      <div id="vault-edit-text" class="vault-cm"></div>
+      <div id="vault-edit-status" class="vault-edit-status"></div>
+      <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">
+        ${kind === 'json' ? `<button class="btn btn-secondary" id="vault-edit-format" data-action="formatVaultEdit">${t('vaultEditFormat')}</button>` : ''}
+        <button class="btn btn-primary" id="vault-edit-save" data-action="saveVaultEdit" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('vaultEditSave', data.version + 1)}</button>
+        <span style="color:#475569">|</span>
+        <div class="form-group" style="margin:0">
+          <label class="form-label">${t('vaultEditSaveAsName')}</label>
+          <input type="text" id="vault-edit-saveas-key" placeholder="${esc(key)}-2" class="form-input" style="width:200px"/>
+        </div>
+        <button class="btn btn-secondary" id="vault-edit-saveas" data-action="saveVaultEditAs" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}" data-arg2="${esc(data.access_policy)}" data-arg3="${esc(data.encryption)}">${t('vaultEditSaveAs')}</button>
+        <button class="btn btn-secondary" data-action="showVaultFileDetail" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('cancel')}</button>
+      </div>${moveAliases}
+      <div style="color:#64748b;font-size:11px;margin-top:8px;line-height:1.4">${t('vaultEditHint')}</div>`;
+    // Handed over as a value, never as markup: the text is the file's.
+    vaultEditorKind = kind;
+    vaultEditorCm = vaultMountEditor(document.getElementById('vault-edit-text'), data.text, kind, false);
+    if (vaultEditorCm) {
+      let timer = null;
+      vaultEditorCm.on('change', () => { clearTimeout(timer); timer = setTimeout(vaultEditorCheck, 250); });
+    }
+    vaultEditorCheck();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/** Save: the same file, the next version. Refused when someone saved since the editor opened. */
+async function saveVaultEdit(apiId, key) {
+  const text = vaultEditorText();
+  if (!vaultEditorSaveOk()) return;
+  const version = document.getElementById('vault-edit-version')?.dataset.version;
+  try {
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}?ifVersion=${encodeURIComponent(version)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new TextEncoder().encode(text)
+    });
+    if (res.status === 202) return; // waits for a second admin; apiFetch said so
+    if (res.status === 409) {
+      // Said in the dashboard's language from the numbers, not with the server's sentence.
+      const now = (await res.json().catch(() => null))?.currentVersion;
+      toast(now === '0' ? t('vaultEditConflictGone') : t('vaultEditConflict', now || '?', version), 'error', 8000);
+      return;
+    }
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return; }
+    const data = await res.json();
+    toast(t('vaultEditSaved', key, data.version), 'success');
+    showVaultFileDetail(apiId, key);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/**
+ * Save as: the text becomes a new file under another name, with this file's
+ * policy and encryption; this file stays as it is. Aliases ticked in the
+ * editor are pointed at the new file.
+ */
+async function saveVaultEditAs(apiId, key, policy, encryption) {
+  const text = vaultEditorText();
+  const newKey = (document.getElementById('vault-edit-saveas-key')?.value || '').trim();
+  if (!newKey) { toast(t('vaultEditSaveAsNeedName'), 'error'); return; }
+  if (newKey === key) { toast(t('vaultEditSaveAsSameName'), 'error'); return; }
+  if (!vaultEditorSaveOk()) return;
+  const move = Array.from(document.querySelectorAll('.vault-edit-move-alias:checked')).map(el => el.value);
+  try {
+    // ifVersion=0: only a name nothing has yet.
+    const qs = `?ifVersion=0&policy=${encodeURIComponent(policy)}&encryption=${encodeURIComponent(encryption)}&editable=true`;
+    const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(newKey)}${qs}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new TextEncoder().encode(text)
+    });
+    if (res.status === 202) return; // waits for a second admin; the aliases are moved by hand after it
+    if (res.status === 409) { toast(t('vaultEditSaveAsExists', newKey), 'error', 6000); return; }
+    if (!res.ok) { toast(await vaultErrorText(res, t('error')), 'error', 6000); return; }
+    const data = await res.json();
+    toast(t('vaultEditSavedAs', newKey, data.version), 'success');
+    for (const alias of move) await putVaultAlias(apiId, alias, newKey);
+    showVaultFileDetail(apiId, newKey);
+  } catch (err) { toast(err.message, 'error'); }
 }
 
 async function uploadVaultFile(e, apiId) {
@@ -261,8 +680,15 @@ async function uploadVaultFile(e, apiId) {
  * returned ONCE; the server stores only SHA-256.
  */
 async function generateVaultToken(apiId, key) {
-  const deviceInput = document.getElementById(`tk-device-${key}`);
-  const deviceId = (deviceInput?.value || '').trim();
+  const asked = await pvInputDialog({
+    title: t('tokenNewTitle', key),
+    message: t('tokenNewMessage'),
+    placeholder: t('tokenDevicePlaceholder'),
+    okLabel: t('tokenNewCreate'),
+    extra: vaultTokenHelp()
+  });
+  if (asked === null) return;
+  const deviceId = asked.trim();
   if (!deviceId) { toast(t('tokenDeviceIdRequired'), 'error'); return; }
   try {
     const res = await apiFetch(`${vaultBase(apiId)}/${encodeURIComponent(key)}/tokens`, {
@@ -274,9 +700,60 @@ async function generateVaultToken(apiId, key) {
     if (res.status === 202) return;
     if (!res.ok) { toast(t('tokenGenError'), 'error'); return; }
     deliverVaultToken(await res.json());
-    if (deviceInput) deviceInput.value = '';
     showVaultFileDetail(apiId, key);
   } catch (err) { toast(err.message, 'error'); }
+}
+
+// Devices that fetched the open file, for the token window's "pick one" row (set by showVaultFileDetail).
+let vaultKnownDevices = [];
+
+/**
+ * What the "new token" window shows under its box: the devices that already
+ * fetched this file (a click fills the box) and where an app reads its id.
+ * Built as nodes, so a device's name is never markup.
+ */
+function vaultTokenHelp() {
+  const wrap = document.createElement('div');
+  wrap.id = 'vault-token-help';
+  wrap.style.cssText = 'font-size:12px;color:#94a3b8;line-height:1.5;margin-bottom:16px';
+  const heading = (text) => {
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = 'color:#e2e8f0;font-weight:600;margin:10px 0 4px';
+    wrap.appendChild(el);
+  };
+  const line = (text) => { const el = document.createElement('div'); el.textContent = text; wrap.appendChild(el); };
+  const code = (text) => {
+    const el = document.createElement('code');
+    el.textContent = text;
+    el.style.cssText = 'display:block;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#e2e8f0;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:6px 8px;margin:4px 0;word-break:break-all';
+    wrap.appendChild(el);
+  };
+  if (vaultKnownDevices.length > 0) {
+    heading(t('tokenHelpKnown'));
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';
+    vaultKnownDevices.slice(0, 12).forEach(d => {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'btn btn-secondary btn-sm vault-token-pick';
+      pick.textContent = d.label && d.label !== d.id ? `${d.label} · ${d.id}` : d.id;
+      pick.addEventListener('click', () => {
+        const input = document.getElementById('pv-input-dialog-input');
+        if (input) { input.value = d.id; input.focus(); }
+      });
+      row.appendChild(pick);
+    });
+    wrap.appendChild(row);
+  }
+  heading(t('tokenHelpAndroid'));
+  line(t('tokenHelpAndroidText'));
+  code('Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)');
+  heading(t('tokenHelpIos'));
+  line(t('tokenHelpIosText'));
+  code('UIDevice.current.identifierForVendor?.uuidString.lowercased()');
+  line(t('tokenHelpNote'));
+  return wrap;
 }
 
 // A vault token is shown once (the server keeps its SHA-256 only). Also the Run
@@ -360,15 +837,29 @@ async function showVaultFileDetail(apiId, key) {
     // Dosya listesi, bu anahtarın güncel access_policy / encryption değerini
     // öğrenmek için gerekiyor (ayrı bir "tek dosya" ucu yok).
     const base = vaultBase(apiId);
-    const [distRes, tokensRes, filesRes] = await Promise.all([
+    const [distRes, tokensRes, filesRes, aliasRes, storedRes] = await Promise.all([
       apiFetch(`${base}/distributions/${encodeURIComponent(key)}`),
       apiFetch(`${base}/${encodeURIComponent(key)}/tokens`),
-      apiFetch(base)
+      apiFetch(base),
+      apiFetch(vaultAliasBase(apiId), { quiet: true }).catch(() => null),
+      apiFetch(`${base}/${encodeURIComponent(key)}/versions`, { quiet: true }).catch(() => null)
     ]);
+    const storedList = storedRes && storedRes.ok ? await storedRes.json().catch(() => []) : [];
+    const storedVersions = Array.isArray(storedList) ? storedList : [];
     const dists = await distRes.json();
     const tokens = tokensRes.ok ? await tokensRes.json() : [];
     const allFiles = filesRes.ok ? await filesRes.json() : [];
-    const entry = (Array.isArray(allFiles) ? allFiles : []).find(f => f.key === key) || {};
+    const fileList = Array.isArray(allFiles) ? allFiles : [];
+    const entry = fileList.find(f => f.key === key) || {};
+    const aliasList = aliasRes && aliasRes.ok ? await aliasRes.json().catch(() => []) : [];
+    const allAliases = Array.isArray(aliasList) ? aliasList : [];
+    // [key] is an alias when no file has the name: the page then shows where it
+    // points, its tokens and its downloads; policy and content are the file's.
+    const aliasEntry = entry.key ? null : allAliases.find(a => a.alias === key) || null;
+    const aliasesOfFile = allAliases.filter(a => a.target === key).map(a => a.alias);
+    const curLabel = entry.label || '';
+    const curDescription = entry.description || '';
+    const curEditable = entry.panel_editable === 'true';
     const curPolicy = entry.access_policy || 'token';
     const curEncryption = entry.encryption || 'plain';
     const curExpires = entry.expires_at ? String(entry.expires_at).slice(0, 10) : '';
@@ -404,6 +895,7 @@ async function showVaultFileDetail(apiId, key) {
     window[reloadKey] = () => showVaultFileDetail(apiId, key);
     const verPag = pagSlice(versions, 'vault-file-versions:' + fileKey);
     const devPag = pagSlice(devices, 'vault-file-devices:' + fileKey);
+    vaultKnownDevices = devices.map(d => ({ id: d.deviceId, label: d.deviceLabel }));
     const fullPag = pagSlice(dists, 'vault-file-history:' + fileKey);
     const tokenPag = pagSlice(tokens, 'vault-file-tokens:' + fileKey);
     const nav = (pag, k) => pag.total ? pagControls(k, pag, reloadKey) : '';
@@ -463,8 +955,8 @@ async function showVaultFileDetail(apiId, key) {
     content.innerHTML = `
       <div class="section-header">
         <div>
-          <div class="section-title-main" style="color:#7dd3fc">${esc(key)}</div>
-          <div class="section-sub">${t('vaultDistTitle')} — ${dists.length} · ${versions.length} versiyon · ${devices.length} cihaz</div>
+          <div class="section-title-main" style="color:${aliasEntry ? '#c4b5fd' : '#7dd3fc'}">${esc(key)}${aliasEntry ? ` <span style="font-size:12px;color:#94a3b8;font-weight:400">${t('vaultAliasBadge')} → ${esc(aliasEntry.target)}</span>` : ''}${curLabel ? ` <span style="font-size:13px;color:#94a3b8;font-weight:400">— ${esc(curLabel)}</span>` : ''}</div>
+          <div class="section-sub">${curDescription ? esc(curDescription) + ' · ' : ''}${t('vaultDistTitle')} — ${dists.length} · ${versions.length} versiyon · ${devices.length} cihaz${aliasesOfFile.length ? ` · ${t('vaultAliasesOfFile')}: ${aliasesOfFile.map(esc).join(', ')}` : ''}</div>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-secondary" data-action="setConfigApiTab" data-arg0="vault" data-arg1="${esc(apiId)}">← ${t('back')}</button>
@@ -472,10 +964,55 @@ async function showVaultFileDetail(apiId, key) {
         </div>
       </div>
 
+      ${aliasEntry ? `
+      <div class="card" id="vault-alias-detail">
+        <div class="card-title">${t('vaultAliasRetargetTitle')}</div>
+        <div style="color:#94a3b8;font-size:12px;margin-bottom:10px;line-height:1.4">${t('vaultAliasRetargetHint', aliasEntry.version)}</div>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0">
+            <label class="form-label">${t('vaultAliasTarget')}</label>
+            <select id="vault-alias-retarget" class="form-input" style="min-width:240px">${vaultFileOptions(fileList, aliasEntry.target)}</select>
+          </div>
+          <button class="btn btn-primary" id="vault-alias-retarget-save" data-action="retargetVaultAlias" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('vaultAliasRetargetBtn')}</button>
+          ${aliasEntry.target_exists
+            ? `<button class="btn btn-secondary" data-action="showVaultFileDetail" data-arg0="${esc(apiId)}" data-arg1="${esc(aliasEntry.target)}">${esc(t('vaultAliasOpenFile', aliasEntry.target))}</button>`
+            : `<span style="color:#ef4444;font-size:12px">✗ ${t('vaultAliasTargetGoneHint')}</span>`}
+          <button class="btn btn-secondary" style="color:#ef4444" data-action="deleteVaultAlias" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('vaultAliasDeleteBtn')}</button>
+        </div>
+      </div>` : `
+      <div class="card" id="vault-info-card">
+        <div class="card-title">${t('vaultInfoTitle')}</div>
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0">
+            <label class="form-label">${t('vaultInfoLabel')}</label>
+            <input type="text" id="vault-info-label" maxlength="80" class="form-input" style="width:220px" value="${esc(curLabel)}" placeholder="${esc(t('vaultInfoLabelPlaceholder'))}"/>
+          </div>
+          <div class="form-group" style="margin:0;flex:1;min-width:240px">
+            <label class="form-label">${t('vaultInfoDescription')}</label>
+            <input type="text" id="vault-info-description" maxlength="500" class="form-input" style="width:100%" value="${esc(curDescription)}"/>
+          </div>
+          <label style="color:#e2e8f0;font-size:12px;display:flex;align-items:center;gap:6px;padding-bottom:8px">
+            <input type="checkbox" id="vault-info-editable" ${curEditable ? 'checked' : ''}/> ${t('vaultInfoEditable')}
+          </label>
+          <button class="btn btn-primary" id="vault-info-save" data-action="saveVaultFileInfo" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}" data-arg2="${esc(curPolicy)}" data-arg3="${esc(curEncryption)}">${t('save')}</button>
+        </div>
+        <div style="color:#94a3b8;font-size:11px;margin-top:8px;line-height:1.4">${t('vaultInfoEditableHint')}</div>
+      </div>
+
+      <div class="card" id="vault-editor-card">
+        <div class="card-title">${t('vaultEditTitle')}</div>
+        <div id="vault-editor">${curEditable
+          ? `<button class="btn btn-primary" id="vault-edit-open" data-action="openVaultEditor" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('vaultEditOpen')}</button>
+             <span style="color:#64748b;font-size:11px;margin-left:8px">${t('vaultEditOpenHint')}</span>`
+          : `<span style="color:#64748b;font-size:12px">${t('vaultEditClosed')}</span>`}</div>
+      </div>`}
+
+      ${aliasEntry ? '' : renderVaultStoredVersions(apiId, key, storedVersions, curEditable, locale)}
+
       <!-- Erişim politikası / şifreleme düzenleme. Sunucuda
            PUT {base}/{key}/policy ucu vardı ama arayüzden erişilemiyordu:
            bir dosyanın politikası ancak yeniden yükleyerek değiştirilebiliyordu. -->
-      <div class="card">
+      <div class="card" ${aliasEntry ? 'style="display:none"' : ''}>
         <div class="card-title">${t('policyEditTitle')}</div>
         <div style="color:#94a3b8;font-size:12px;margin-bottom:10px">${t('policyEditHint')}</div>
         <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
@@ -527,7 +1064,6 @@ async function showVaultFileDetail(apiId, key) {
         <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <span>${t('tokenMgmtTitle')} (${tokens.length})</span>
           <div style="display:flex;gap:6px;align-items:center">
-            <input type="text" id="tk-device-${esc(key)}" placeholder="${t('tokenDevicePlaceholder')}" class="form-input" style="width:290px;font-size:12px"/>
             <button class="btn btn-primary" style="padding:4px 10px;font-size:12px" data-action="generateVaultToken" data-arg0="${esc(apiId)}" data-arg1="${esc(key)}">${t('tokenNewBtn')}</button>
           </div>
         </div>

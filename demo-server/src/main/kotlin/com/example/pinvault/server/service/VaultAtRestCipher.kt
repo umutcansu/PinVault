@@ -162,8 +162,14 @@ class VaultAtRestCipher(
             blob.size >= magic.size && magic.indices.all { blob[it] == magic[it] }
 
         /** Size of the content inside [blob], without decrypting it (GCM adds a fixed tag). */
-        fun plaintextSize(blob: ByteArray): Int =
-            if (isEncrypted(blob) && blob.size >= HEADER_LEN + TAG_LEN) blob.size - HEADER_LEN - TAG_LEN else blob.size
+        fun plaintextSize(blob: ByteArray): Int = plaintextSize(blob, blob.size)
+
+        /** The same from the blob's first bytes ([head], at least [MARKER_LEN]) and its stored length: nothing is loaded. */
+        fun plaintextSize(head: ByteArray, storedLength: Int): Int =
+            if (isEncrypted(head) && storedLength >= HEADER_LEN + TAG_LEN) storedLength - HEADER_LEN - TAG_LEN else storedLength
+
+        /** Length of the marker a stored blob starts with. */
+        const val MARKER_LEN = 8
     }
 }
 

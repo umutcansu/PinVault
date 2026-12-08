@@ -78,6 +78,23 @@ final class HttpClientProviderTests: XCTestCase {
         XCTAssertNotEqual(manager.sessionGeneration, generation, "different pins: treated as a pin change")
     }
 
+    func testReplaceConfigInPlaceWithNothingLoadedIsASwapWithRecovery() async throws {
+        let rogue = try await server("selfsigned", chain: [])
+        let calls = Locked(0)
+        provider.recoveryUpdater = { calls.withLock { $0 += 1 }; return false }
+        provider.swap(localhostConfig)
+        provider.reset()
+        let generation = manager.sessionGeneration
+
+        provider.replaceConfigInPlace(localhostConfig)
+
+        XCTAssertNotEqual(manager.sessionGeneration, generation, "a config came back: sessions rebuilt")
+        XCTAssertEqual(provider.currentConfig, localhostConfig)
+        XCTAssertEqual(provider.getVersion(), localhostConfig.computedVersion())
+        _ = await assertPinVaultError { _ = try await self.provider.get().data(from: rogue.url()) }
+        XCTAssertEqual(calls.withLock { $0 }, 1, "the session handed out now has pin recovery")
+    }
+
     // MARK: Fail-closed "no config" state
 
     func testBeforeTheFirstSwapTheSessionRefusesTLSNoSystemTrust() async throws {

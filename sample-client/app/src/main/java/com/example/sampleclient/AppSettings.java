@@ -52,6 +52,7 @@ public final class AppSettings {
     private static final String KEY_MODE = "mode";
     private static final String KEY_REPORT_SUCCESS = "telemetry_report_success";
     private static final String KEY_DEDUP_MS = "telemetry_dedup_ms";
+    private static final String KEY_MAX_RETRY = "max_retry_count";
     private static final String KEY_MANUAL_P12 = "mtls_manual_p12";
     private static final String KEY_SCOPED_PINS = "scoped_pins";
     private static final String KEY_REQUIRED_SIGNATURES = "required_signatures";
@@ -92,6 +93,19 @@ public final class AppSettings {
     /** Aynı host + pin + sürüm için tekrar eden raporların bastırılma penceresi (ms). */
     public static long dedupMs(Context context) {
         return prefs(context).getLong(KEY_DEDUP_MS, 0L);
+    }
+
+    /**
+     * Açılışta config isteği deneme sayısı ({@code PinVaultConfig.maxRetryCount};
+     * kütüphane 1–10'a sıkıştırır). Test derlemelerinde Ayarlar'dan değişir;
+     * release'te hep varsayılan.
+     */
+    public static int maxRetryCount(Context context) {
+        return prefs(context).getInt(KEY_MAX_RETRY, io.github.umutcansu.pinvault.model.PinVaultConfig.DEFAULT_MAX_RETRY);
+    }
+
+    public static void setMaxRetryCount(Context context, int count) {
+        prefs(context).edit().putInt(KEY_MAX_RETRY, count).apply();
     }
 
     public static void setTelemetry(Context context, boolean reportSuccess, long dedupMs) {

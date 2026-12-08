@@ -116,9 +116,9 @@ class NetworkPinningTest {
         val bare = pinning.configureWebSocket(OkHttpClient.Builder()).build()
         val derived = pinning.configureWebSocket(pinning.configureLongLived(OkHttpClient.Builder()).build().newBuilder()).build()
         for (client in listOf(bare, derived)) {
-            // The https gate and the library's two guards; the forwarding
-            // network interceptor and the library's redirect guard.
-            assertEquals(3, client.interceptors.size)
+            // The https gate, the start's wss:// config check and the library's
+            // two guards; the forwarding network interceptor and the library's redirect guard.
+            assertEquals(4, client.interceptors.size)
             assertEquals(2, client.networkInterceptors.size)
             try {
                 client.newCall(Request.Builder().url("wss://example.invalid/socket").build()).execute()

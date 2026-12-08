@@ -263,7 +263,18 @@ fun Route.vaultRoutes(
 
             val currentVersion = call.request.queryExact("version")?.toIntOrNull() ?: 0
             // Metadata only — see above. `entry` (the content) is read further down.
-            val meta = vaultFileStore.meta(configApiId, key)
+            //
+            // [key] may be an alias: a second name an administrator points at a
+            // file. The device asked for the alias, so the version it is told
+            // and the signature it verifies are the alias's; the content, the
+            // access policy and the encryption are the file's ([fileKey]). An
+            // alias whose file is gone answers like a name nobody has.
+            val ownMeta = vaultFileStore.meta(configApiId, key)
+            val alias = if (ownMeta == null) vaultFileStore.alias(configApiId, key) else null
+            val fileKey = alias?.targetKey ?: key
+            val meta = ownMeta ?: alias?.let { vaultFileStore.meta(configApiId, it.targetKey) }
+            /** The version this name is at: the alias's own counter, or the file's. */
+            val servedVersion = alias?.version ?: meta?.version ?: 0
             val deviceId = call.request.header("X-Device-Id")
             if (meta == null) {
                 // "No such file" is told only to a caller who showed who they
@@ -319,7 +330,10 @@ fun Route.vaultRoutes(
                         ?: return@get call.respond(HttpStatusCode.Unauthorized,
                             mapOf("error" to "X-Vault-Token header required"))
 
-                    if (!tokenService.validate(configApiId, key, deviceId, token)) {
+                    // A token for the name the device asked for; behind an alias the
+                    // file's own token opens it too (the device may fetch both names).
+                    if (!tokenService.validate(configApiId, key, deviceId, token) &&
+                        !(alias != null && tokenService.validate(configApiId, fileKey, deviceId, token))) {
                         log.warn("Vault token rejected: configApi={} key={} deviceId={}",
                             configApiId, key, deviceId)
                         return@get call.respond(HttpStatusCode.Unauthorized,
@@ -379,8 +393,8 @@ fun Route.vaultRoutes(
             }
 
             // 304 shortcut ───────────────────────────────────────────
-            if (meta.version <= currentVersion) {
-                call.response.header("X-Vault-Version", meta.version.toString())
+            if (servedVersion <= currentVersion) {
+                call.response.header("X-Vault-Version", servedVersion.toString())
                 call.response.header("X-Vault-Encryption", meta.encryption)
                 // The device holds this very version: its signatures go along
                 // again. After the signing key changed they are by keys the
@@ -465,9 +479,13 @@ fun Route.vaultRoutes(
                     mapOf("error" to "rate_limited", "message" to "Too many downloads at once. Try again."))
             }
             try {
-                val entry = vaultFileStore.get(configApiId, key)
+                val entry = vaultFileStore.get(configApiId, fileKey)
                     ?: return@get call.respond(HttpStatusCode.NotFound, mapOf("error" to "File not found: $key"))
-                if (entry.accessPolicy != meta.accessPolicy || entry.encryption != meta.encryption) {
+                // Behind an alias the version told is the alias's: a file saved, or an
+                // alias pointed elsewhere, since it was read above would go out as that
+                // version with other content.
+                val aliasMoved = alias != null && (entry.version != meta.version || vaultFileStore.alias(configApiId, key) != alias)
+                if (aliasMoved || entry.accessPolicy != meta.accessPolicy || entry.encryption != meta.encryption) {
                     // Changed by an administrator between the two reads: what was
                     // checked above no longer covers it. The device asks again.
                     call.response.header(HttpHeaders.RetryAfter, "1")
@@ -508,7 +526,8 @@ fun Route.vaultRoutes(
                     }
                 }
 
-                call.response.header("X-Vault-Version", entry.version.toString())
+                val version = alias?.version ?: entry.version
+                call.response.header("X-Vault-Version", version.toString())
                 call.response.header("X-Vault-Encryption", entry.encryption)
                 // Integrity (default-on): sign the PLAINTEXT (entry.content), not the
                 // possibly per-device-encrypted wire `payload`, so a single signature
@@ -526,7 +545,7 @@ fun Route.vaultRoutes(
                 vaultSigner?.let {
                     val signatures = try {
                         // An external signer may take seconds: off the event loop.
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.vaultSignatures(configApiId, key, entry.version, entry.content) }
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.vaultSignatures(configApiId, key, version, entry.content) }
                     } catch (e: Exception) {
                         // Never hand signer internals to the caller; a busy signer is a 503 like the config endpoint's.
                         log.warn("Vault file signing failed for {}:{}: {}", configApiId, key, e.message)
@@ -674,7 +693,9 @@ fun Route.vaultRoutes(
             // every request that named one, with any token, from anyone.
             val tokenProven by lazy(LazyThreadSafetyMode.NONE) {
                 !proofKey.isNullOrEmpty() && !proofToken.isNullOrEmpty() && VAULT_KEY_REGEX.matches(proofKey) &&
-                    vaultFileStore.meta(configApiId, proofKey)?.encryption in proofEncryptions &&
+                    // The name the device fetches the file under: the file's key, or an alias of it.
+                    vaultFileStore.meta(configApiId, vaultFileStore.alias(configApiId, proofKey)?.takeIf { vaultFileStore.meta(configApiId, proofKey) == null }?.targetKey ?: proofKey)
+                        ?.encryption in proofEncryptions &&
                     tokenService.validate(configApiId, proofKey, deviceId, proofToken)
             }
 

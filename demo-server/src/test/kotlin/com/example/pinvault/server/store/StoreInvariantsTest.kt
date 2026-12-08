@@ -117,6 +117,7 @@ class StoreInvariantsTest {
         )
         val byKey = mapOf(
             "vault_files" to "the row is deleted",
+            "vault_file_versions" to "deleted with the file (VaultFileStore.delete): a deleted file leaves no content behind",
             "vault_version_watermark" to "kept: a file uploaded again continues its version"
         )
         assertDeclared("tables with a vault_key column", tablesWith("config_api_id", "vault_key"), byVaultKey)

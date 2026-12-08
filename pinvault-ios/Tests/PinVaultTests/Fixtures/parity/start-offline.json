@@ -1,0 +1,200 @@
+{
+  "about": "What a start decides for each stored state and server answer, the same on Android (ssl/StartDecisionParityTest) and iOS (StartDecisionParityTests). Unsigned configs, maxRetryCount 1, the clock at `now`. `server`: down = every fetch fails; stored = the stored config is served again (nothing stored: `current`); newer = `newer`, healthy; newerUnhealthy = `newer`, the health check fails. `loadedVersion`: the config the clients pin with afterwards (null = none). Gradle does not know this file as a test input: after changing only it, run with --rerun-tasks.",
+  "now": 1800000000000,
+  "pinAlphabet": "a pin letter X stands for X repeated 43 times + '='",
+  "configs": {
+    "current": {
+      "version": 3,
+      "pins": [
+        "A",
+        "B"
+      ],
+      "issuedAt": 1799996400000,
+      "expiresAt": 1800003600000,
+      "forceUpdate": false
+    },
+    "forced": {
+      "version": 3,
+      "pins": [
+        "A",
+        "B"
+      ],
+      "issuedAt": 1799996400000,
+      "expiresAt": 1800003600000,
+      "forceUpdate": true
+    },
+    "expired": {
+      "version": 3,
+      "pins": [
+        "A",
+        "B"
+      ],
+      "issuedAt": 1799892000000,
+      "expiresAt": 1799978400000,
+      "forceUpdate": false
+    },
+    "newer": {
+      "version": 4,
+      "pins": [
+        "A",
+        "C"
+      ],
+      "issuedAt": 1799998200000,
+      "expiresAt": 1800003600000,
+      "forceUpdate": false
+    }
+  },
+  "cases": [
+    {
+      "stored": null,
+      "server": "down",
+      "expect": {
+        "result": "failed",
+        "error": "noConfigAvailable",
+        "loadedVersion": null
+      }
+    },
+    {
+      "stored": null,
+      "server": "stored",
+      "expect": {
+        "result": "ready",
+        "version": 3,
+        "loadedVersion": 3
+      },
+      "note": "nothing stored: the server serves `current`"
+    },
+    {
+      "stored": null,
+      "server": "newer",
+      "expect": {
+        "result": "ready",
+        "version": 4,
+        "loadedVersion": 4
+      }
+    },
+    {
+      "stored": null,
+      "server": "newerUnhealthy",
+      "expect": {
+        "result": "failed",
+        "error": "backendUnreachable",
+        "loadedVersion": null
+      },
+      "note": "no previous config: cleared"
+    },
+    {
+      "stored": "current",
+      "server": "down",
+      "expect": {
+        "result": "ready",
+        "version": 3,
+        "loadedVersion": 3
+      }
+    },
+    {
+      "stored": "current",
+      "server": "stored",
+      "expect": {
+        "result": "ready",
+        "version": 3,
+        "loadedVersion": 3
+      }
+    },
+    {
+      "stored": "current",
+      "server": "newer",
+      "expect": {
+        "result": "ready",
+        "version": 4,
+        "loadedVersion": 4
+      }
+    },
+    {
+      "stored": "current",
+      "server": "newerUnhealthy",
+      "expect": {
+        "result": "failed",
+        "error": "backendUnreachable",
+        "loadedVersion": 3
+      },
+      "note": "rolled back to the stored config"
+    },
+    {
+      "stored": "forced",
+      "server": "down",
+      "expect": {
+        "result": "failed",
+        "error": "forceUpdateFailed",
+        "loadedVersion": null
+      },
+      "note": "the refused config is taken out of the clients"
+    },
+    {
+      "stored": "forced",
+      "server": "stored",
+      "expect": {
+        "result": "ready",
+        "version": 3,
+        "loadedVersion": 3
+      },
+      "note": "the same config served again: current, its force flag was honoured on first delivery"
+    },
+    {
+      "stored": "forced",
+      "server": "newer",
+      "expect": {
+        "result": "ready",
+        "version": 4,
+        "loadedVersion": 4
+      }
+    },
+    {
+      "stored": "forced",
+      "server": "newerUnhealthy",
+      "expect": {
+        "result": "failed",
+        "error": "backendUnreachable",
+        "loadedVersion": 3
+      }
+    },
+    {
+      "stored": "expired",
+      "server": "down",
+      "expect": {
+        "result": "failed",
+        "error": "configExpired",
+        "loadedVersion": 3
+      },
+      "note": "loaded, but every handshake refuses it"
+    },
+    {
+      "stored": "expired",
+      "server": "stored",
+      "expect": {
+        "result": "failed",
+        "error": "configExpired",
+        "loadedVersion": 3
+      },
+      "note": "a backend serving the same stale config cannot bring an expired one back"
+    },
+    {
+      "stored": "expired",
+      "server": "newer",
+      "expect": {
+        "result": "ready",
+        "version": 4,
+        "loadedVersion": 4
+      }
+    },
+    {
+      "stored": "expired",
+      "server": "newerUnhealthy",
+      "expect": {
+        "result": "failed",
+        "error": "backendUnreachable",
+        "loadedVersion": 3
+      }
+    }
+  ]
+}

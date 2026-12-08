@@ -219,6 +219,11 @@ final class CertificateConfigStore: Sendable {
             versions[host] = max(versions[host] ?? 0, pin.version)
         }
         let issuedAtWatermark = max(try getCurrentIssuedAt(), config.issuedAt)
+        // A config that was rolled back once and is accepted now is the active
+        // config from here on, no longer "the one that was rolled back": left in
+        // place, the marker made every later fetch of the same envelope look like
+        // a re-application (see the updater's replay guard; Kotlin does the same).
+        let acceptedAfterRollback = try isRolledBack(config)
         let edit = prefs.edit()
             .putInt(Self.keyVersion, config.computedVersion())
             .putLong(Self.keyIssuedAt, config.issuedAt)
@@ -229,6 +234,9 @@ final class CertificateConfigStore: Sendable {
             .putBoolean(Self.keyForceUpdate, config.forceUpdate)
             .putString(Self.keyPinsJson, Self.pinsJson(config.pins))
             .remove(Self.keyPins)
+        if acceptedAfterRollback {
+            edit.remove(Self.keyRolledBackIssuedAt).remove(Self.keyRolledBackDigest).remove(Self.keyRolledBackShape)
+        }
         if config.trustRoots.isEmpty {
             edit.remove(Self.keyTrustRootsJson)
         } else {

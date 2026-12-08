@@ -575,6 +575,7 @@ public class App extends Application {
         if (signers.length > 0) builder.expectedSignerSha256(signers);
         if (AppSettings.requireUnlockedDevice(this)) builder.requireUnlockedDevice();
         if (AppSettings.requireHardwareBackedKeys(this)) builder.requireHardwareBackedKeys();
+        builder.maxRetryCount(AppSettings.maxRetryCount(this));
     }
 
     // ── Config parçaları ─────────────────────────────────────────────────────
@@ -889,6 +890,7 @@ public class App extends Application {
         } else {
             PinVault.INSTANCE.init(getApplicationContext(), config, customApi, onResult);
         }
+        TestControls.afterInitStarted(this);
     }
 
     /** Başlatma sonucu: {@code generation} hâlâ güncelse durumu yazar, hazırsa periyodik güncellemeyi kurar. */

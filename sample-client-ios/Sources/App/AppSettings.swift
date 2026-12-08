@@ -1,4 +1,5 @@
 import Foundation
+import PinVault
 
 /// Uygulamanın kendi ayarları: çalışma modu, telemetri seçenekleri, elle yüklenen
 /// P12. Gizli bir şey içermez; düz UserDefaults'ta tutulur (Android: SharedPreferences
@@ -72,6 +73,22 @@ enum AppSettings {
     /// Aynı host + pin + sürüm için tekrar eden raporların bastırılma penceresi (ms).
     static func dedupMs() -> Int64 {
         (defaults.object(forKey: keyDedupMs) as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// Açılışta config isteği deneme sayısı (`PinVaultConfig.maxRetryCount`; kütüphane 1–10'a
+    /// sıkıştırır). Test derlemelerinde Ayarlar'dan değişir; Release'te hep varsayılan.
+    static func maxRetryCount() -> Int {
+        #if TEST_CONTROLS
+        return (defaults.object(forKey: "sample.maxRetryCount") as? Int) ?? PinVaultConfig.defaultMaxRetry
+        #else
+        return PinVaultConfig.defaultMaxRetry
+        #endif
+    }
+
+    static func setMaxRetryCount(_ count: Int) {
+        #if TEST_CONTROLS
+        defaults.set(count, forKey: "sample.maxRetryCount")
+        #endif
     }
 
     static func setTelemetry(reportSuccess: Bool, dedupMs: Int64) {

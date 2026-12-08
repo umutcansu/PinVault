@@ -9,6 +9,8 @@ import android.widget.EditText;
 
 import androidx.annotation.Nullable;
 
+import okhttp3.OkHttpClient;
+
 import java.io.ByteArrayInputStream;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
@@ -85,6 +87,50 @@ final class TestControls {
             if (mode.name().equals(raw)) return mode;
         }
         return null;
+    }
+
+    // ── Önceden alınmış istemci ──────────────────────────────────────────────
+
+    private static final String HOLD_PREFS = "sample_test_controls";
+    private static final String PREF_HOLD_AT_START = "hold_client_at_start";
+    @Nullable private static volatile OkHttpClient heldClient;
+    private static volatile String heldOrigin = "";
+
+    /** Şimdiki PinVault kurulumundan bir pinli istemci alır ve saklar. */
+    static void holdNow() {
+        heldClient = ActionActivity.pinnedClient();
+        heldOrigin = "reset'ten önce alınmış istemci";
+    }
+
+    /** Bir sonraki açılışta {@link #afterInitStarted} istemciyi saklasın. */
+    static void holdAtNextStart(Context context) {
+        context.getSharedPreferences(HOLD_PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_HOLD_AT_START, true).commit();
+    }
+
+    /**
+     * {@code PinVault.init} döndükten hemen sonra (kurulum bitti, ilk config
+     * çekiliyor): istendiyse o anki istemciyi saklar. Saklı config'i "zorunlu
+     * güncelleme" yüzünden reddeden bir açılıştan sonra bu istemci kapalı kalmalı.
+     */
+    static void afterInitStarted(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences(HOLD_PREFS, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(PREF_HOLD_AT_START, false)) return;
+        prefs.edit().remove(PREF_HOLD_AT_START).commit();
+        try {
+            heldClient = ActionActivity.pinnedClient();
+            heldOrigin = "açılış sürerken alınmış istemci";
+        } catch (RuntimeException e) {
+            android.util.Log.w(App.TAG, "Could not hold a client at start", e);
+        }
+    }
+
+    @Nullable
+    static OkHttpClient heldClient() {
+        return heldClient;
+    }
+
+    static String heldOrigin() {
+        return heldOrigin;
     }
 
     // ── Otomatik kayıt ───────────────────────────────────────────────────────

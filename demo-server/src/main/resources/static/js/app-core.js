@@ -96,7 +96,7 @@ function pvResultDialog(title, html) {
 // read-only, monospace, a Copy button beside it, no Cancel, and neither the
 // backdrop nor Esc closes it — only the close button (or Enter), so a stray
 // click does not lose a value that cannot be shown again.
-function pvInputDialog({ title, message = '', placeholder = '', value = '', type = 'text', okLabel, cancelLabel, secret = false } = {}) {
+function pvInputDialog({ title, message = '', placeholder = '', value = '', type = 'text', okLabel, cancelLabel, secret = false, extra = null } = {}) {
     const label = (k, fallback) => {
         try { return typeof t === 'function' ? t(k) : fallback; } catch (_) { return fallback; }
     };
@@ -156,6 +156,8 @@ function pvInputDialog({ title, message = '', placeholder = '', value = '', type
         } else {
             box.appendChild(input);
         }
+        // Anything the caller wants under the box (a Node it built itself: choices, how-to lines).
+        if (extra) { box.style.maxWidth = '560px'; box.appendChild(extra); }
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
         const cancel = document.createElement('button');

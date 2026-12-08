@@ -6,6 +6,36 @@ reference for the multi-Config-API DSL. The full list of changes is in
 
 ## Upgrading from 2.16.0 to the next release (unreleased)
 
+**Android: clients obtained before `reset()` stay closed.** `getClient()` and
+`applyTo` clients built before `PinVault.reset()` (or by an `init` that
+failed) refuse every handshake for good, also after the next `init`; their pin
+recovery no longer fetches a config. (An `applyTo` client used to follow
+whichever init ran last.) A client kept across a reset — a DI singleton, say —
+has to be built again after the next `init`. iOS has behaved like this since 2.2.0.
+
+**A start that arrives while another runs waits for it.** Two `init` / `start`
+calls at once return the same result, the first one's; the second no longer
+answers Ready before a config is loaded.
+
+**iOS: a second `start(config:)` keeps the running config.** Call `reset()`
+first to start with another one (the React Native and Flutter bridges do).
+
+**`maxRetryCount` is applied now.** It used to reach only static-pin mode:
+every Config API block made 3 attempts at start whatever the config said. It
+is kept within 1–10 on both platforms (0 or less is one attempt; the bridges'
+0 now means one, not none on Android). An app that set it now gets what it
+asked for — check the value if your offline start time matters.
+
+**Android: `attestationStatus()` before init returns a FAILED status** instead
+of throwing (iOS has always done so); the React Native and Flutter wrappers
+resolve with that status instead of rejecting.
+
+**`cancelPeriodicUpdates()` works when PinVault is not initialized** (after
+`reset()` or a failed init); Android adds `cancelPeriodicUpdates(context)` for a
+process that has never called `init`, and `getScheduledWorkInfo` answers too.
+A periodic run while PinVault is not initialized does nothing and asks for no
+retry; it no longer reports "not initialized" to the update listener (iOS).
+
 **A signing or recovery key that is not in the standard form stops being a
 key.** One rule now reads public keys on the server and in both libraries
 (`CRYPTO_INVENTORY.md`, "What a key is"): an EC key on P-256, P-384 or P-521,
@@ -1218,7 +1248,7 @@ Top-level setters (on the outer `Builder`):
 
 | Setter | Purpose |
 |---|---|
-| `maxRetryCount(n)` | Default: 3 |
+| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since the release after 2.16.0) |
 | `updateIntervalHours(n)` / `updateIntervalMinutes(n)` | Periodic refresh cadence |
 | `deviceAlias(name)` | Human-readable device label |
 | `vaultFile(key) { … }` | Register a vault file |

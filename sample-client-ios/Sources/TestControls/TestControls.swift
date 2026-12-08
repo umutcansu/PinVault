@@ -40,6 +40,45 @@ enum TestControls {
         return AppSettings.Mode(rawValue: raw)
     }
 
+    // ── Önceden alınmış oturum ───────────────────────────────────────────────
+
+    private static let holdAtStartKey = "sample.holdClientAtStart"
+    private static let held = Locked<(session: PinnedSession, origin: String)?>(nil)
+
+    /// Şimdiki PinVault kurulumundan pinli bir oturum alır ve saklar (reset sonrası denemek için).
+    static func holdNow() {
+        held.withLock { $0 = (PinnedRequests.pinnedClient(), "reset'ten önce alınmış oturum") }
+    }
+
+    /// Bir sonraki açılışta ``afterStartBegan()`` oturumu saklasın.
+    static func holdAtNextStart() {
+        UserDefaults.standard.set(true, forKey: holdAtStartKey)
+    }
+
+    /// `start` başlatıldıktan hemen sonra: istendiyse saklı config yüklenince (start hâlâ
+    /// sunucuya ulaşmaya çalışırken) alınan oturumu saklar. Saklı config'i "zorunlu
+    /// güncelleme" yüzünden reddeden bir açılıştan sonra bu oturum kapalı kalmalı.
+    static func afterStartBegan() {
+        guard UserDefaults.standard.bool(forKey: holdAtStartKey) else { return }
+        UserDefaults.standard.removeObject(forKey: holdAtStartKey)
+        Task.detached {
+            for _ in 0..<1_500 {
+                if PinVault.shared.currentVersion() > 0 {
+                    held.withLock { $0 = (PinnedRequests.pinnedClient(), "açılış sürerken alınmış oturum") }
+                    AppLog.d("Held a session while start was running")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            AppLog.w("No config loaded within 30 s — no session held")
+        }
+    }
+
+    /// Saklanan oturum ve nereden alındığı; yoksa nil.
+    static func heldSession() -> (session: PinnedSession, origin: String)? {
+        held.withLock { $0 }
+    }
+
     // ── Otomatik kayıt ───────────────────────────────────────────────────────
 
     /// Token yerine cihaz kimliğiyle kayıt; sunucu yalnızca açık kayıt ya da kodsuz başvuru modunda kabul eder.

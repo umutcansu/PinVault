@@ -98,6 +98,141 @@ final class PinVaultStartTests: XCTestCase {
         XCTAssertEqual(server.requestCount, before, "no network request")
     }
 
+    func testASecondStartInCodeModeKeepsTheRunningConfig() async throws {
+        let first = try config()
+        let firstResult = await vault.start(config: first)
+        XCTAssertEqual(firstResult, .ready(version: 3))
+        let other = try PinVaultConfig.Builder()
+            .configApi("other", url: server.baseURL) { [signer] in $0.bootstrapPins(configApiServerPins).signaturePublicKey(signer.pub) }
+            .build()
+
+        let secondResult = await vault.start(config: other)
+        XCTAssertEqual(secondResult, .ready(version: 3))
+
+        XCTAssertEqual(vault.config?.defaultConfigApi?.id, "api", "the second config is not applied, in part or whole")
+        XCTAssertEqual(vault.configApiClients.map(\.block.id), ["api"])
+        let before = configRequests()
+        let update = await vault.updateNow()
+        XCTAssertEqual(update, .alreadyCurrent)
+        XCTAssertEqual(configRequests(), before + 1, "the running default block fetched")
+    }
+
+    func testTwoStartsAtOnceSetUpOnceAndBothAnswerTheSameResult() async throws {
+        let factory = vault.collaboratorsFactory
+        let builds = Locked(0)
+        vault.collaboratorsFactory = { block, owner in
+            builds.withLock { $0 += 1 }
+            return factory(block, owner)
+        }
+        let config = try config()
+        let vault = self.vault!
+
+        async let first = vault.start(config: config)
+        async let second = vault.start(config: config)
+        let results = await [first, second]
+
+        XCTAssertEqual(results, [.ready(version: 3), .ready(version: 3)], "the later start waited for the first one's result")
+        XCTAssertEqual(builds.get(), 1, "one setup")
+        XCTAssertEqual(configRequests(), 1, "one fetch")
+    }
+
+    func testAStartThatArrivesWhileAFailingOneRunsGetsItsFailure() async throws {
+        server.stop()
+        let config = try config()
+        let vault = self.vault!
+
+        async let first = vault.start(config: config)
+        async let second = vault.start(config: config)
+        let results = await [first, second]
+
+        for result in results {
+            guard case .failed(_, let exception) = result, case .noConfigAvailable? = exception as? PinVaultError else {
+                return XCTFail("\(result)")
+            }
+        }
+        XCTAssertFalse(vault.isInitialized)
+    }
+
+    func testAStartAfterResetDoesNotWaitForTheStartResetLetGoOf() async throws {
+        let unsigned = try PinVaultConfig.Builder()
+            .configApi("api", url: server.baseURL) { $0.bootstrapPins(configApiServerPins).allowUnsigned() }
+            .build()
+        let stuck = HangingConfigApi()
+        let vault = self.vault!
+        let first = Task { await vault.start(config: unsigned, configApi: stuck) }
+        let fetching = await eventually { stuck.fetches.withLock { $0 } > 0 }
+        XCTAssertTrue(fetching)
+
+        // The app gives up on it: reset, and start again against a backend that answers.
+        vault.reset()
+        let answering = FakeConfigApi()
+        answering.returns(CertificateConfig(version: 1, pins: [HostPin(hostname: "localhost", sha256: [pin("A"), pin("B")], version: 1)]))
+        let second = await vault.start(config: unsigned, configApi: answering)
+        XCTAssertEqual(second, .ready(version: 1), "set up afresh, not the first start's answer")
+
+        // The first start ends with a failure: the newer setup stays as it is.
+        stuck.released.withLock { $0 = true }
+        guard case .failed = await first.value else { return XCTFail("the first start fails") }
+        XCTAssertTrue(vault.isInitialized)
+        XCTAssertEqual(vault.currentVersion(), 1)
+        let update = await vault.updateNow()
+        XCTAssertEqual(update, .alreadyCurrent, "the newer start's block was not retired or refused")
+    }
+
+    func testAFailedStartStopsItsAttestationLoops() async throws {
+        let attesting = try config(block: { $0.attestation() })
+        healthy.set(false)
+        guard case .failed = await vault.start(config: attesting) else { return XCTFail("the health check fails the start") }
+        let failedRun = try XCTUnwrap(vault.state.withLock { $0.attestation }).managers
+        XCTAssertEqual(failedRun.count, 1)
+        XCTAssertFalse(failedRun[0].isRunning, "the failed start's loop stopped")
+
+        // The next start has one loop per attesting block: its own.
+        healthy.set(true)
+        let ready = await vault.start(config: attesting)
+        XCTAssertEqual(ready, .ready(version: 3))
+        let running = try XCTUnwrap(vault.state.withLock { $0.attestation }).managers
+        XCTAssertEqual(running.filter(\.isRunning).count, 1)
+        XCTAssertFalse(failedRun[0].isRunning)
+    }
+
+    func testMaxRetryCountReachesTheConfigApiBlocks() async throws {
+        let config = try PinVaultConfig.Builder()
+            .configApi("api", url: server.baseURL) { $0.bootstrapPins(configApiServerPins).allowUnsigned() }
+            .maxRetryCount(5)
+            .build()
+        let offline = FakeConfigApi()
+        offline.fails("offline")
+        guard case .failed = await vault.start(config: config, configApi: offline) else { return XCTFail("nothing stored, backend down") }
+        XCTAssertEqual(offline.fetches, 5, "it used to be 3 whatever the config said")
+    }
+
+    func testCancelPeriodicUpdatesWorksAfterReset() async throws {
+        _ = await vault.start(config: try config())
+        XCTAssertTrue(vault.schedulePeriodicUpdates())
+        vault.reset()
+        // The bridges call reset() before a second start: the schedule is the app's, reset leaves it.
+        let kept = await vault.scheduledTasks()
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertNotEqual(kept.first?.state, .cancelled)
+
+        vault.cancelPeriodicUpdates()
+        let cancelled = await vault.scheduledTasks()
+        XCTAssertEqual(cancelled.map(\.state), [.cancelled], "it used to do nothing while not started")
+    }
+
+    func testABlockItsConfigurationRefusesNeverAttests() async throws {
+        // Signing keys + a custom API that cannot hand over envelopes, no allowUnsigned(): refused.
+        let refused = try config(block: { $0.attestation() })
+        let result = await vault.start(config: refused, configApi: FakeConfigApi())
+
+        guard case .failed(let reason, _) = result else { return XCTFail("\(result)") }
+        XCTAssertTrue(reason.contains("SignedConfigSource"), reason)
+        let managers = try XCTUnwrap(vault.state.withLock { $0.attestation }).managers
+        XCTAssertTrue(managers.isEmpty, "no attestation manager, so no config can arrive through an attestation answer")
+        XCTAssertEqual(server.requestCount, 0)
+    }
+
     func testAnUnreachableBackendWithNothingStoredFailsAndLeavesNothingStarted() async throws {
         server.stop()
         let result = await vault.start(config: try config())
@@ -230,6 +365,33 @@ final class PinVaultStartTests: XCTestCase {
         XCTAssertEqual(again, .ready(version: 3))
     }
 
+    func testTheSessionsOfAFailedStartDoNotFetchAConfigOnAPinMismatch() async throws {
+        _ = await vault.start(config: try config())
+        // The app starts again over the same stores; the new config fails its health check.
+        let restarted = PinVault()
+        restarted.storeEnvironment = vault.storeEnvironment
+        restarted.enrollmentStorage = vault.enrollmentStorage
+        restarted.appAttestationSource = nil
+        restarted.retrySleep = { _ in }
+        serve(version: 4)
+        healthy.set(false)
+        let failed = await restarted.start(config: try config())
+        guard case .failed = failed else { return XCTFail("\(failed)") }
+        // Rolled back: the earlier config is loaded in the failed start's block.
+        let client = try XCTUnwrap(restarted.state.withLock { $0.clients["api"] })
+        XCTAssertEqual(client.clientProvider.currentConfig?.computedVersion(), 3)
+        healthy.set(true)
+
+        let rogue = try TestServer(p12: "selfsigned", chain: [])
+        try await rogue.start()
+        defer { rogue.stop() }
+        let before = configRequests()
+        _ = await assertPinVaultError { _ = try await client.clientProvider.get().data(from: rogue.url()) }
+
+        XCTAssertEqual(configRequests(), before, "a session of a failed start stays closed, as after reset()")
+        XCTAssertEqual(rogue.requestCount, 0)
+    }
+
     func testResetAndWipeStoredStateForgetsTheWatermarksToo() async throws {
         _ = await vault.start(config: try config())
         let store = try XCTUnwrap(vault.configApiClient("api")?.configStore)
@@ -300,5 +462,23 @@ final class PinVaultStartTests: XCTestCase {
             events.all.contains { if case .configUpdate(.failed, 3, "Apple", _, "offline") = $0 { return true } else { return false } }
         }
         XCTAssertTrue(reported)
+    }
+}
+
+/// A backend whose config fetch does not answer until released (suspends; never blocks a thread).
+private final class HangingConfigApi: CertificateConfigApi, @unchecked Sendable {
+    let fetches = Locked(0)
+    let released = Locked(false)
+
+    func healthCheck() async throws -> Bool { true }
+    func fetchConfig(currentVersion: Int) async throws -> CertificateConfig {
+        fetches.withLock { $0 += 1 }
+        while !released.withLock({ $0 }) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        throw PinVaultError.io(message: "the first start's backend never answered")
+    }
+    func downloadHostClientCert(hostname: String) async throws -> Data { Data() }
+    func downloadVaultFile(endpoint: String) async throws -> Data { Data() }
+    func enroll(token: String?, deviceId: String?, deviceAlias: String?, deviceUid: String?) async throws -> EnrollmentResult {
+        EnrollmentResult(p12Bytes: Data())
     }
 }

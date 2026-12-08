@@ -71,6 +71,9 @@ class GatedTrustAndVaultTest {
         for ((request, op) in expected) assertEquals(op, PinAffectingRoutes.match(request.first, request.second), request.toString())
         assertEquals("prod", PinAffectingRoutes.scopeOf("/api/v1/config-apis/prod/vault/model.bin", "configApiId=other"))
         assertEquals("prod", PinAffectingRoutes.scopeOf("/api/v1/config-apis/prod/vault-enabled", ""))
+        // An alias route too: its card was written for default-tls, or for whatever ?configApiId= said.
+        assertEquals("prod", PinAffectingRoutes.scopeOf("/api/v1/config-apis/prod/vault-aliases/current", "configApiId=other"))
+        assertEquals("prod", PinAffectingRoutes.scopeOf("/api/v1/config-apis/prod/vault-aliases/current", ""))
 
         // Emergencies and a second person's own decisions take effect at once.
         for ((method, path) in listOf(
@@ -416,6 +419,126 @@ class GatedTrustAndVaultTest {
             assertEquals(202, revoke.status, revoke.body)
             assertTrue(h.changeRequest(revoke.changeRequestId).summary.contains("device dev-1, file model.bin"))
             assertFalse(h.vaultTokens.listForFile(h.scope, "model.bin").single().revoked)
+        }
+    }
+
+    @Test
+    fun `vault cards say what will be true - the scope in the path, the end state, the aliases a change reaches`() {
+        GovernanceHarness(dir).use { h ->
+            val api = "/api/v1/config-apis/${h.scope}"
+            h.vaultFiles.put(h.scope, "model", "one".toByteArray(), "token")
+
+            // The Config API of an alias request is the one in its path, whatever a query beside it says.
+            val make = h.call("PUT", "$api/vault-aliases/current?configApiId=ghost", ALICE, """{"target":"model"}""")
+            assertEquals(202, make.status, make.body)
+            assertEquals(h.scope, h.changeRequest(make.changeRequestId).configApiId)
+            assertTrue(h.changeRequest(make.changeRequestId).summary.startsWith("${h.scope}: new vault alias current"), h.changeRequest(make.changeRequestId).summary)
+            assertEquals("applied", h.approve(make.changeRequestId).json["status"]!!.jsonPrimitive.content)
+
+            // A request that opens the content says so even when the file is open already:
+            // closed in between, the approval would open it again under a card that said nothing.
+            h.vaultFiles.setInfo(h.scope, "model", null, null, true)
+            val open = h.call("PUT", "$api/vault/model/policy", ALICE, """{"access_policy":"token","encryption":"plain","panel_editable":true,"label":"Model"}""")
+            assertEquals(202, open.status, open.body)
+            val openCard = h.changeRequest(open.changeRequestId).summary
+            assertTrue(openCard.contains("content OPEN to the dashboard") && openCard.contains("stored versions") && openCard.contains("label \"Model\""), openCard)
+            h.call("POST", "/api/v1/change-requests/${open.changeRequestId}/reject", BOB)
+
+            // A token for an alias: the card says it is one and what it opens.
+            val token = h.call("POST", "$api/vault/current/tokens", ALICE, """{"deviceId":"dev-1"}""")
+            assertEquals(202, token.status, token.body)
+            assertTrue(h.changeRequest(token.changeRequestId).summary.contains("current is an alias: the token opens file model now"), h.changeRequest(token.changeRequestId).summary)
+            h.call("POST", "/api/v1/change-requests/${token.changeRequestId}/reject", BOB)
+
+            // Pointing an alias elsewhere says how many tokens follow it.
+            h.vaultFiles.put(h.scope, "model-2", "two".toByteArray(), "token")
+            h.vaultTokens.put(h.scope, "current", "dev-1", "a".repeat(64), "2026-01-01T00:00:00Z")
+            val move = h.call("PUT", "$api/vault-aliases/current", ALICE, """{"target":"model-2"}""")
+            assertEquals(202, move.status, move.body)
+            assertTrue(h.changeRequest(move.changeRequestId).summary.contains("the 1 token(s) issued for current open the new file"), h.changeRequest(move.changeRequestId).summary)
+            h.call("POST", "/api/v1/change-requests/${move.changeRequestId}/reject", BOB)
+
+            // Deleting the file names the aliases it leaves empty; an alias is not deleted as a file.
+            val delete = h.call("DELETE", "$api/vault/model", ALICE)
+            assertEquals(202, delete.status, delete.body)
+            assertTrue(h.changeRequest(delete.changeRequestId).summary.contains("alias(es) current answer with nothing after it and their tokens are revoked"),
+                h.changeRequest(delete.changeRequestId).summary)
+            h.call("POST", "/api/v1/change-requests/${delete.changeRequestId}/reject", BOB)
+            assertEquals(400, h.call("DELETE", "$api/vault/current", ALICE).status)
+            assertNotNull(h.vaultFiles.alias(h.scope, "current"))
+
+            // Going back to a version stored under other rules says both of them.
+            h.vaultFiles.put(h.scope, "model", "two".toByteArray(), "public", "at_rest")
+            val restore = h.call("POST", "$api/vault/model/versions/1/restore", ALICE)
+            assertEquals(202, restore.status, restore.body)
+            assertTrue(h.changeRequest(restore.changeRequestId).summary.contains("(v1 was stored under access token, encryption plain)"), h.changeRequest(restore.changeRequestId).summary)
+        }
+    }
+
+    @Test
+    fun `an alias, pointing it elsewhere and opening a file to the dashboard each need a second admin`() {
+        GovernanceHarness(dir).use { h ->
+            val api = "/api/v1/config-apis/${h.scope}"
+            h.vaultFiles.put(h.scope, "model-v3", "three".toByteArray(), "token_mtls")
+            h.vaultFiles.put(h.scope, "model-v4", "four".toByteArray(), "public")
+
+            // A new alias: the card names the file and its access rule.
+            val make = h.call("PUT", "$api/vault-aliases/current-model", ALICE, """{"target":"model-v3"}""")
+            assertEquals(202, make.status, make.body)
+            assertTrue("\"operation\":\"vault_alias\"" in h.changeRequest(make.changeRequestId).detail, h.changeRequest(make.changeRequestId).detail)
+            assertTrue(h.changeRequest(make.changeRequestId).summary.contains("new vault alias current-model answers with file model-v3 (v1, access token_mtls"),
+                h.changeRequest(make.changeRequestId).summary)
+            assertNull(h.vaultFiles.alias(h.scope, "current-model"))
+            assertEquals("applied", h.approve(make.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            assertEquals("model-v3", h.vaultFiles.alias(h.scope, "current-model")!!.targetKey)
+
+            // Pointing it at a public file says so; a card whose file changed since is stale.
+            val move = h.call("PUT", "$api/vault-aliases/current-model", ALICE, """{"target":"model-v4"}""")
+            assertEquals(202, move.status, move.body)
+            val card = h.changeRequest(move.changeRequestId).summary
+            assertTrue(card.contains("model-v3 → file model-v4") && card.contains("anyone who reaches the Config API"), card)
+            h.vaultFiles.put(h.scope, "model-v4", "swapped".toByteArray())
+            val stale = h.approve(move.changeRequestId)
+            assertEquals(409, stale.status, stale.body)
+            assertEquals("model-v3", h.vaultFiles.alias(h.scope, "current-model")!!.targetKey)
+
+            // Opening a file's content to the dashboard is a change the approver is told about.
+            val open = h.call("PUT", "$api/vault/model-v3/policy", ALICE, """{"access_policy":"token_mtls","encryption":"plain","panel_editable":true}""")
+            assertEquals(202, open.status, open.body)
+            assertTrue(h.changeRequest(open.changeRequestId).summary.contains("content OPEN to the dashboard"), h.changeRequest(open.changeRequestId).summary)
+            assertEquals(403, h.call("GET", "$api/vault/model-v3/content", ALICE).status)
+            assertEquals("applied", h.approve(open.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            assertEquals(200, h.call("GET", "$api/vault/model-v3/content", ALICE).status, "a read is not held")
+
+            // A save from the editor waits like any upload, and is stale once someone else saved.
+            val save = h.call("PUT", "$api/vault/model-v3?ifVersion=1", ALICE, "three, edited".toByteArray(), "application/octet-stream")
+            assertEquals(202, save.status, save.body)
+            h.vaultFiles.put(h.scope, "model-v3", "someone else".toByteArray())
+            assertEquals(409, h.approve(save.changeRequestId).status)
+            assertEquals("someone else", h.vaultFiles.get(h.scope, "model-v3")!!.content.decodeToString())
+            // Asked for against a version that is already gone: refused at once, no card.
+            assertEquals(400, h.call("PUT", "$api/vault/model-v3?ifVersion=1", ALICE, "late".toByteArray(), "application/octet-stream").status)
+
+            // Going back to an earlier version waits; the card says what comes back and is stale once the file moved.
+            val restore = h.call("POST", "$api/vault/model-v3/versions/1/restore", ALICE)
+            assertEquals(202, restore.status, restore.body)
+            val restoreCard = h.changeRequest(restore.changeRequestId).summary
+            assertTrue(restoreCard.contains("bring back the content of v1 (5 bytes") && restoreCard.contains("replacing v2"), restoreCard)
+            assertEquals("applied", h.approve(restore.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            assertEquals("three", h.vaultFiles.get(h.scope, "model-v3")!!.content.decodeToString())
+            assertEquals(3, h.vaultFiles.meta(h.scope, "model-v3")!!.version)
+            val late = h.call("POST", "$api/vault/model-v3/versions/2/restore", ALICE)
+            assertEquals(202, late.status, late.body)
+            h.vaultFiles.put(h.scope, "model-v3", "moved on".toByteArray())
+            assertEquals(409, h.approve(late.changeRequestId).status)
+            assertEquals("moved on", h.vaultFiles.get(h.scope, "model-v3")!!.content.decodeToString())
+
+            // Removing the alias waits too.
+            val remove = h.call("DELETE", "$api/vault-aliases/current-model", ALICE)
+            assertEquals(202, remove.status, remove.body)
+            assertNotNull(h.vaultFiles.alias(h.scope, "current-model"))
+            assertEquals("applied", h.approve(remove.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            assertNull(h.vaultFiles.alias(h.scope, "current-model"))
         }
     }
 

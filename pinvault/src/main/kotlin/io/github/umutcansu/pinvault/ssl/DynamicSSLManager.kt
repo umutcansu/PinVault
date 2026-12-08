@@ -549,6 +549,9 @@ internal class DynamicSSLManager(
                 requireCaTrustFor(chain, "UNKNOWN", host, port)
             }
         )
+        // A WebSocket upgrade skips the network interceptor above: the live
+        // config is asked before the upgrade goes out (expiry, host covered).
+        builder.addInterceptor(WebSocketConfigCheck(configProvider, ::requireUsableConfig, ::requireCovered))
         // No cleartext (see above; below TLS 1.2 the socket factory enables
         // nothing whatever a connection spec says, see harden). A redirect to
         // another origin does not take the app's headers (or a 307 body)
@@ -864,6 +867,17 @@ internal class DynamicSSLManager(
             )
         }
         return config
+    }
+
+    /**
+     * Nothing when [config] covers [hostname] (and [port]) — a pin entry, or
+     * managed trust roots — else the [UnpinnedHostException] the handshake
+     * would end in. For the WebSocket upgrade check, which sees no certificates.
+     */
+    internal fun requireCovered(config: CertificateConfig, hostname: String, port: Int) {
+        if (pinsForOrNull(config, hostname, port) != null) return
+        if (managedTrustRootsEnabled && config.trustRoots.isNotEmpty()) return
+        pinsFor(config, hostname, port)
     }
 
     /** The pins [config] accepts for [hostname] (and [port]); [UnpinnedHostException] when it names none. */

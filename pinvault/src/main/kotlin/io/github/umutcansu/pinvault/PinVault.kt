@@ -156,6 +156,13 @@ object PinVault {
     @Volatile
     private var initialized = false
 
+    /**
+     * The result of the init that is setting the library up right now (under
+     * `this`); an init that arrives meanwhile waits for it instead of
+     * answering Ready before any config is loaded.
+     */
+    private var starting: kotlinx.coroutines.CompletableDeferred<InitResult>? = null
+
     // ── Config holder ────────────────────────────────────────────────────────
 
     @Volatile
@@ -386,6 +393,7 @@ object PinVault {
         return when (val setUp = setupSafely(context, config, null)) {
             is SetUp.Failed -> setUp.result
             SetUp.AlreadyInitialized -> alreadyInitializedResult(config)
+            is SetUp.Waiting -> afterRunningInit(setUp) { alreadyInitializedResult(config) }
             SetUp.Done -> executeInitSafely()
         }
     }
@@ -394,13 +402,15 @@ object PinVault {
     private fun start(context: Context, config: PinVaultConfig, onResult: (InitResult) -> Unit) {
         initRefusal(config)?.let { return onResult(it) }
         releaseRefusal(context, config)?.let { return onResult(InitResult.Failed(it.message ?: "", it)) }
-        when (val setUp = setupSafely(context, config, null)) {
+        val setUp = setupSafely(context, config, null)
+        when (setUp) {
             is SetUp.Failed -> return onResult(setUp.result)
             SetUp.AlreadyInitialized -> return onResult(alreadyInitializedResult(config))
-            SetUp.Done -> Unit
+            is SetUp.Waiting, SetUp.Done -> Unit
         }
         CoroutineScope(Dispatchers.IO).launch {
-            val result = executeInitSafely()
+            val result = if (setUp is SetUp.Waiting) afterRunningInit(setUp) { alreadyInitializedResult(config) }
+            else executeInitSafely()
             kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(result) }
         }
     }
@@ -431,6 +441,7 @@ object PinVault {
         return when (val setUp = setupSafely(context, config, configApi)) {
             is SetUp.Failed -> setUp.result
             SetUp.AlreadyInitialized -> InitResult.Ready(clientProvider.getVersion())
+            is SetUp.Waiting -> afterRunningInit(setUp) { InitResult.Ready(clientProvider.getVersion()) }
             SetUp.Done -> executeInitSafely()
         }
     }
@@ -440,13 +451,15 @@ object PinVault {
         warnIfSecurityFileIgnored(context)
         initRefusal(config)?.let { return onResult(it) }
         releaseRefusal(context, config)?.let { return onResult(InitResult.Failed(it.message ?: "", it)) }
-        when (val setUp = setupSafely(context, config, configApi)) {
+        val setUp = setupSafely(context, config, configApi)
+        when (setUp) {
             is SetUp.Failed -> return onResult(setUp.result)
             SetUp.AlreadyInitialized -> return onResult(InitResult.Ready(clientProvider.getVersion()))
-            SetUp.Done -> Unit
+            is SetUp.Waiting, SetUp.Done -> Unit
         }
         CoroutineScope(Dispatchers.IO).launch {
-            val result = executeInitSafely()
+            val result = if (setUp is SetUp.Waiting) afterRunningInit(setUp) { InitResult.Ready(clientProvider.getVersion()) }
+            else executeInitSafely()
             kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(result) }
         }
     }
@@ -525,7 +538,20 @@ object PinVault {
     private sealed class SetUp {
         object Done : SetUp()
         object AlreadyInitialized : SetUp()
+        /** Another init is setting the library up; its result is [running]'s. */
+        class Waiting(val running: kotlinx.coroutines.CompletableDeferred<InitResult>) : SetUp()
         class Failed(val result: InitResult.Failed) : SetUp()
+    }
+
+    /**
+     * An init that arrived while another one ran: that one's failure, or —
+     * once it is up — what a second init answers ([then]). It sets nothing up
+     * and makes no key.
+     */
+    private suspend fun afterRunningInit(waiting: SetUp.Waiting, then: () -> InitResult): InitResult {
+        Timber.w("PinVault init already running — waiting for its result")
+        val result = waiting.running.await()
+        return if (result is InitResult.Failed) result else then()
     }
 
     /**
@@ -537,7 +563,19 @@ object PinVault {
      * then; call `init` again.
      */
     private fun setupSafely(context: Context, config: PinVaultConfig, configApi: CertificateConfigApi?): SetUp = try {
-        if (setup(context, config, configApi) == null) SetUp.AlreadyInitialized else SetUp.Done
+        // The same monitor as [setup]'s: the slot is read and set together with `initialized`.
+        synchronized(this) {
+            // Also while a failing init is already uninitialized again: it has not answered yet.
+            val running = starting
+            if (running != null) {
+                SetUp.Waiting(running)
+            } else if (setup(context, config, configApi) == null) {
+                SetUp.AlreadyInitialized
+            } else {
+                starting = kotlinx.coroutines.CompletableDeferred()
+                SetUp.Done
+            }
+        }
     } catch (e: Exception) {
         Timber.e(e, "PinVault setup failed")
         initFailed()
@@ -662,7 +700,8 @@ object PinVault {
                     onIdentityRevoked = { wipeOnRevocation(id) },
                     expectedSignerSha256 = config.expectedSignerSha256,
                     integrityVerdictProvider = config.integrityVerdictProvider,
-                    managedTrustRoots = config.managedTrustRoots
+                    managedTrustRoots = config.managedTrustRoots,
+                    maxRetryCount = config.maxRetryCount
                 )
             }
             configApiClients = clients
@@ -772,17 +811,32 @@ object PinVault {
      * that, in the callback variants, would crash the app from a background
      * thread. [LinkageError] is included: it means an API this device lacks.
      */
-    private suspend fun executeInitSafely(): InitResult = try {
-        executeInit()
+    private suspend fun executeInitSafely(): InitResult {
+        // Taken now: a failed init is uninitialized again before it finishes,
+        // and a new init may already have put its own slot there.
+        val mine = synchronized(this) { starting }
+        var result: InitResult? = null
+        try {
+            result = runInitSafely(mine)
+            return result
+        } finally {
+            // Inits waiting for this one get its result; a cancelled one is a failure to them.
+            mine?.complete(result ?: InitResult.Failed("PinVault init was cancelled", null))
+            synchronized(this) { if (starting === mine) starting = null }
+        }
+    }
+
+    private suspend fun runInitSafely(attempt: Any?): InitResult = try {
+        executeInit(attempt)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.e(e, "PinVault init failed unexpectedly")
-        initFailed()
+        initFailed(attempt)
         InitResult.Failed(e.message ?: e.javaClass.simpleName, e)
     } catch (e: LinkageError) {
         Timber.e(e, "PinVault init failed: this device lacks an API it needs")
-        initFailed()
+        initFailed(attempt)
         InitResult.Failed(e.toString(), IllegalStateException(e.toString(), e))
     }
 
@@ -792,9 +846,17 @@ object PinVault {
      * keep running on the clients of the failed attempt, which the next
      * [init] replaces with new ones.
      */
-    private fun initFailed() {
+    private fun initFailed(attempt: Any? = null) {
         synchronized(this) {
+            // An init that reset() left behind: the clients and the flag are the
+            // next init's now (reset() let go of its slot), not this attempt's.
+            if (attempt != null && starting !== attempt) {
+                Timber.w("PinVault init failed after a reset — the newer setup is left as it is")
+                return
+            }
             configApiClients.values.forEach { client ->
+                // Clients this attempt handed out stay fail-closed, as after reset().
+                client.retire()
                 try {
                     client.attestation?.stop()
                 } catch (e: Exception) {
@@ -805,7 +867,7 @@ object PinVault {
         }
     }
 
-    private suspend fun executeInit(): InitResult {
+    private suspend fun executeInit(attempt: Any?): InitResult {
         // Static pin mode — no server contact needed
         val staticConfig = pinManagerConfig?.staticPins
         if (staticConfig != null) {
@@ -817,7 +879,7 @@ object PinVault {
                 io.github.umutcansu.pinvault.ssl.PinConfigValidator.validate(staticConfig)
             } catch (e: io.github.umutcansu.pinvault.model.InvalidPinFormatException) {
                 Timber.e("Static pins refused: %s", e.message)
-                initFailed()
+                initFailed(attempt)
                 return InitResult.Failed("Static pins are not valid: ${e.message}", e)
             }
             clientProvider.swap(staticConfig)
@@ -911,7 +973,7 @@ object PinVault {
             ?: return InitResult.Failed("No Config APIs configured", null)
 
         if (defaultResult is InitResult.Failed) {
-            initFailed()
+            initFailed(attempt)
         }
 
         return defaultResult
@@ -996,14 +1058,18 @@ object PinVault {
                 "TLS handshakes will refuse to connect until init completes."
             )
         }
-        sslManager.applyTo(builder) { clientProvider.currentConfig }
+        // The setup of this init, not whichever one runs when a handshake
+        // comes: after reset() the client stays closed, also once the next
+        // init is up (as on iOS) — build it again then.
+        val provider = clientProvider
+        sslManager.applyTo(builder) { provider.currentConfig }
         // The token goes on before (outside) the recovery interceptor, so a
         // request the recovery retries still carries it.
         attestationTokenInterceptor()?.let {
             builder.addInterceptor(it)
             builder.addNetworkInterceptor(it.networkSide)
         }
-        builder.addInterceptor(clientProvider.recoveryInterceptor)
+        builder.addInterceptor(provider.recoveryInterceptor)
     }
 
     /**
@@ -1070,8 +1136,9 @@ object PinVault {
      */
     fun getClient(connectionSettings: HttpConnectionSettings): OkHttpClient {
         checkInitialized()
+        val provider = clientProvider
         return sslManager.buildDynamicClient(
-            { clientProvider.currentConfig },
+            { provider.currentConfig },
             connectionSettings,
             extraInterceptors = listOfNotNull(attestationTokenInterceptor())
         )
@@ -1167,8 +1234,15 @@ object PinVault {
      */
     @JvmOverloads
     fun attestationStatus(configApiId: String? = null): io.github.umutcansu.pinvault.model.AttestationStatus {
-        checkInitialized()
         val id = configApiId ?: pinManagerConfig?.defaultConfigApi?.id ?: ""
+        // Not started: a status, not an exception (iOS the same).
+        if (!initialized) {
+            return io.github.umutcansu.pinvault.model.AttestationStatus(
+                configApiId = id,
+                result = io.github.umutcansu.pinvault.model.AttestationResult.FAILED,
+                lastError = "PinVault not initialized"
+            )
+        }
         return configApiClients[id]?.attestation?.status ?: notAttesting(id)
     }
 
@@ -1205,7 +1279,10 @@ object PinVault {
      */
     suspend fun updateNow(): UpdateResult {
         checkInitialized()
-        return updater.updateNow()
+        // Through the default block, which refuses when its configuration does
+        // (the worker comes this way too); static-pin mode has no block.
+        val client = pinManagerConfig?.defaultConfigApi?.id?.let { configApiClients[it] }
+        return client?.updateNow() ?: updater.updateNow()
     }
 
     /**
@@ -1227,19 +1304,38 @@ object PinVault {
     }
 
     /**
-     * Cancels periodic updates.
+     * Cancels periodic updates — also when PinVault is not initialized (after
+     * [reset], or a failed [init]): the WorkManager job outlives both. In a
+     * process that has never called [init], pass a context
+     * ([cancelPeriodicUpdates] with one).
      */
     fun cancelPeriodicUpdates() {
-        checkInitialized()
-        updater.cancelPeriodicUpdates()
+        if (!::appContext.isInitialized) {
+            Timber.w("cancelPeriodicUpdates: no context yet in this process — call cancelPeriodicUpdates(context)")
+            return
+        }
+        cancelPeriodicUpdates(appContext)
     }
+
+    /** [cancelPeriodicUpdates] with a [context], usable before any [init]. */
+    fun cancelPeriodicUpdates(context: Context) {
+        io.github.umutcansu.pinvault.ssl.SSLCertificateUpdater.cancelPeriodicUpdates(context.applicationContext)
+    }
+
+    /** Whether the periodic worker has anything to update: false before init, after reset() or a failed init. */
+    internal fun isInitializedForWorker(): Boolean = initialized
 
     /**
      * Returns info about scheduled pin update tasks.
      */
     fun getScheduledWorkInfo(callback: (List<io.github.umutcansu.pinvault.model.ScheduledTaskInfo>) -> Unit) {
-        checkInitialized()
-        updater.getScheduledWorkInfo(callback)
+        // Also when not initialized (after reset(), a failed init): the job
+        // outlives both (iOS `scheduledTasks()` the same).
+        if (!::appContext.isInitialized) {
+            Timber.w("getScheduledWorkInfo: no context yet in this process — nothing to report")
+            return callback(emptyList())
+        }
+        io.github.umutcansu.pinvault.ssl.SSLCertificateUpdater.getScheduledWorkInfo(appContext, callback)
     }
 
     /**
@@ -2572,9 +2668,11 @@ object PinVault {
      * Config API, and resets the initialized flag so the next [init] performs
      * a full re-initialization (re-fetches config from the backend).
      *
-     * Clients obtained earlier refuse TLS handshakes until that re-init
-     * publishes a config — pinning is never silently downgraded to system
-     * trust.
+     * Clients obtained earlier refuse TLS handshakes for good — pinning is
+     * never silently downgraded to system trust, and their pin recovery no
+     * longer fetches a config. Build them again ([getClient], [applyTo]) after
+     * the next [init]; a client kept across a reset (a DI singleton, say)
+     * stays closed.
      *
      * What it does NOT clear: the replay watermarks (the highest `issuedAt`
      * and per-host versions accepted so far), the signing-key set, the
@@ -2586,6 +2684,9 @@ object PinVault {
      */
     fun reset() {
         synchronized(this) {
+            // An init still running is let go of: the next init sets up afresh
+            // instead of waiting for (and answering with) the result of this one.
+            starting = null
             if (!initialized) return
             if (configApiClients.isEmpty()) {
                 // Static-pin mode.
@@ -2595,6 +2696,8 @@ object PinVault {
                 configApiClients.values.forEach { client ->
                     // The refresh loop stops and the token goes; the next init attests again.
                     client.attestation?.reset()
+                    // Clients handed out earlier stay fail-closed: their recovery fetches nothing.
+                    client.retire()
                     client.clientProvider.reset()
                     client.configStore.clearActive()
                 }
@@ -2613,6 +2716,7 @@ object PinVault {
     @androidx.annotation.VisibleForTesting
     internal fun resetAndWipeStoredState() {
         synchronized(this) {
+            starting = null
             if (!initialized) return
             if (configApiClients.isEmpty()) {
                 clientProvider.reset()
@@ -2620,6 +2724,7 @@ object PinVault {
             } else {
                 configApiClients.values.forEach { client ->
                     client.attestation?.reset()
+                    client.retire()
                     client.clientProvider.reset()
                     client.configStore.wipeAll()
                 }

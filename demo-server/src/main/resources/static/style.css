@@ -933,3 +933,26 @@ body.pv-loading { cursor: progress; }
 .howto-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
 .howto-restart { font-size: 11.5px; color: var(--text-3); margin-top: 8px; }
 .setting-flash { outline: 2px solid var(--accent-bright); outline-offset: 6px; border-radius: 6px; transition: outline-color 0.6s ease; }
+
+/* Vault text editor (CodeMirror 5, static/vendor/codemirror): the dashboard's dark colours */
+.vault-cm .CodeMirror { height: 380px; border: 1px solid #334155; border-radius: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; }
+.vault-cm-view .CodeMirror { height: auto; }
+.vault-cm-view .CodeMirror-scroll { max-height: 60vh; }
+.cm-s-pinvault.CodeMirror { background: #0f172a; color: #e2e8f0; }
+.cm-s-pinvault .CodeMirror-gutters { background: #0f172a; border-right: 1px solid #1e293b; }
+.cm-s-pinvault .CodeMirror-linenumber { color: #475569; }
+.cm-s-pinvault .CodeMirror-cursor { border-left: 1px solid #e2e8f0; }
+.cm-s-pinvault div.CodeMirror-selected, .cm-s-pinvault.CodeMirror-focused div.CodeMirror-selected { background: #1e3a5f; }
+.cm-s-pinvault .CodeMirror-matchingbracket { color: #facc15 !important; font-weight: 700; }
+.cm-s-pinvault .CodeMirror-nonmatchingbracket { color: #f87171 !important; }
+.cm-s-pinvault .cm-string { color: #86efac; }
+.cm-s-pinvault .cm-property, .cm-s-pinvault .cm-attribute { color: #93c5fd; }
+.cm-s-pinvault .cm-number { color: #fdba74; }
+.cm-s-pinvault .cm-atom, .cm-s-pinvault .cm-keyword { color: #c4b5fd; }
+.cm-s-pinvault .cm-tag, .cm-s-pinvault .cm-bracket { color: #7dd3fc; }
+.cm-s-pinvault .cm-comment, .cm-s-pinvault .cm-meta { color: #64748b; }
+.cm-s-pinvault .cm-error { color: #f87171; }
+.cm-s-pinvault .cm-invalidchar { color: #f87171; }
+.vault-edit-status { font-size: 12px; margin-top: 6px; min-height: 16px; }
+.vault-edit-status.ok { color: #86efac; }
+.vault-edit-status.bad { color: #f87171; }

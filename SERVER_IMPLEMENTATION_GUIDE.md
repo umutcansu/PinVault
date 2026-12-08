@@ -640,6 +640,19 @@ the reference server enforces them:
 
 The library reads at most 64 MiB of a vault file.
 
+**Aliases (reference server; no library change).** A key may be an alias: a second name
+an administrator points at a file and can point at another one later, so what an app
+gets under `vaultFile("current-model")` changes without an app update. To the device an
+alias is a file like any other, so if you implement it keep three rules: answer under the
+access policy and encryption of the file behind it; give the alias a version of its own
+that rises whenever the alias is pointed elsewhere **and** whenever the file behind it
+gets a new version, and never goes back (the library keeps the newest version it
+verified per key and refuses a lower one — the file's own version would go back when the
+alias moves to a newer, less often updated file); and sign with the alias as `<key>` and
+that version. The reference server accepts, behind an alias, a token issued for the alias
+or the device's token for the file itself, and answers an alias whose file was deleted
+like a name nobody has.
+
 **Response headers:**
 ```
 X-Vault-Version: 5

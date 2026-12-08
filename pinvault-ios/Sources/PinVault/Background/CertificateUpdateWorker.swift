@@ -2,6 +2,8 @@ import Foundation
 
 /// What the periodic job runs against: ``PinVault`` (tests pass a fake).
 protocol PeriodicWorkTarget: Sendable {
+    /// False before start, after `reset()` or a failed start: the job has nothing to update.
+    var isStartedForWork: Bool { get }
     func updateNow() async -> UpdateResult
     func notifyUpdateResult(_ result: UpdateResult) async
     /// Config fetch of every block but the default one.
@@ -36,6 +38,14 @@ enum CertificateUpdateWorker {
     /// One run. `runAttemptCount` counts the retries before it (WorkManager's).
     static func doWork(_ target: any PeriodicWorkTarget, runAttemptCount: Int) async -> Result {
         log.d("CertificateUpdateWorker started (attempt: \(runAttemptCount))")
+
+        // Not started (reset(), a failed start, a process the background task
+        // woke before the app started PinVault): nothing to update. Quiet — no
+        // listener call, no retry (Kotlin the same).
+        guard target.isStartedForWork else {
+            log.d("Worker: PinVault is not started — nothing to update")
+            return .success
+        }
 
         let updateResult = await target.updateNow()
         await target.notifyUpdateResult(updateResult)

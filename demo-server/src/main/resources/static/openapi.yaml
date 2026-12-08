@@ -5641,6 +5641,23 @@ paths:
         - $ref: '#/components/parameters/VaultPolicyQuery'
         - $ref: '#/components/parameters/VaultEncryptionQuery'
         - $ref: '#/components/parameters/VaultExpiresAtQuery'
+        - name: editable
+          in: query
+          required: false
+          description: >
+            `true` or `false`: whether the dashboard may show and edit the content as
+            text (`GET …/vault/{key}/content`). Omitted keeps the file's own setting
+            (off for a new file).
+          schema: { type: boolean }
+        - name: ifVersion
+          in: query
+          required: false
+          description: >
+            The version the writer edited; `0` means the file must not exist yet. When
+            the file is at another version by now the upload is refused with `409
+            version_conflict` and nothing is written. This is how the dashboard's
+            editor saves ("Save": the version it opened; "Save as": `0`).
+          schema: { type: integer, minimum: 0 }
       requestBody:
         required: true
         content:
@@ -5656,6 +5673,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VaultPutResult' }
+        '409':
+          description: >
+            `version_conflict` (with `currentVersion`): `ifVersion` does not name the
+            file's version. `name_is_alias`: the key is an alias in this Config API.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
     delete:
@@ -5663,8 +5687,14 @@ paths:
       operationId: deleteScopedVaultFile
       summary: Delete a file from a named scope
       description: |
+        The file's tokens are revoked with it, and so are the tokens issued for
+        an alias that answers with it: a file uploaded under the same name later
+        is another file. The aliases stay, answering with nothing, until they
+        are pointed elsewhere or removed (`/vault-aliases/{alias}`).
+
         **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
-        (`202`, operation `vault_delete`). Audited as `vault_file_deleted`.
+        (`202`, operation `vault_delete`); the card names the aliases left empty.
+        Audited as `vault_file_deleted`.
 
         Registered on: **management** only.
       security:
@@ -5680,6 +5710,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/VaultDeleteResult' }
+        '400':
+          description: >
+            With approvals on, the request is refused before it waits when the
+            key is an alias (the change would not be what the card says).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >
+            `name_is_alias`: the key is an alias, not a file. An alias is removed
+            with `DELETE /api/v1/config-apis/{configApiId}/vault-aliases/{alias}`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/MissingApiKey' }
         '403': { $ref: '#/components/responses/InvalidApiKey' }
 
@@ -5696,6 +5740,11 @@ paths:
 
         **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
         (`202`, operation `vault_policy`). The approver is shown the change (for instance `token_mtls → public`). Audited as `vault_policy_changed`.
+
+        The same request sets the file's `label` and `description` (shown to
+        administrators only) and `panel_editable` (whether the dashboard may show and
+        edit the content). They are metadata: the version does not move. Opening a
+        file to the dashboard is named on the approval card.
 
         Registered on: **management** only.
       security:
@@ -5731,6 +5780,349 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '500':
           description: Unexpected server error.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault/{key}/content:
+    get:
+      tags: [vault-admin]
+      operationId: getScopedVaultFileContent
+      summary: Read a file's content as text, for the dashboard's editor
+      description: |
+        Only for a file an administrator opened to the dashboard (`panel_editable`),
+        only well-formed UTF-8, and only up to 256 KiB. Every other file can be
+        uploaded and replaced but is never read back. Each read is audited as
+        `vault_file_viewed`.
+
+        To save, upload with `PUT …/vault/{key}?ifVersion=<version>`: the same file
+        gets its next version. "Save as" is the same upload to a new key with
+        `ifVersion=0`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultKeyPath'
+      responses:
+        '200':
+          description: 'The content, sent with `Cache-Control: no-store`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string }
+                  version: { type: integer, description: The version to send back as `ifVersion`. }
+                  text: { type: string }
+                  access_policy: { type: string }
+                  encryption: { type: string }
+        '403':
+          description: '`not_editable`: the file is not open to the dashboard. (Also an invalid API key.)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: No file with this key in that scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: '`too_large_to_edit`: larger than the editor opens.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: '`not_text`: the content is not UTF-8 text.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault/{key}/versions:
+    get:
+      tags: [vault-admin]
+      operationId: listScopedVaultFileVersions
+      summary: List the stored versions of a file
+      description: |
+        The server keeps the last 20 versions of a file, within 32 MiB of stored
+        content per file; older ones are trimmed, and all of them are deleted with the
+        file. Newest first, without content.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultKeyPath'
+      responses:
+        '200':
+          description: The stored versions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    version: { type: integer }
+                    size: { type: integer }
+                    access_policy: { type: string }
+                    encryption: { type: string }
+                    sha256: { type: string, description: Of the plaintext; absent for versions from before the history was kept. }
+                    restored_from: { type: integer, description: The version whose content this one brought back. }
+                    created_at: { type: string }
+                    current: { type: boolean }
+        '404':
+          description: No file with this key in that scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault/{key}/versions/{version}/content:
+    get:
+      tags: [vault-admin]
+      operationId: getScopedVaultFileVersionContent
+      summary: Read an earlier version's content as text
+      description: |
+        The same rules as `GET …/vault/{key}/content`: only for a file that is
+        editable in the dashboard, UTF-8, up to 256 KiB; audited as
+        `vault_file_viewed`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultKeyPath'
+        - $ref: '#/components/parameters/VaultVersionPath'
+      responses:
+        '200':
+          description: 'The content, sent with `Cache-Control: no-store`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string }
+                  version: { type: integer }
+                  text: { type: string }
+        '403':
+          description: '`not_editable`: the file is not open to the dashboard. (Also an invalid API key.)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: No such file, or the version is not stored (`vault_version_not_found`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`version_unreadable`: kept encrypted and does not open with the current `VAULT_AT_REST_PASSWORD`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: '`too_large_to_edit`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: '`not_text`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault/{key}/versions/{version}/restore:
+    post:
+      tags: [vault-admin]
+      operationId: restoreScopedVaultFileVersion
+      summary: Go back to an earlier version
+      description: |
+        Writes the content of `{version}` as the file's **next** version: the version
+        never goes back (devices refuse a lower one), and devices take the content at
+        their next fetch. The file keeps the access policy, encryption and expiry it
+        has now. Works for any file, text or not, and never returns the content.
+
+        **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
+        (`202`, operation `vault_restore`). The approver is shown the size, SHA-256 and
+        date of the version that comes back; the card is stale when the file changed
+        since. Audited as `vault_file_restored`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultKeyPath'
+        - $ref: '#/components/parameters/VaultVersionPath'
+        - name: ifVersion
+          in: query
+          required: false
+          description: The file's version as the caller saw it; another one by now is refused with `409 version_conflict`.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '200':
+          description: Restored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string }
+                  version: { type: string, description: The new version, as a string. }
+                  restored_from: { type: string }
+        '400':
+          description: '`already_current`, `invalid_version` or `invalid_if_version`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: No such file, or the version is not stored (`vault_version_not_found`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`version_conflict` (with `currentVersion`) or `version_unreadable`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault-aliases:
+    get:
+      tags: [vault-admin]
+      operationId: listVaultAliases
+      summary: List the aliases of a Config API
+      description: |
+        An alias is a second name devices fetch a file under (`GET
+        /api/v1/vault/{alias}` on the Config API). The app asks for the alias; which
+        file answers is set here and can be changed without an app update. The access
+        policy, the encryption and the expiry are the file's. The alias has a version
+        of its own: it rises when the alias is pointed at another file and with every
+        new version of the file it answers with, and never goes back — also when the
+        alias is removed and made again. The signature a device verifies names the
+        alias and that version.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+      responses:
+        '200':
+          description: The aliases, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VaultAlias' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+
+  /api/v1/config-apis/{configApiId}/vault-aliases/{alias}:
+    put:
+      tags: [vault-admin]
+      operationId: putVaultAlias
+      summary: Make an alias, or point it at another file
+      description: |
+        Aliases and files share one namespace per Config API: an alias cannot take a
+        file's name, and a file cannot be uploaded under an alias's name. The target
+        must be a file (never another alias). Pointing an alias at the file it already
+        answers with changes nothing. Tokens are issued for an alias like for a file
+        (`POST …/vault/{alias}/tokens`); behind an alias a device's token for the file
+        itself is accepted too.
+
+        **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
+        (`202`, operation `vault_alias`). The approver is shown the file, its version,
+        access rule and encryption; the card is stale when the alias or the file
+        changed since. Audited as `vault_alias_set`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultAliasPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: { type: string, description: The key of the file the alias answers with., example: model-v4 }
+      responses:
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '200':
+          description: Set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alias: { type: string }
+                  target: { type: string }
+                  version: { type: integer }
+        '400':
+          description: '`invalid_alias`: the name or the target is not a vault key, or they are the same.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: '`vault_file_not_found`: there is no file with the target key.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`name_is_file`: a vault file has this name.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/MissingApiKey' }
+        '403': { $ref: '#/components/responses/InvalidApiKey' }
+    delete:
+      tags: [vault-admin]
+      operationId: deleteVaultAlias
+      summary: Remove an alias
+      description: |
+        Devices asking for the name get nothing from then on, and the tokens issued
+        for the alias are revoked. The file is not touched.
+
+        **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
+        (`202`, operation `vault_alias`). Audited as `vault_alias_deleted`.
+
+        Registered on: **management** only.
+      security:
+        - ApiKeyAuth: []
+      x-registered-on: management
+      parameters:
+        - $ref: '#/components/parameters/ConfigApiIdPath'
+        - $ref: '#/components/parameters/VaultAliasPath'
+      responses:
+        '202': { $ref: '#/components/responses/PendingApproval' }
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultDeleteResult' }
+        '404':
+          description: No alias with this name in that scope.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -7308,6 +7700,20 @@ components:
         `plain` on first upload.
       schema: { type: string, enum: [plain, at_rest, end_to_end, user_auth] }
 
+    VaultVersionPath:
+      name: version
+      in: path
+      required: true
+      description: A version of the file that is still stored.
+      schema: { type: integer, minimum: 1 }
+
+    VaultAliasPath:
+      name: alias
+      in: path
+      required: true
+      description: The alias name; the same shape as a vault file key.
+      schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+
     VaultExpiresAtQuery:
       name: expiresAt
       in: query
@@ -8478,6 +8884,22 @@ components:
         size: { type: string, description: Stored byte length., example: '10485' }
         access_policy: { type: string, enum: [public, api_key, token, token_mtls] }
         encryption: { type: string, enum: [plain, at_rest, end_to_end, user_auth] }
+        expires_at: { type: string, description: ISO instant, or empty when the file has no expiry. }
+        label: { type: string, description: A display name for administrators; empty when none. }
+        description: { type: string, description: A note for administrators; empty when none. }
+        panel_editable: { type: string, description: '`"true"` when the dashboard may show and edit the content.', example: 'false' }
+
+    VaultAlias:
+      type: object
+      properties:
+        alias: { type: string, example: current-model }
+        target: { type: string, description: The key of the file that answers., example: model-v4 }
+        version: { type: integer, description: The alias's own version; it only rises. }
+        updated_at: { type: string }
+        target_exists: { type: boolean, description: False when the file was deleted — devices get nothing under the alias. }
+        target_version: { type: integer }
+        access_policy: { type: string }
+        encryption: { type: string }
 
     VaultPutResult:
       type: object
@@ -8498,6 +8920,21 @@ components:
       type: object
       required: [access_policy, encryption]
       properties:
+        label:
+          type: string
+          nullable: true
+          maxLength: 80
+          description: Optional display name for administrators. Omitted keeps it; null or "" clears it.
+        description:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: Optional note for administrators (one line). Omitted keeps it; null or "" clears it.
+        panel_editable:
+          type: boolean
+          description: >
+            Optional. Whether the dashboard may show and edit the content as text
+            (`GET …/vault/{key}/content`). Omitted keeps the file's own setting.
         expires_at:
           type: string
           nullable: true

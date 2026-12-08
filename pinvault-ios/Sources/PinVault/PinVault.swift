@@ -69,6 +69,15 @@ public final class PinVault: @unchecked Sendable {
         var updateListener: OnUpdateListener?
         var fileUpdateListener: OnFileUpdateListener?
         var backgroundTaskRegistered = false
+        /// The start that is setting the library up right now; a start that
+        /// arrives meanwhile waits for its result instead of answering early.
+        var starting: StartFlight?
+    }
+
+    struct StartFlight {
+        let id: UUID
+        let config: PinVaultConfig
+        let task: Task<InitResult, Never>
     }
 
     struct E2EState {
@@ -316,27 +325,65 @@ public final class PinVault: @unchecked Sendable {
                 return .failed(reason: "Static pins are not valid: \(message)", exception: error)
             }
         }
-        // A second start from the security file keeps the running config and
-        // says whether it is the one the file asks for; code mode as before.
-        let running = state.withLock { s -> PinVaultConfig? in
-            let running = s.initialized ? s.config : nil
-            if running == nil || config.securityFileOrigin == nil { s.config = config }
-            return running
+        // One start sets the library up. A start that arrives while it runs
+        // waits for its result (it builds nothing, makes no key); one that
+        // arrives after it keeps the running config — a second config is not
+        // applied, in part or whole (Kotlin does the same).
+        enum Road {
+            case run(Task<InitResult, Never>)
+            case wait(Task<InitResult, Never>, running: PinVaultConfig)
+            case alreadyRunning(PinVaultConfig?)
         }
+        let road = state.withLock { s -> Road in
+            if let flight = s.starting { return .wait(flight.task, running: flight.config) }
+            if s.initialized { return .alreadyRunning(s.config) }
+            // Under the lock: the task's own clearing of the slot waits for it.
+            let id = UUID()
+            let task = Task { [self] in await startNow(config, customApi, id) }
+            s.starting = StartFlight(id: id, config: config, task: task)
+            return .run(task)
+        }
+        switch road {
+        case .run(let task):
+            return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        case .wait(let task, let running):
+            log.w("PinVault start already running — waiting for its result")
+            let result = await task.value
+            if case .failed = result { return result }
+            return secondStartResult(requested: config, running: running)
+        case .alreadyRunning(let running):
+            log.w("PinVault already initialized — skipping (the running config stays)")
+            return secondStartResult(requested: config, running: running)
+        }
+    }
+
+    /// The start that owns ``State/starting``: setup, then the first fetch.
+    private func startNow(_ config: PinVaultConfig, _ customApi: (any CertificateConfigApi)?, _ id: UUID) async -> InitResult {
+        let result: InitResult
         switch setupSafely(config, customApi) {
-        case .failed(let result):
-            return result
+        case .failed(let failed):
+            result = failed
         case .alreadyInitialized:
-            if let requested = config.securityFileOrigin,
-               !Self.sameSecurityFileStart(running: running?.securityFileOrigin, requested: requested) {
-                log.e(Self.anotherConfigurationRunning)
-                let error = PinVaultError.illegalState(Self.anotherConfigurationRunning)
-                return .failed(reason: Self.anotherConfigurationRunning, exception: error)
-            }
-            return .ready(version: primary?.clientProvider.getVersion() ?? 0)
+            result = secondStartResult(requested: config, running: self.config)
         case .done:
-            return await executeInitSafely()
+            result = await executeInitSafely(id)
         }
+        // Only its own slot: after a reset() the slot may hold the next start.
+        state.withLock { if $0.starting?.id == id { $0.starting = nil } }
+        return result
+    }
+
+    /// What a start answers while another configuration runs: Ready for code
+    /// mode (its config is not applied); from the security file only when the
+    /// running config came from the same file (``sameSecurityFileStart(running:requested:)``).
+    private func secondStartResult(requested config: PinVaultConfig, running: PinVaultConfig?) -> InitResult {
+        if let requested = config.securityFileOrigin,
+           !Self.sameSecurityFileStart(running: running?.securityFileOrigin, requested: requested) {
+            log.e(Self.anotherConfigurationRunning)
+            let error = PinVaultError.illegalState(Self.anotherConfigurationRunning)
+            return .failed(reason: Self.anotherConfigurationRunning, exception: error)
+        }
+        return .ready(version: primary?.clientProvider.getVersion() ?? 0)
     }
 
     private enum SetUp {
@@ -394,6 +441,7 @@ public final class PinVault: @unchecked Sendable {
                 caTrustHosts: config.caTrustHosts,
                 managedTrustRoots: config.managedTrustRoots,
                 resolvedHosts: config.resolvedHosts,
+                maxRetryCount: config.maxRetryCount,
                 collaborators: factory(block, self),
                 storeEnvironment: environment,
                 sleep: sleep
@@ -442,6 +490,9 @@ public final class PinVault: @unchecked Sendable {
         let storage = enrollmentStorage
         let attestation = AttestationCoordinator(
             config: config,
+            // A block its configuration refuses never attests: the config an
+            // attestation answer carries would reach its updater past the refusal.
+            isUsable: { byId[$0.id]?.configurationError == nil },
             api: { byId[$0.id]?.api },
             identityKey: { block in storage.identityKeys(block.clientCertLabel) },
             deviceId: { DeviceIdentity.deviceId() },
@@ -481,6 +532,9 @@ public final class PinVault: @unchecked Sendable {
 
         return state.withLock { state -> Bool in
             if state.initialized { return false }
+            // Written only by a setup that went through: a refused one leaves
+            // the config of the last start that did.
+            state.config = config
             state.clients = clients
             state.clientOrder = config.orderedConfigApis.map(\.id)
             state.primary = primary
@@ -493,17 +547,17 @@ public final class PinVault: @unchecked Sendable {
 
     /// ``executeInit()`` behind a safety net: an unexpected failure becomes
     /// ``InitResult/failed(reason:exception:)`` (pinning stays fail-closed).
-    private func executeInitSafely() async -> InitResult {
+    private func executeInitSafely(_ attempt: UUID) async -> InitResult {
         do {
-            return try await executeInit()
+            return try await executeInit(attempt)
         } catch {
             log.e("PinVault init failed unexpectedly", error)
-            state.withLock { $0.initialized = false }
+            startFailed(attempt)
             return .failed(reason: ErrorMessage.of(error) ?? String(describing: type(of: error)), exception: error)
         }
     }
 
-    private func executeInit() async throws -> InitResult {
+    private func executeInit(_ attempt: UUID) async throws -> InitResult {
         guard let config else { return .failed(reason: Self.notInitializedMessage) }
 
         // Static pin mode — no server contact.
@@ -554,8 +608,27 @@ public final class PinVault: @unchecked Sendable {
         guard let defaultResult = defaultId.flatMap({ results[$0] }) ?? clients.first.flatMap({ results[$0.block.id] }) else {
             return .failed(reason: "No Config APIs configured")
         }
-        if case .failed = defaultResult { state.withLock { $0.initialized = false } }
+        if case .failed = defaultResult { startFailed(attempt) }
         return defaultResult
+    }
+
+    /// A start that did not come up: the library is uninitialized again, the
+    /// sessions this attempt handed out stay fail-closed, as after ``reset()``
+    /// — their pin recovery fetches nothing — and its attestation loops stop
+    /// (Kotlin `initFailed`).
+    ///
+    /// A start that ``reset()`` let go of changes nothing: the clients and the
+    /// flag belong to the next start by then.
+    private func startFailed(_ attempt: UUID) {
+        let (clients, attestation) = state.withLock { state -> ([ConfigApiClient], AttestationCoordinator?) in
+            guard state.starting?.id == attempt else { return ([], nil) }
+            state.initialized = false
+            return (Array(state.clients.values), state.attestation)
+        }
+        clients.forEach { $0.retire() }
+        // The attestation loops of this attempt stop too: the next start makes
+        // its own, and these would keep attesting for a setup that is gone.
+        attestation?.stopAll()
     }
 
     /// True when `error` (or a cause of it) is the Keychain's "the device is
@@ -769,9 +842,15 @@ public final class PinVault: @unchecked Sendable {
         guard let primary else {
             return .failed(reason: Self.notInitializedMessage, exception: PinVaultError.illegalState(Self.notInitializedMessage))
         }
-        if let id = config?.defaultConfigApi?.id, let client = configApiClient(id) {
+        if let id = config?.defaultConfigApi?.id {
+            // Through the block, which refuses when its configuration does.
+            guard let client = configApiClient(id) else {
+                let message = "No Config API block '\(id)' is running"
+                return .failed(reason: message, exception: PinVaultError.illegalState(message))
+            }
             return await client.updateNow()
         }
+        // Static-pin mode only: the embedded pins, no server.
         return await primary.updater.updateNow()
     }
 
@@ -805,11 +884,10 @@ public final class PinVault: @unchecked Sendable {
     }
 
     /// Cancels the periodic update.
+    ///
+    /// Works also when PinVault is not started (after ``reset()`` or a failed
+    /// start): the schedule outlives both.
     public func cancelPeriodicUpdates() {
-        guard isInitialized else {
-            log.w(Self.notInitializedMessage)
-            return
-        }
         scheduler.cancel()
     }
 
@@ -1367,6 +1445,9 @@ public final class PinVault: @unchecked Sendable {
     /// Flips the started flag off; nil when not started.
     private func takeForReset() -> ([ConfigApiClient], Primary?)? {
         state.withLock { state -> ([ConfigApiClient], Primary?)? in
+            // A start still running is let go of: the next start sets up afresh
+            // instead of waiting for (and answering with) the result of this one.
+            state.starting = nil
             guard state.initialized else { return nil }
             state.initialized = false
             return (state.clientOrder.compactMap { state.clients[$0] }, state.primary)
@@ -1510,7 +1591,9 @@ public final class PinVault: @unchecked Sendable {
     }
 }
 
-extension PinVault: PeriodicWorkTarget {}
+extension PinVault: PeriodicWorkTarget {
+    var isStartedForWork: Bool { isInitialized }
+}
 
 // MARK: - E2E control hooks (PORTING.md §8)
 
