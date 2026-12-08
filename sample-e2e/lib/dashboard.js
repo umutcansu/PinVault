@@ -1179,10 +1179,11 @@ class Dashboard {
   async generateVaultToken(apiId, key, deviceId) {
     await this.openConfigApiTab(apiId, 'vault');
     await this.vaultFileRow(key).click();
-    await this.page.fill(`#tk-device-${key}`, deviceId);
+    // "+ Yeni Token" cihaz kimliğini soran pencereyi açar; ardından token'ı gösteren pencere gelir.
+    this.answerPrompt(deviceId);
     const before = this.dialogs.length;
     await this.page.locator(`[data-action="generateVaultToken"][data-arg1="${key}"]`).click();
-    await expect.poll(() => this.dialogs.length).toBeGreaterThan(before);
+    await expect.poll(() => this.dialogs.length).toBeGreaterThan(before + 1);
     // Tek seferlik değer, Kopyala düğmeli pencerenin kutusunda (pvShowSecret).
     return this.lastInputDialog.value.trim();
   }

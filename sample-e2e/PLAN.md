@@ -34,6 +34,7 @@ Kanıt sayfasında ayrı "Sıfırdan kurulum" bölümü. `tests/00-setup-*.spec.
 | K14 | Kurulum Sihirbazı "Sertifikalar" adımı: Config API sertifikası, mTLS (client CA, kurtarma kapısı), pinlenen host'lar, vault süreleri; her satır ilgili sayfaya götürür (K09) | web |
 | K15 | Kurulum Sihirbazı içindeki yönergeler: "Kurulum sırası" kartı, her eksik satırda "Nasıl yapılır" (adımlar, .env satırları, "Ayarlar kartında aç", "Doğrula"), Kod adımında "Sonraki adımlar" (mTLS'te kayıt token'ı); TR/EN (K10) | web |
 | K16 | Panelde XSS: cihaz raporu ve politika adı HTML'i girişte reddediyor; ret gerekçesindeki `<img onerror>` / `<svg onload>` / `<script>` Onaylar ve Denetim Kaydı sayfalarında metin, betik çalışmıyor (K11) | web |
+| K17 | Vault metin dosyası panelde düzenleme ve alias: içerik ancak "düzenlenebilir" işaretlenince açılır; Kaydet yeni sürüm yazar ve cihaz yenisini alır; araya giren kayıtta üzerine yazmaz; Farklı kaydet yeni adla ayrı dosya yapar; alias hep aynı adla çekilir, arkadaki dosya panelden değişir, alias sürümü geri gitmez; dosyası silinen alias bir şey vermez; Kayıtlı Sürümler'den eski sürüme dönülür, içerik yeni sürüm olarak yazılır (K13) | web + cihaz ucu |
 
 ## 3. Özellik envanteri ve kapsam matrisi
 
@@ -121,7 +122,7 @@ Durum: **var** = mevcut senaryo kanıtlıyor, **yeni** = yazılacak, **bulgu** =
 | İmzalama anahtarı: göster, yenile; `SIGNING_KEY_PASSWORD` ile diskte şifreli, otomatik göç | `/signing-key/*`, `ConfigSigningService` | A19, E1 | web; `signing-key.pem` başı `ENCv1:` paneli | yeni |
 | İstemci sertifikaları: üret (P12 indirme), yükle, listele, iptal (dinleyicileri yeniden başlatır) | `/client-certs/*` | B12, B5, B10 | web | var + yeni |
 | Kayıt token'ı: üret, listele, tek kullanım, `ENROLLMENT_TOKEN_TTL_SECONDS`; `ENROLLMENT_MODE` open/token | `/enrollment-tokens/*`, `/enroll`, `/enrollment-mode` | B12, B6, B4 | web + telefon | var + yeni |
-| Vault yönetimi: yükle (politika × şifreleme), listele, sil, politika değiştir, token üret/iptal, dağıtım ve istatistik, `vault-enabled` | `ScopedVaultAdminRoutes`, `AdminVaultRoutes` | K9, C13, C14, C9, C11 | web | var + yeni (politika değiştirme UI'ı yok: bulgu) |
+| Vault yönetimi: yükle (politika × şifreleme), listele, sil, politika değiştir, token üret/iptal, dağıtım ve istatistik, `vault-enabled`, metin düzenleme (Kaydet / Farklı kaydet), görünen ad, alias | `ScopedVaultAdminRoutes`, `AdminVaultRoutes` | K9, K17, C13, C14, C9, C11 | web | var + yeni (politika değiştirme UI'ı yok: bulgu) |
 | Vault at_rest (`VAULT_AT_REST_PASSWORD`), end_to_end (dosya anahtarı cihaz anahtarıyla şifrelenir), cihaz anahtarı yoksa 412, imza başlığı | `VaultRoutes` | C1, C15, C12 | sqlite blob, ağ trafiği | var + yeni |
 | `token_mtls` politikası | `VaultRoutes` | C3 | sunucu CN çıkaramıyor → hep 401 | bulgu |
 | Cihaz bazlı host izin listesi (ACL), varsayılan liste, `?hosts=` + `X-Device-Id` filtreleme | `AdminVaultRoutes`, `CertificateConfigRoute` | E12 | curl paneli; UI cihaz listesi bozuk | bulgu |
