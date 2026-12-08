@@ -64,13 +64,20 @@ internal class SignatureTrust(
         serverScope: String? = null
     ) : this(configApiId, builtInKeys, builtInThreshold, recoveryKeys, recoveryThreshold, serverScope, { store })
 
-    private val builtInKeys: List<String> = canonicalize(builtInKeys, "signing")
+    // Compiled-in keys, as [SpkiKeys] reads them. `usable` are the keys this
+    // library verifies with; `all` adds the well-formed keys of a kind it does
+    // not know (a later library may), which sign nothing here but are still
+    // part of what the build trusts: they stay in [anchorsFingerprint] and are
+    // compared when a key set names a recovery key.
+    private val builtIn: Anchors = anchors(builtInKeys, "signing")
+    private val builtInKeys: List<String> = builtIn.usable
     private val builtInThreshold = builtInThreshold.coerceAtLeast(1)
-    private val recoveryKeys: List<String> = canonicalize(recoveryKeys, "recovery").filter { key ->
-        (key !in this.builtInKeys).also { distinct ->
+    private val recoveryAll: List<String> = anchors(recoveryKeys, "recovery").all.filter { key ->
+        (key !in builtIn.all).also { distinct ->
             if (!distinct) Timber.e("Config API '%s': a recovery key is also a signing key — ignoring it as a recovery key", configApiId)
         }
     }
+    private val recoveryKeys: List<String> = recoveryAll.filter { SpkiKeys.read(it).keyClass.isSigningKey }
     private val recoveryThreshold = recoveryThreshold.coerceAtLeast(1)
 
     /**
@@ -78,14 +85,19 @@ internal class SignatureTrust(
      * signing keys and how many must sign, the recovery keys and their
      * threshold, in canonical form and order. It changes only with an app
      * update that rotates them; see `SSLCertificateUpdater.syncTrustAnchors`.
+     *
+     * Every compiled-in key that is a key at all is in it, whether or not
+     * this library verifies with its kind: a library that later learns a kind
+     * then computes the same value, and no update of the library alone resets
+     * what the device remembers.
      */
     fun anchorsFingerprint(): String {
         val text = buildString {
             append("pinvault-trust-anchors:v1\n")
             append("signing:").append(builtInThreshold).append('\n')
-            builtInKeys.sorted().forEach { append(it).append('\n') }
+            builtIn.all.sorted().forEach { append(it).append('\n') }
             append("recovery:").append(recoveryThreshold).append('\n')
-            recoveryKeys.sorted().forEach { append(it).append('\n') }
+            recoveryAll.sorted().forEach { append(it).append('\n') }
         }
         return java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
@@ -348,6 +360,19 @@ internal class SignatureTrust(
                     activeSet = store?.load(configApiId)?.let { stored ->
                         try {
                             check(stored)
+                        } catch (e: KeyListRefused) {
+                            // The recovery keys did sign this set, and an earlier
+                            // build of the library applied it; this one does not
+                            // take its key list. The set may have revoked a key,
+                            // so the compiled-in keys must not come back: nothing
+                            // verifies until a newer set is applied.
+                            Timber.e(
+                                "Config API '%s': the stored signing-key set v%d is signed by the recovery keys but " +
+                                    "this version of the library refuses its key list (%s). Nothing is verified for " +
+                                    "this Config API until a signing-key set with a higher version arrives.",
+                                configApiId, e.version, e.message
+                            )
+                            KeySet(e.version, emptyList(), builtInThreshold)
                         } catch (e: SecurityException) {
                             // Only possible when this build ships different
                             // recovery keys than the one that stored the set.
@@ -410,40 +435,82 @@ internal class SignatureTrust(
                 configApiId, parsed.version
             )
         }
-        val raw = parsed.keys.orEmpty().filterNotNull().filter { it.isNotBlank() }
+        val raw = parsed.keys.orEmpty().filterNotNull()
         if (raw.size > MAX_SET_KEYS) {
             throw SecurityException("Signing-key set rejected — more than $MAX_SET_KEYS keys.")
         }
-        val keys = raw.map { key ->
-            ConfigSignatureVerifier.canonicalKey(key)
-                ?: throw SecurityException("Signing-key set rejected — not an EC public key: ${key.take(16)}…")
-        }.distinct()
-        if (keys.isEmpty()) {
-            throw SecurityException("Signing-key set rejected — it lists no signing keys.")
+        // Every entry is read by one rule ([SpkiKeys]). A key that is no key
+        // refuses the set. A well-formed key of a kind this library does not
+        // know is skipped: it signs nothing here, and a library that knows the
+        // kind will use it.
+        val read = raw.map { key ->
+            SpkiKeys.read(key).also {
+                if (it.keyClass == KeyClass.MALFORMED) {
+                    throw KeyListRefused(parsed.version, "Signing-key set rejected — not a public key: ${key.take(16)}…")
+                }
+            }
         }
-        if (keys.any { it in recoveryKeys }) {
+        val all = read.mapNotNull { it.canonical }.distinct()
+        if (all.any { it in recoveryAll }) {
             throw SecurityException("Signing-key set rejected — a recovery key may not be a signing key.")
+        }
+        val keys = read.filter { it.keyClass.isSigningKey }.mapNotNull { it.canonical }.distinct()
+        if (keys.size < all.size) {
+            Timber.w(
+                "Config API '%s': signing-key set v%d lists %d key(s) of a kind this library does not verify with — skipped",
+                configApiId, parsed.version, all.size - keys.size
+            )
+        }
+        if (keys.isEmpty()) {
+            throw KeyListRefused(parsed.version, "Signing-key set rejected — it lists no signing key this library verifies with.")
         }
         // A set can raise the number of signatures a config needs, never lower
         // it below what the app itself demands.
         val required = maxOf(builtInThreshold, parsed.requiredSignatures ?: 1)
         if (required > keys.size) {
-            throw SecurityException(
-                "Signing-key set rejected — it requires $required signatures but lists only ${keys.size} key(s)."
+            throw KeyListRefused(
+                parsed.version,
+                "Signing-key set rejected — it requires $required signatures but lists only ${keys.size} key(s) " +
+                    "this library verifies with."
             )
         }
         return KeySet(parsed.version, keys, required)
     }
 
+    /**
+     * A set the recovery keys signed, with a readable payload, whose key list
+     * this library does not take: a key that is no key, no key it verifies
+     * with, or more signatures required than such keys. For a set that
+     * ARRIVES it is a refusal like any other. For the STORED set it is not
+     * "no set": see [currentSet].
+     */
+    private class KeyListRefused(val version: Int, message: String) : SecurityException(message)
+
+    /** Compiled-in keys in canonical form: those this library verifies with, and all that are keys at all. */
+    private class Anchors(val usable: List<String>, val all: List<String>)
+
+    private fun anchors(keys: List<String>, role: String): Anchors {
+        val read = keys.map { key ->
+            SpkiKeys.read(key).also {
+                when {
+                    it.keyClass == KeyClass.MALFORMED ->
+                        Timber.e("Config API '%s': ignoring a %s key that is not a public key (%s…)", configApiId, role, key.take(16))
+                    !it.keyClass.isSigningKey ->
+                        Timber.e(
+                            "Config API '%s': a %s key is of a kind this library does not verify with — it signs nothing here (%s…)",
+                            configApiId, role, key.take(16)
+                        )
+                }
+            }
+        }
+        return Anchors(
+            usable = read.filter { it.keyClass.isSigningKey }.mapNotNull { it.canonical }.distinct(),
+            all = read.mapNotNull { it.canonical }.distinct()
+        )
+    }
+
     private fun keyId(key: String): String =
         keyIds.getOrPut(key) { ConfigSignatureVerifier.keyIdOf(key) ?: "invalid-key" }
-
-    private fun canonicalize(keys: List<String>, role: String): List<String> =
-        keys.mapNotNull { key ->
-            ConfigSignatureVerifier.canonicalKey(key).also {
-                if (it == null) Timber.e("Config API '%s': ignoring a %s key that is not an EC public key (%s…)", configApiId, role, key.take(16))
-            }
-        }.distinct()
 
     /** Outcome of a signature check. */
     data class Verification(

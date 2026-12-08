@@ -221,6 +221,7 @@ internal class DefaultCertificateConfigApi(
                   else "$endpoint?version=$currentVersion"
 
         val requestBuilder = okhttp3.Request.Builder().url("${configUrl}$url").get()
+            .header(FEATURES_HEADER_NAME, KEY_KINDS_FEATURE)
         deviceId?.let { requestBuilder.header("X-Device-Id", it) }
         accessToken?.let { requestBuilder.header("X-Vault-Token", it) }
 
@@ -234,11 +235,18 @@ internal class DefaultCertificateConfigApi(
             val signaturesV2 = resp.header(VAULT_SIGNATURES_V2_HEADER)?.let(::parseSignaturesHeader)
 
             if (resp.code == 304) {
+                // "Not modified" may bring the file's signatures again: after
+                // a signing-key rotation they are by other keys than those the
+                // copy was stored with (VaultFileGuard.refreshSignatures).
                 return@withContext VaultFetchResponse(
                     content = ByteArray(0),
                     version = version,
                     encryption = encryption,
-                    notModified = true
+                    notModified = true,
+                    signature = signature,
+                    signatures = signatures,
+                    signatureV2 = signatureV2,
+                    signaturesV2 = signaturesV2
                 )
             }
 
@@ -644,6 +652,8 @@ internal class DefaultCertificateConfigApi(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val request = okhttp3.Request.Builder()
                 .url("${configUrl}$ATTEST_ENDPOINT")
+                // The verdict may carry a config envelope, and an envelope a signing-key set.
+                .header(FEATURES_HEADER_NAME, KEY_KINDS_FEATURE)
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build()
             bootstrapClient.newCall(request).execute().use { response ->
@@ -835,9 +845,16 @@ internal interface DynamicConfigService {
  * Sent with every signed-config request so a backend knows what this client
  * understands: `redelivery` — the same signed config may be served again
  * (signature caching); `multisig` — the `signatures` field; `keyset` —
- * signing-key sets. A backend must not rely on any of these without it.
+ * signing-key sets; `keykinds` — a signing key of a kind this client does
+ * not know is skipped in a signing-key set, not a reason to refuse the set
+ * (older clients refuse it, and the config response with it). A backend must
+ * not rely on any of these without it.
  */
-internal const val FEATURES_HEADER = "X-PinVault-Features: redelivery,multisig,keyset"
+internal const val FEATURES_HEADER = "X-PinVault-Features: redelivery,multisig,keyset,keykinds"
+
+/** The header's name, and the one feature sent on requests whose answer can carry a signing-key set or vault signatures but no config options: attestation, vault downloads. */
+internal const val FEATURES_HEADER_NAME = "X-PinVault-Features"
+internal const val KEY_KINDS_FEATURE = "keykinds"
 
 /**
  * Sent with P12 requests (enrollment, host client certificates): `p12password`

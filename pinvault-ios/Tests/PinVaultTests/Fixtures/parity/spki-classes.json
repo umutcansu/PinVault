@@ -1,0 +1,473 @@
+{
+  "about": [
+    "Public keys as text and the class every platform must give each one: ec-p256 / ec-p384 / ec-p521 = a signing",
+    "key; unknown = a well-formed key of a kind the library does not verify with (skipped in a signing-key set);",
+    "malformed = not a usable key (a set that holds one is refused). `canonical` is the one text form of the key",
+    "(Base64 of its DER bytes), null for a malformed one.",
+    "Text to bytes: UTF-8 bytes, split at CR and LF, SP and TAB stripped from the ends of each line, empty lines and",
+    "lines starting with five dashes dropped, the rest joined; Base64 with the alphabet A-Z a-z 0-9 + /, every other",
+    "byte except = skipped, padding optional.",
+    "Read by the server (SpkiClassesParityTest), the Android library (SpkiClassesParityTest on the JVM,",
+    "SignatureVectorsDeviceTest on a device) and the iOS library (SpkiClassesParityTests).",
+    "Frozen in released apps: `malformed` never gains or loses a key; a later library may only give a key that is",
+    "`unknown` here a class of its own. `fieldPrimes` are the primes the readers compare coordinates with.",
+    "Written by scripts/gen-spki-classes.mjs."
+  ],
+  "fieldPrimes": {
+    "ec-p256": "FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF",
+    "ec-p384": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFF",
+    "ec-p521": "01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+  },
+  "cases": [
+    {
+      "name": "P-256, named curve, uncompressed point",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "P-384, named curve, uncompressed point",
+      "text": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ",
+      "class": "ec-p384",
+      "canonical": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ"
+    },
+    {
+      "name": "P-521, named curve, uncompressed point",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBr8za0z+cJp3UPJSHp2wU6htKQZ6moNfcnNsKuU6soypDWsvwzt6JEGjups6amnk/+jxc9g1Vea0P6GLfzeVej9gByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6Q=",
+      "class": "ec-p521",
+      "canonical": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBr8za0z+cJp3UPJSHp2wU6htKQZ6moNfcnNsKuU6soypDWsvwzt6JEGjups6amnk/+jxc9g1Vea0P6GLfzeVej9gByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6Q="
+    },
+    {
+      "name": "P-256 rebuilt by hand (the same bytes a key generator writes)",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "RSA 2048",
+      "text": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmbrSBQA1iZTO604ptj8l7avSSo44sUJf6Wm/5LAVQqbbmTIx9hvKuaHGrX8YpPA6P641u/vsf4AEhEjjBAQXJdqljo8REIAUHzTdlxONPBxIijel+PfM9AvisrNn4h2zJktvBQb9jhYRfoFOiP+Gyg0T/mcerVv6OsmGJsGsPU16biHVqvvGNgYoUtH/26IaZ3FiqsfkydR99K7QdGTLWHKYdqJcqoS4Miz6DcXxy9FvKinFLMtM36/qyzlvZpKx5WxZ1yxNcYdFr7zr8O5bMFw8najFhLzqVmOnN5IYKDa7lhE7mVGdrdJ+XRMf+v5nXVnH82afjValKdGmpu6ZtwIDAQAB",
+      "class": "unknown",
+      "canonical": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmbrSBQA1iZTO604ptj8l7avSSo44sUJf6Wm/5LAVQqbbmTIx9hvKuaHGrX8YpPA6P641u/vsf4AEhEjjBAQXJdqljo8REIAUHzTdlxONPBxIijel+PfM9AvisrNn4h2zJktvBQb9jhYRfoFOiP+Gyg0T/mcerVv6OsmGJsGsPU16biHVqvvGNgYoUtH/26IaZ3FiqsfkydR99K7QdGTLWHKYdqJcqoS4Miz6DcXxy9FvKinFLMtM36/qyzlvZpKx5WxZ1yxNcYdFr7zr8O5bMFw8najFhLzqVmOnN5IYKDa7lhE7mVGdrdJ+XRMf+v5nXVnH82afjValKdGmpu6ZtwIDAQAB"
+    },
+    {
+      "name": "Ed25519",
+      "text": "MCowBQYDK2VwAyEANmGoOWKfAzfFBzOF5aAt0gxtKCQII8GyhwwUQs99Vls=",
+      "class": "unknown",
+      "canonical": "MCowBQYDK2VwAyEANmGoOWKfAzfFBzOF5aAt0gxtKCQII8GyhwwUQs99Vls="
+    },
+    {
+      "name": "X25519",
+      "text": "MCowBQYDK2VuAyEATzrG/5BnMACsFxaWGK8lVLY2t020INn50A+qjXDk8So=",
+      "class": "unknown",
+      "canonical": "MCowBQYDK2VuAyEATzrG/5BnMACsFxaWGK8lVLY2t020INn50A+qjXDk8So="
+    },
+    {
+      "name": "EC P-224 (another named curve)",
+      "text": "ME4wEAYHKoZIzj0CAQYFK4EEACEDOgAEI6n6BwohO4d2l25+iliuu2xQJmUGpyicOf5ukk8dl4vmDuJVdhzgBXpNpZpW1L5+QO68YHbjbR4=",
+      "class": "unknown",
+      "canonical": "ME4wEAYHKoZIzj0CAQYFK4EEACEDOgAEI6n6BwohO4d2l25+iliuu2xQJmUGpyicOf5ukk8dl4vmDuJVdhzgBXpNpZpW1L5+QO68YHbjbR4="
+    },
+    {
+      "name": "EC secp256k1 (another named curve)",
+      "text": "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEJQmuiBSVGJm2WTgYJ6Rkp2mTYcPWDU+42tWfDB3FvFmMyUVR694+yqEw9TLr72QEXc8Qj83z+7pMydgHrlWt7Q==",
+      "class": "unknown",
+      "canonical": "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEJQmuiBSVGJm2WTgYJ6Rkp2mTYcPWDU+42tWfDB3FvFmMyUVR694+yqEw9TLr72QEXc8Qj83z+7pMydgHrlWt7Q=="
+    },
+    {
+      "name": "an algorithm identifier nobody knows yet, no parameters, a large key",
+      "text": "MIIHsjALBglghkgBZQMEAxIDggehAGLrhqkfSQaEURXXcnjyvQrG1CdO9kaBPiYzgm102S6M0i3DX6zbmIsFWqc1Z2Trojt2AdBTD/f7TjFCRrLY7Pet490IOIx4W/NPqwRHKqYGku8RnPe2EgutmjqZe8Zv3955YPgDRVAPlJGXIC13s/ygO1Z4ZgYkDySg87kLAB+DQvWjU0L9S9dZhdMiRJAhoGxMCiHqPpjtt0Nt9OdT6slQdRG0nrP5/dPYHH5ZPZUnhoQ79D9Ykl9iPVmqz7rXXR+HBBwN43rk0ctfiQS9WOgggF/VwL5wfPO37rZD1tASzR9ogzFsxf2nrDQMrgS0KYrZxmeWurqe1PiGrL39DS/+bpIK7YayH5KNzHPN1KN7efqW6TqFv8UU/4wYwzxroN9ySjNm4CRhC2Gu8nks3hc17EypGYeyI5HkVNK3DbFERXR0l1gIykw8wLb9+b7ZMULxqCht3ZU6RW9WdDM5RSDJOxvYuZIRkzAnuyhZqkacubo574a8q+u6eY6hqpaTZo4KOOwwzjz/9ZdhRX2sdA8Y/UZNoyViMtHAZleiZlPbxr2PO62wO9TxjFeQFv0J9PKXt50lsS7tuiAQTva6gT5OHitqmgwTq/MmrDpoxS6Lo+3VFWR796yUWRUYaaO3nNJMduCRKBslGUAFkDW96lQ/rIw8zcBHxm8u9O2IqKcZxoauCS3xkkXLkbY1DOM7dt+11doP6t8H/TM36YFyoVBu2goB+HSIHnDFELFjUjGmyAa8Cwotj87bT8+XbJlgwZgS+RJJS32veSpJUWoao6WlQwl3/ebm49+bcJjE7/1uF2PpYA69Ki1J8ua3IKED2qro9tqxGa2JkhsGeTQw+ju/7hxBBsD1DqneV6de/bxX77R/Ph5yTGWSSBiNOxgIQa7NZYA3lzMDrt+m8MzTUdqNsBN2gezEeAWE9wwRb0Ty5/+zBv3CXP6yKbnxpQXuxYnAOj1KX9DdUk6P4YRlmiCQY64WT+2ao9Dz2iJuyaeziMLtIH1MiNMmqyPYIKoC7ZcW31q3nZwS48qWjL4NCvtjKs0VaTWu6Q4lJWIqJnilMx60br6Aa42WP1sqB5SMQ4fXAEM4s3ui55KXqlVZlKajtwnQAT8rkQlInca2mah3ezs2EY3qS4dxBMFEAvk6aHABl0yp90VXCseAm4ureyAKCItS6iGqce+Hy/X3/2l/qjIiy2GuZNzpAvHPG9QQ112wMKvgtSBJbXAbzXARcS84iPCTtUygUmUnEN6ncagYoC7WvqezkoX7Rx6NIJnxTRIUoyb9e0kgF9Jm5rHQAVsXt6AH7dCxmJT8J1c05nGoXZcaZe7S5MqLZykToJrIprofNQjNCkPbsx2f54aK110aSJ/TBKxWq95vwl2egm30P5EP0rmo4QvL9njWib/KEkm+4Kf/FXHELxs9EVpkMuwyN8xp2irfd5uEpyi1qKJKItGXphRkPhtbJ6pRx2vXtwZkTlGOBh0Yt/4vLRp8gFOeK+FhspokBr2qPmxSYdfM7MJUNwtAkmyiNQ3gjp1KX1ZcKr+gCaNAJoOr8i+beVtHelGD1bFtTmsHrLHgFUNNEeZFGf6DeKWv/UTwUy9xqsGR67qJtWfEiSKFVQ+2MFnbcCmt3lzDLmDNBUkbl1f9+cZtOz06KYIsVvvzBJaqe77lyJDnzHItZ9Bk1spPdjCkmbtmlA6wiEjWSDfRNLE9/rDbEx5zTTZzm5IYDSscjYxPUCVCAqesofaZnwVgBRgc/U/FhvYP/oP6r27gphwR+z2xzYZ4Elu41xpbLAHaE3zBd/WyLDISLQZ7Imny43JiCeRkz2I3m8q3d/NXpmu7/d+tM5dmy4h+yT5PYjeKMkk7zuEZjargDp5+1oLXDF0+U8GulHZjSiJAHsTOrPKlYtUSEqtDP46XPJ0F0aiFKRIOqQvCn5WsgXFWYvKqTZ7ntTAuo9+LzmpSgDUbNsfwVfkAnI6mp4ZIEDh4IpwwmzlGeA0RDF0BW/XL1dOB8NMy2CrQ/aDvb9+mMTUjJ+g8QV7XjSUOXdboeVXZ1gqQG4sBnykH+lpOCjqDCF/L4v5cpw8tDkfgaIml9QDs91jZ8UjMqTXZZC2ySj8ADlMgBdn4E65i9V7yPdlBh1e95NndYMVx/R9T53s4PDTePx8nk7jcz0jc5TfV6addpZslznUEWuTm74AjdCQbgq4grf0FD50VjiTLuYLnCucQgRHuq2eIgNe2VhB7tS+UsMsJZ8/QV6xfGUHVn3Wa0arQzuPrjQ9NVAKSGVNzclL1nz0M/i5lSO3psGYQR6TDmgw9f+o72P6Zu2JZRNJESPuv5yZcVw6IHFmZbACJfs9vHhxB9RIEVbEut4l9Pv7fqtEGnU9kZsaB39KafxlHsjMz1Wvz0+4c89NKRDOItD7OEBEkXvg8sUE4UkCopAnGlb3hD3Gh3NuAuLvHw1ZzQqSpObnTtpRnQb8a7G2STJ208qlVKmhbL26SBcmU3sdbhOBAEM88YYeNXn5CKgOQHyLBuVsRZMwq/gdgHUKvNu091sCQMU+IGSpmDspLsqvgcHPB6xTJ0aJGJtMdVZAvt2IwkC3hvMoahSF1V4Xm56GTiLLg",
+      "class": "unknown",
+      "canonical": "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"
+    },
+    {
+      "name": "an algorithm identifier nobody knows yet, with parameters",
+      "text": "MFYwEQYKKwYBBAGD4FsBATADAgEFA0EA6nq4/iZwtDGzTBN+2xvSirxlIDHlKw+W9fyTeRNkQ+k8/u84U666aJ9vMMTKiuHK/tjGecxhEFSvk667q5Cfpw==",
+      "class": "unknown",
+      "canonical": "MFYwEQYKKwYBBAGD4FsBATADAgEFA0EA6nq4/iZwtDGzTBN+2xvSirxlIDHlKw+W9fyTeRNkQ+k8/u84U666aJ9vMMTKiuHK/tjGecxhEFSvk667q5Cfpw=="
+    },
+    {
+      "name": "id-ecPublicKey written with a padded arc (other bytes, so another identifier)",
+      "text": "MFowFAYIKoZIzj0CgAEGCCqGSM49AwEHA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "unknown",
+      "canonical": "MFowFAYIKoZIzj0CgAEGCCqGSM49AwEHA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q="
+    },
+    {
+      "name": "an identifier with a very large arc (2.25.<uuid>)",
+      "text": "MDowFQYTaYLhzOmk0ZHmmbLkhtmzmazRKgMhADHCbbxgo+jDpvi2hD03Bi6DxrJ0jOAlynULY0C5kcI9",
+      "class": "unknown",
+      "canonical": "MDowFQYTaYLhzOmk0ZHmmbLkhtmzmazRKgMhADHCbbxgo+jDpvi2hD03Bi6DxrJ0jOAlynULY0C5kcI9"
+    },
+    {
+      "name": "EC P-256 with explicit curve parameters",
+      "text": "MIIBMzCB7AYHKoZIzj0CATCB4AIBATAsBgcqhkjOPQEBAiEA/////wAAAAEAAAAAAAAAAAAAAAD///////////////8wRAQg/////wAAAAEAAAAAAAAAAAAAAAD///////////////wEIFrGNdiqOpPns+u9VXaYhrxlHQawzFOw9jvOPD4n0mBLBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8AAAAA//////////+85vqtpxeehPO5ysL8YyVRAgEBA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "EC with no curve parameters",
+      "text": "ME8wCQYHKoZIzj0CAQNCAASpMFHGbVJMrZu7f8zXk9JwbbI1W/Q4PJKbGV0rFYSosznUvJbCCzVWoeLPUIp6LWn+hApcey7g8y8QWkav9VdU",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "EC with NULL parameters",
+      "text": "MFEwCwYHKoZIzj0CAQUAA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, compressed point",
+      "text": "MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgACqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-384, compressed point",
+      "text": "MEYwEAYHKoZIzj0CAQYFK4EEACIDMgACFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICp",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, hybrid point form (06)",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAGqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, hybrid point form (07)",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAHqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, point one byte short",
+      "text": "MFgwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQQAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VX",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, point one byte long",
+      "text": "MFowEwYHKoZIzj0CAQYIKoZIzj0DAQcDQwAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVAA=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, the point at infinity (00)",
+      "text": "MBkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDAgAA",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, a P-384 point under the P-256 curve name",
+      "text": "MHkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, point not on the curve",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVQ==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-384, point not on the curve",
+      "text": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnR",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-521, point not on the curve",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBr8za0z+cJp3UPJSHp2wU6htKQZ6moNfcnNsKuU6soypDWsvwzt6JEGjups6amnk/+jxc9g1Vea0P6GLfzeVej9gByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6U=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, X not below the field prime (all ones)",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE//////////////////////////////////////////851LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-384, X not below the field prime (all ones)",
+      "text": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE////////////////////////////////////////////////////////////////pkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-521, X not below the field prime (all ones)",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAT///////////////////////////////////////////////////////////////////////////////////////8ByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, Y not below the field prime (all ones)",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLP//////////////////////////////////////////w==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-256, X equal to the field prime",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/////wAAAAEAAAAAAAAAAAAAAAD///////////////851LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-384, X equal to the field prime",
+      "text": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE//////////////////////////////////////////7/////AAAAAAAAAAD/////pkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-521, X equal to the field prime",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQB//////////////////////////////////////////////////////////////////////////////////////8ByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "P-521, a real point with the field prime added to X",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQDr8za0z+cJp3UPJSHp2wU6htKQZ6moNfcnNsKuU6soypDWsvwzt6JEGjups6amnk/+jxc9g1Vea0P6GLfzeVej9cByLgoBdwjH62n+l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa+SsuzUn07+c2aN+qUYnVk6Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "no bytes at all",
+      "text": "",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "one byte after the key",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVAA=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "last byte missing",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VX",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "outer length in long form where the short form fits",
+      "text": "MIFZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "outer length in four length bytes",
+      "text": "MIQAAABZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "outer length of indefinite form",
+      "text": "MIAwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVAAA",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "outer tag is SET, not SEQUENCE",
+      "text": "MVkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "algorithm identifier length in long form where the short form fits",
+      "text": "MFowgRMGByqGSM49AgEGCCqGSM49AwEHA0IABKkwUcZtUkytm7t/zNeT0nBtsjVb9Dg8kpsZXSsVhKizOdS8lsILNVah4s9Qinotaf6EClx7LuDzLxBaRq/1V1Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "key length in two length bytes where one fits",
+      "text": "MIHaMAsGCWCGSAFlAwQDEgOCAMkAhDyJnu4rWokCI6aC6dquxfcgUtve48BATwreQwEFK04aDKtn4bczYsumvGETahRw6xVJM7JwEwWt6SnJh6Y7s32HUPE20RU+US0bnS+bMnPGdZXgHHTG0DKkFUfXN3sUfrrRSTryjWmDPUldCBNKS9wLA5UA9B6/QWq0XZwIrnhPUPMCQfyKpq9KIGrY6SW5Viyzh6EGpMp9suo7cYOJnaBF+qDHD0zFOQ+Al/7GRwnky2n9JOMYPU2KkeCeSeczq0B3YJ30XVo=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "algorithm identifier does not start with an object identifier",
+      "text": "MFIwDAUABggqhkjOPQMBBwNCAASpMFHGbVJMrZu7f8zXk9JwbbI1W/Q4PJKbGV0rFYSosznUvJbCCzVWoeLPUIp6LWn+hApcey7g8y8QWkav9VdU",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "object identifier of zero length",
+      "text": "MFIwDAYABggqhkjOPQMBBwNCAASpMFHGbVJMrZu7f8zXk9JwbbI1W/Q4PJKbGV0rFYSosznUvJbCCzVWoeLPUIp6LWn+hApcey7g8y8QWkav9VdU",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "two parameter elements",
+      "text": "MFswFQYHKoZIzj0CAQYIKoZIzj0DAQcFAANCAASpMFHGbVJMrZu7f8zXk9JwbbI1W/Q4PJKbGV0rFYSosznUvJbCCzVWoeLPUIp6LWn+hApcey7g8y8QWkav9VdU",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "parameters with a multi-byte tag",
+      "text": "MDMwDgYJYIZIAWUDBAMSHyAAAyEA0yytQLThqGSvD/1WsxEG2RhicJTCGGaX1ndXRJsFblc=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "bit string says one unused bit",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgEEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "bit string with no key bytes",
+      "text": "MBgwEwYHKoZIzj0CAQYIKoZIzj0DAQcDAQA=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "bit string in constructed form",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcjQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "an element after the bit string",
+      "text": "MFswEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVAUA",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "key is an OCTET STRING, not a BIT STRING",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcEQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "PEM, LF line ends",
+      "text": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0\nODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\n-----END PUBLIC KEY-----\n",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "PEM, CRLF line ends",
+      "text": "-----BEGIN PUBLIC KEY-----\r\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0\r\nODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\r\n-----END PUBLIC KEY-----\r\n",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "PEM, CR line ends",
+      "text": "-----BEGIN PUBLIC KEY-----\rMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0\rODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\r-----END PUBLIC KEY-----\r",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "PEM, lines indented with spaces and tabs, spaces at line ends",
+      "text": " \t-----BEGIN PUBLIC KEY----- \t\n \tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0 \t\n \tODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA== \t\n \t-----END PUBLIC KEY----- \t\n \t \t",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "one line with a line break at the end",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\n",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "padding left out",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "characters outside the alphabet are skipped (*, ., !, a no-break space, é, a form feed)",
+      "text": "MFkwEwYHKo*.! é\fZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "spaces inside a line",
+      "text": "MFkwEwYHKoZIzj0CAQYI  KoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "ec-p256",
+      "canonical": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=="
+    },
+    {
+      "name": "P-384, PEM",
+      "text": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8\nitvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6\ny4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ\n-----END PUBLIC KEY-----\n",
+      "class": "ec-p384",
+      "canonical": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQ"
+    },
+    {
+      "name": "empty text",
+      "text": "",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "only spaces and line breaks",
+      "text": " \n\t\r\n ",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "only PEM armour",
+      "text": "-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----\n",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "one \"=\" where two are needed",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "a data character after the padding",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==A",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "a third \"=\"",
+      "text": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA===",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "\"=\" at the start",
+      "text": "=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "one character left over",
+      "text": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEFvtVmahJVQNiKlGQD4P5eadsUwJqTki8itvCzJg2IRGR0Ag7zz7TAdwuttKuKICppkRWOGluqdi+v/JC6eWWuM0CRNWVGzL6y4ix4TO4rYDh8EzV+RqcfnaW25JnvKnQA",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "the URL-safe alphabet (- and _ are skipped, so other bytes come out)",
+      "text": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBr8za0z-cJp3UPJSHp2wU6htKQZ6moNfcnNsKuU6soypDWsvwzt6JEGjups6amnk_-jxc9g1Vea0P6GLfzeVej9gByLgoBdwjH62n-l2UvuNLYvmIyAeFzSvi1au794onCo0D9m55fWqSIo3a1ZuHHmHa-SsuzUn07-c2aN-qUYnVk6Q=",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "a form feed, not a line break, before the END line (the armour becomes data)",
+      "text": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\f-----END PUBLIC KEY-----",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "a no-break space before the BEGIN line (the armour becomes data)",
+      "text": " -----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==\n-----END PUBLIC KEY-----",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "a line of four dashes is not armour",
+      "text": "----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqTBRxm1STK2bu3/M15PScG2yNVv0ODySmxldKxWEqLM51LyWwgs1VqHiz1CKei1p/oQKXHsu4PMvEFpGr/VXVA==AAAA\n----",
+      "class": "malformed",
+      "canonical": null
+    },
+    {
+      "name": "text that is not Base64",
+      "text": "!!not-base64!!",
+      "class": "malformed",
+      "canonical": null
+    }
+  ]
+}

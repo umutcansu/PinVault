@@ -208,7 +208,16 @@ internal class VaultFileRouter(
                 // kept the old copy fresh (maxOfflineAge never ran out). It
                 // counts for the pending copy, which is checked when it is opened.
                 if (pendingVersion > currentVersion && askedVersion == pendingVersion) guard?.pendingStored(file)
-                else guard?.confirmed(file)
+                else {
+                    guard?.confirmed(file)
+                    // The answer may carry the file's signatures again. After the
+                    // signing key changed they are by keys the stored copy has no
+                    // signature of: without them the copy is deleted the moment
+                    // the old key stops being trusted.
+                    guard?.refreshSignatures(
+                        file, storage, storedVerifier(file), signatureEntries(response, client.block.serverScope)
+                    )
+                }
                 return VaultFileResult.AlreadyCurrent(file.key, knownVersion)
             }
 

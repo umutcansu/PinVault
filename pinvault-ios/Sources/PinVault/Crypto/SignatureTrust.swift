@@ -59,9 +59,16 @@ final class SignatureTrust: Sendable {
     }
 
     let configApiId: String
+    // Compiled-in keys, as `SpkiKeys` reads them. `builtInKeys` / `recoveryKeys`
+    // are the keys this library verifies with; the `…All` lists add the
+    // well-formed keys of a kind it does not know (a later library may), which
+    // sign nothing here but are still part of what the build trusts: they stay
+    // in the fingerprints and are compared when a key set names a recovery key.
     private let builtInKeys: [String]
+    private let builtInAll: [String]
     private let builtInThreshold: Int
     private let recoveryKeys: [String]
+    private let recoveryAll: [String]
     private let recoveryThreshold: Int
     /// The block's `serverScope`. A signing-key set whose payload names a
     /// `configApiId` is applied only when it names this one; a set that names
@@ -92,16 +99,20 @@ final class SignatureTrust: Sendable {
         self.storeProvider = storeProvider
         self.configured = builtInKeys.contains { !$0.isBlank }
         let log = PinVaultLog.tag("SignatureTrust")
-        let signing = Self.canonicalize(builtInKeys, role: "signing", configApiId: configApiId, log: log)
-        self.builtInKeys = signing
+        let signing = Self.anchors(builtInKeys, role: "signing", configApiId: configApiId, log: log)
+        self.builtInKeys = signing.usable
+        self.builtInAll = signing.all
         self.builtInThreshold = max(builtInThreshold, 1)
-        self.recoveryKeys = Self.canonicalize(recoveryKeys, role: "recovery", configApiId: configApiId, log: log).filter { key in
-            let distinct = !signing.contains(key)
+        let recovery = Self.anchors(recoveryKeys, role: "recovery", configApiId: configApiId, log: log)
+        let recoveryAll = recovery.all.filter { key in
+            let distinct = !signing.all.contains(key)
             if !distinct {
                 log.e("Config API '\(configApiId)': a recovery key is also a signing key — ignoring it as a recovery key")
             }
             return distinct
         }
+        self.recoveryAll = recoveryAll
+        self.recoveryKeys = recovery.usable.filter(recoveryAll.contains)
         self.recoveryThreshold = max(recoveryThreshold, 1)
     }
 
@@ -150,12 +161,17 @@ final class SignatureTrust: Sendable {
     /// signing keys and how many must sign, the recovery keys and their
     /// threshold, in canonical form and order. It changes only with an app
     /// update that rotates them; see `SSLCertificateUpdater.syncTrustAnchors`.
+    ///
+    /// Every compiled-in key that is a key at all is in it, whether or not
+    /// this library verifies with its kind: a library that later learns a kind
+    /// then computes the same value, and no update of the library alone resets
+    /// what the device remembers.
     func anchorsFingerprint() -> String {
         var text = "pinvault-trust-anchors:v1\n"
         text += "signing:\(builtInThreshold)\n"
-        for key in builtInKeys.sorted() { text += key + "\n" }
+        for key in builtInAll.sorted() { text += key + "\n" }
         text += "recovery:\(recoveryThreshold)\n"
-        for key in recoveryKeys.sorted() { text += key + "\n" }
+        for key in recoveryAll.sorted() { text += key + "\n" }
         return Hashing.sha256Hex(Data(text.utf8))
     }
 
@@ -180,7 +196,7 @@ final class SignatureTrust: Sendable {
     /// whether a stored signing-key set still verifies (the floor's epoch).
     func recoveryFingerprint() -> String {
         var text = "pinvault-recovery-anchors:v1\nrecovery:\(recoveryThreshold)\n"
-        for key in recoveryKeys.sorted() { text += key + "\n" }
+        for key in recoveryAll.sorted() { text += key + "\n" }
         return Hashing.sha256Hex(Data(text.utf8))
     }
 
@@ -228,7 +244,12 @@ final class SignatureTrust: Sendable {
                 "are configured — ignoring it and keeping the compiled-in keys")
             return false
         }
-        let candidate = try check(incoming)
+        let candidate: KeySet
+        do {
+            candidate = try check(incoming)
+        } catch let refused as KeyListRefused {
+            throw Self.rejected(refused.message)
+        }
         return try state.withLock { state -> Bool in
             let current = try loadedSet(&state)
             let currentVersion = current?.version ?? 0
@@ -351,6 +372,16 @@ final class SignatureTrust: Sendable {
             if let stored = try openedStore(&state)?.load(configApiId) {
                 do {
                     loaded = try check(stored)
+                } catch let refused as KeyListRefused {
+                    // The recovery keys did sign this set, and an earlier build
+                    // of the library applied it; this one does not take its key
+                    // list. The set may have revoked a key, so the compiled-in
+                    // keys must not come back: nothing verifies until a newer
+                    // set is applied.
+                    log.e("Config API '\(configApiId)': the stored signing-key set v\(refused.version) is signed by the recovery " +
+                        "keys but this version of the library refuses its key list (\(refused.message)). Nothing is verified " +
+                        "for this Config API until a signing-key set with a higher version arrives.")
+                    loaded = KeySet(version: refused.version, keys: [], requiredSignatures: builtInThreshold)
                 } catch {
                     // Only possible when this build ships different recovery
                     // keys than the one that stored the set.
@@ -430,31 +461,54 @@ final class SignatureTrust: Sendable {
             log.w("Config API '\(configApiId)': the signing-key set v\(parsed.version) names no Config API — any deployment that " +
                 "shares this app's recovery keys could have made it. Publish sets with configApiIds.")
         }
-        let raw = (parsed.keys ?? []).compactMap { $0 }.filter { !$0.isBlank }
+        let raw = (parsed.keys ?? []).compactMap { $0 }
         if raw.count > Self.maxSetKeys {
             throw Self.rejected("Signing-key set rejected — more than \(Self.maxSetKeys) keys.")
         }
-        let keys = try raw.map { key -> String in
-            guard let canonical = ConfigSignatureVerifier.canonicalKey(key) else {
-                throw Self.rejected("Signing-key set rejected — not an EC public key: \(key.kotlinTake(16))…")
+        // Every entry is read by one rule (`SpkiKeys`). A key that is no key
+        // refuses the set. A well-formed key of a kind this library does not
+        // know is skipped: it signs nothing here, and a library that knows the
+        // kind will use it.
+        let read = try raw.map { key -> SpkiKeys.Read in
+            let read = SpkiKeys.read(key)
+            if read.keyClass == .malformed {
+                throw KeyListRefused(version: parsed.version, message: "Signing-key set rejected — not a public key: \(key.kotlinTake(16))…")
             }
-            return canonical
-        }.distinctPreservingOrder()
-        if keys.isEmpty {
-            throw Self.rejected("Signing-key set rejected — it lists no signing keys.")
+            return read
         }
-        if keys.contains(where: recoveryKeys.contains) {
+        let all = read.compactMap(\.canonical).distinctPreservingOrder()
+        if all.contains(where: recoveryAll.contains) {
             throw Self.rejected("Signing-key set rejected — a recovery key may not be a signing key.")
+        }
+        let keys = read.filter(\.keyClass.isSigningKey).compactMap(\.canonical).distinctPreservingOrder()
+        if keys.count < all.count {
+            log.w("Config API '\(configApiId)': signing-key set v\(parsed.version) lists \(all.count - keys.count) key(s) of a kind " +
+                "this library does not verify with — skipped")
+        }
+        if keys.isEmpty {
+            throw KeyListRefused(version: parsed.version, message: "Signing-key set rejected — it lists no signing key this library verifies with.")
         }
         // A set can raise the number of signatures a config needs, never lower
         // it below what the app itself demands.
         let required = max(builtInThreshold, parsed.requiredSignatures ?? 1)
         if required > keys.count {
-            throw Self.rejected(
-                "Signing-key set rejected — it requires \(required) signatures but lists only \(keys.count) key(s)."
+            throw KeyListRefused(
+                version: parsed.version,
+                message: "Signing-key set rejected — it requires \(required) signatures but lists only \(keys.count) key(s) " +
+                    "this library verifies with."
             )
         }
         return KeySet(version: parsed.version, keys: keys, requiredSignatures: required)
+    }
+
+    /// A set the recovery keys signed, with a readable payload, whose key list
+    /// this library does not take: a key that is no key, no key it verifies
+    /// with, or more signatures required than such keys. For a set that
+    /// ARRIVES it is a refusal like any other. For the STORED set it is not
+    /// "no set": see `loadedSet`.
+    private struct KeyListRefused: Error {
+        let version: Int
+        let message: String
     }
 
     private static func rejected(_ message: String) -> PinVaultError {
@@ -468,14 +522,22 @@ final class SignatureTrust: Sendable {
         return id
     }
 
-    private static func canonicalize(_ keys: [String], role: String, configApiId: String, log: PinVaultLog.Tag) -> [String] {
-        keys.compactMap { key -> String? in
-            let canonical = ConfigSignatureVerifier.canonicalKey(key)
-            if canonical == nil {
-                log.e("Config API '\(configApiId)': ignoring a \(role) key that is not an EC public key (\(key.kotlinTake(16))…)")
+    /// Compiled-in keys in canonical form: those this library verifies with, and all that are keys at all.
+    private static func anchors(_ keys: [String], role: String, configApiId: String, log: PinVaultLog.Tag) -> (usable: [String], all: [String]) {
+        let read = keys.map { key -> SpkiKeys.Read in
+            let read = SpkiKeys.read(key)
+            if read.keyClass == .malformed {
+                log.e("Config API '\(configApiId)': ignoring a \(role) key that is not a public key (\(key.kotlinTake(16))…)")
+            } else if !read.keyClass.isSigningKey {
+                log.e("Config API '\(configApiId)': a \(role) key is of a kind this library does not verify with — " +
+                    "it signs nothing here (\(key.kotlinTake(16))…)")
             }
-            return canonical
-        }.distinctPreservingOrder()
+            return read
+        }
+        return (
+            usable: read.filter(\.keyClass.isSigningKey).compactMap(\.canonical).distinctPreservingOrder(),
+            all: read.compactMap(\.canonical).distinctPreservingOrder()
+        )
     }
 }
 

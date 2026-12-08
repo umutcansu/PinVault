@@ -2,6 +2,7 @@ package io.github.umutcansu.pinvault.internal
 
 import io.github.umutcansu.pinvault.model.SignatureEntry
 import io.github.umutcansu.pinvault.model.StoreUnreadableException
+import io.github.umutcansu.pinvault.model.UserAuth
 import io.github.umutcansu.pinvault.model.VaultFileConfig
 import io.github.umutcansu.pinvault.model.VaultFileEncryption
 import io.github.umutcansu.pinvault.model.VaultFileStatus
@@ -191,6 +192,51 @@ internal class VaultFileGuard(
      */
     private fun recordConfirmation(file: VaultFileConfig) {
         meta.setConfirmedAt(file.key, now(file.configApiId))
+    }
+
+    /**
+     * The server answered "not modified" and sent the file's signatures again
+     * ([offered]): after a signing-key rotation they are by keys the copy on
+     * record has no signature of. They are taken only when they verify, by
+     * the keys trusted now and at the full threshold, over what is stored
+     * HERE — the copy's own bytes and the version its recorded signatures
+     * name; nothing from the answer goes into what is checked. The recorded
+     * entries stay behind them (16 in all), so one answer with fewer
+     * signatures never removes one a later rotation needs.
+     *
+     * Anything else changes nothing: no signature offered, the same ones as on
+     * record, a copy that is only readable after the user unlocked it or that
+     * carries its own signatures, a store that cannot be read, signatures that
+     * do not verify. Nothing is deleted here and no problem is recorded.
+     */
+    fun refreshSignatures(
+        file: VaultFileConfig,
+        storage: VaultStorageProvider,
+        verifier: StoredVerifier?,
+        offered: List<SignatureEntry>
+    ) = quietly(file.key) {
+        if (verifier == null || offered.isEmpty()) return@quietly
+        if (carriesOwnSignatures(file) || file.userAuth != UserAuth.NONE) return@quietly
+        if (verifier.unavailable() != null) return@quietly
+        val recorded = meta.signatures(file.key) ?: return@quietly
+        if (recorded.scheme != verifier.scheme) return@quietly
+        val fresh = offered.take(MAX_RECORDED_SIGNATURES)
+        val known = recorded.entries.map { it.signature }.toSet()
+        if (fresh.all { it.signature in known }) return@quietly
+        val bytes = try {
+            storage.load(file.key)
+        } catch (_: Exception) {
+            null
+        } ?: return@quietly
+        val problem = verifier.verify(bytes, recorded.version, fresh)
+        if (problem != null) {
+            Timber.w("Vault file '%s': the signatures sent with \"not modified\" do not verify for the stored copy — keeping the ones on record (%s)", file.key, problem)
+            return@quietly
+        }
+        val offeredSignatures = fresh.map { it.signature }.toSet()
+        val merged = (fresh + recorded.entries.filter { it.signature !in offeredSignatures }).take(MAX_RECORDED_SIGNATURES)
+        meta.saveSignatures(file.key, StoredSignatures(recorded.version, recorded.scheme, merged))
+        Timber.i("Vault file '%s': %d signature(s) on record after \"not modified\"", file.key, merged.size)
     }
 
     /**
@@ -453,5 +499,8 @@ internal class VaultFileGuard(
     companion object {
         /** Suffix of the pending slot's record; the same one [UserAuthVaultStorage] uses for the copy. */
         private const val PENDING_SUFFIX = ".pending"
+
+        /** Signature entries kept on record per file: as many as are looked at when one is checked. */
+        private const val MAX_RECORDED_SIGNATURES = 16
     }
 }

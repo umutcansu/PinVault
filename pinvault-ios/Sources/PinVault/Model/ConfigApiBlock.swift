@@ -191,6 +191,19 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
             return "Config API '\(id)': signaturePublicKey is missing — without it no config is verified, so whoever " +
                 "answers for the Config API decides the pins. Call allowUnsigned() to accept that (tests, demos)."
         }
+        // Keys the library cannot verify with are left out of the count: a
+        // block that asks for more signatures than it has usable keys would
+        // start and then refuse every config.
+        let signingKeys = effectiveSignatureKeys().filter { !$0.isBlank }
+        if !signingKeys.isEmpty {
+            let usable = Set(signingKeys.compactMap(ConfigSignatureVerifier.canonicalKey)).count
+            if usable < max(requiredSignatures, 1) {
+                return "Config API '\(id)': requiredSignatures(\(requiredSignatures)) needs that many different signing keys this " +
+                    "library can verify with, and \(usable) of the \(signingKeys.count) configured are. A signing key is an EC " +
+                    "public key on P-256, P-384 or P-521 (X.509 SubjectPublicKeyInfo, Base64; the curve named, the point " +
+                    "uncompressed)."
+            }
+        }
         return clientCertLabelError()
     }
 
@@ -247,11 +260,7 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
     /// Strips PEM armour and whitespace so a key pasted as PEM, or with a
     /// trailing newline, is one key and not two.
     static func normalizeKeyText(_ key: String) -> String {
-        key.components(separatedBy: CharacterSet.newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("-----") }
-            .joined()
-            .filter { !$0.isWhitespace }
+        SpkiKeys.textBody(key)
     }
 
     // MARK: Builder

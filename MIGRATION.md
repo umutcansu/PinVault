@@ -4,6 +4,65 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.16.0 to the next release (unreleased)
+
+**A signing or recovery key that is not in the standard form stops being a
+key.** One rule now reads public keys on the server and in both libraries
+(`CRYPTO_INVENTORY.md`, "What a key is"): an EC key on P-256, P-384 or P-521,
+the curve given by name, the point uncompressed. Until 2.16.0 each platform
+asked its own provider, and they did not agree: Android (depending on its
+version) and the server also took a compressed point, a curve written as
+explicit parameters, P-224 or secp256k1; iOS never did. A key that
+`openssl ecparam -name prime256v1 -genkey`, `generate-signing-key.sh` or
+`signing-keys.sh` produced is in the standard form and nothing changes for
+it.
+
+If your app does compile in a key in another form:
+
+- That key signs nothing any more. A block that requires more signatures than
+  it has usable signing keys fails at start (Android `InitResult.Failed`, iOS
+  start error, React Native / Flutter `start` rejected) with a message that
+  says how many of the configured keys are usable.
+- Replace the text with the standard encoding of the same key
+  (`openssl ec -pubin -in key.pem -conv_form uncompressed -param_enc named_curve -pubout`)
+  in the same app release. The trust anchors' fingerprint is then what it
+  was; otherwise it changes once and the device's version floors start over.
+- A stored signing-key set that lists such a key is refused by the new
+  library, and nothing is verified for that Config API until a set with a
+  higher version arrives. Publish that set, with every key in the standard
+  form, **before** the app update reaches devices.
+
+**A signing-key set with an empty entry is refused** (it used to be dropped).
+The server refuses to store one.
+
+**Server (`demo-server`).**
+
+- `CONFIG_SIGNERS` keys, `SIGNER_PUBLIC_KEY`, `RECOVERY_PUBLIC_KEYS` and the
+  keys of an uploaded signing-key set are read by the same rule. The server
+  does not start with a signer or recovery key the devices would not read,
+  and names it.
+- If a signing-key set published earlier lists a key in a non-standard form,
+  the server logs an error at start; publish the next version with the keys
+  in the standard form.
+- A P-384 key file (`data/signing-key.pem`, two Base64 lines: PKCS#8 and
+  X.509) is signed with as it is. The server still generates P-256 keys only.
+- A "not modified" (`304`) answer for a vault file now carries the file's
+  signatures when the client sends `X-PinVault-Features: keykinds` and holds
+  the current version.
+
+**Rotating a signing key no longer deletes stored vault files,** for apps on
+this library and a server of this version: keep the old and the new key
+trusted together for at least one sync interval (steps 2–4 of "Planned
+signing-key rotation"), so every device hears "not modified" once with the new
+signature before the old key is retired. Files locked behind the screen lock
+(`userAuth`, `encryption(USER_AUTH)`) are still fetched again after a
+rotation.
+
+**Custom backends.** Requests for a signed config, an attestation and a vault
+file carry the feature `keykinds` in `X-PinVault-Features`: the client skips
+a signing key of a kind it does not know in a signing-key set instead of
+refusing the set. Nothing has to be done with it today.
+
 ## Upgrading from 2.14.0 to 2.15.0
 
 **An app whose Config API block uses an unusual client certificate label may

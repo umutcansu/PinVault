@@ -136,6 +136,9 @@ internal class UserAuthVaultStorage(
         val keyId = sealedFor ?: UserAuthKeys.keyId(keys.publicKey())
         require(keyId.size == UserAuthKeys.KEY_ID_BYTES) { "key id must be ${UserAuthKeys.KEY_ID_BYTES} bytes" }
         val sigs = encodeSignatures(signatures)
+        // Their length is written in two bytes: a longer text would be stored
+        // with a length that has wrapped around, and the copy could never be read.
+        require(sigs.size <= MAX_SIGNATURES_BYTES) { "too many signatures" }
         val blob = ByteBuffer.allocate(HEADER + UserAuthKeys.KEY_ID_BYTES + 2 + sigs.size + envelope.size)
             .put(MAGIC)
             .put(SERVER)
@@ -702,6 +705,8 @@ internal class UserAuthVaultStorage(
         /** The pending slot's name in the inner store: `<key>.pending`. */
         internal const val PENDING_SUFFIX = ".pending"
         private val HEADER = MAGIC.size + 1
+        /** What the two-byte length before a server copy's signatures can say. */
+        private const val MAX_SIGNATURES_BYTES = 0xFFFF
         private const val AES_GCM = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128

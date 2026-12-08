@@ -2,6 +2,60 @@
 
 ## Unreleased — revoking an identity cuts off the device its enrollment proved; warnings for P-256 CA pins
 
+- **One rule for what a signing key is, on the server and in both
+  libraries.** Until now each platform asked its own provider what a public
+  key is, and they disagreed (a compressed point, a curve written as explicit
+  parameters, P-224, secp256k1: taken by some Android versions and the
+  server, never by iOS). `SpkiKeys` now decides from the bytes: an EC key on
+  P-256, P-384 or P-521, strict DER, the curve named, the point uncompressed
+  and on the curve; everything else is either a well-formed key of another
+  kind or no key at all (`parity/spki-classes.json`, 75 shared cases; text to
+  bytes is spelled out too, since the three Base64 readers differed).
+  **Libraries:** signatures are verified with SHA-256 or the curve's own
+  digest (SHA-384 for P-384, SHA-512 for P-521), so a P-384 key held where
+  only SHA-384 can be asked for works; a key of an unknown kind in a
+  signing-key set is skipped instead of refusing the set and the config
+  response with it (announced as `keykinds` in `X-PinVault-Features`, sent
+  with config, attestation and vault requests); a block that requires more
+  signatures than it has usable signing keys fails at start instead of
+  refusing every config later; the trust anchors' fingerprint lists every
+  compiled-in key that is a key, so a library that later learns a kind
+  computes the same value; a stored key set whose key list the library
+  refuses no longer falls back to the compiled-in keys (nothing verifies
+  until a newer set arrives). **Server:** signers, recovery keys and uploaded
+  key sets are read by the same rule (a key the devices would not read stops
+  the server at start, or the upload), a P-384 key file is signed with as it
+  is, and a set published earlier with a non-standard key is reported at
+  start. Keys in the standard form are not affected; see MIGRATION for the
+  rest. Android: a `user_auth` copy whose signatures do not fit the record's
+  two-byte length is refused instead of stored with a wrapped length.
+- **A signing-key rotation no longer deletes stored vault files.** A stored
+  copy is checked on every read with the keys trusted now, and carried only
+  the signatures it was downloaded with, so retiring the old key deleted
+  every copy. The server now sends a file's signatures again with a "not
+  modified" answer (to a client that sends `keykinds` and holds the current
+  version; from the signature cache, or signed once from the file), and the
+  libraries keep them next to the ones on record when they verify for the
+  stored copy by the keys trusted now — checked against the copy's own bytes
+  and the version on record, never against anything in the answer. Copies
+  locked behind the screen lock are not refreshed. Runbook: SECURE_OPERATIONS
+  "Planned signing-key rotation".
+- **A cryptographic inventory, kept true by tests.** `CRYPTO_INVENTORY.md`
+  lists every public-key algorithm PinVault depends on (signing and recovery
+  keys, the server's certificates and CAs, device keys, vault key wrapping,
+  tokens, TLS), where each is fixed and what changing it takes. A class test
+  on the server and in both libraries (`CryptoInventoryTest`,
+  `CryptoInventoryTests`) fails when the code names an algorithm, key type or
+  key size that is not on its list. Shared signature vectors
+  (`parity/signature-vectors.json`, made by OpenSSL and the JDK; regenerate
+  with `scripts/gen-signature-vectors.mjs`) hold the server, the Android
+  library (JVM and device) and the iOS library to the same answers, and
+  record what each platform does with keys that are not a named-curve P-256
+  / P-384 / P-521 key: the platforms do not agree there, and Android versions
+  do not agree with each other, so use a named curve with an uncompressed
+  point. No behaviour changed. Checked on devices: a server signing with a
+  P-384 key is accepted by the released libraries as they are (config,
+  config update, vault file; Android 7 and 9, iOS simulator; E2E U02).
 - **Server: pins read from a URL warn when Chrome's P-256 decision will break
   them.** Chrome stops trusting certification authority keys that use ECDSA
   P-256 on 15 March 2027, so sites that serve browsers will move to another

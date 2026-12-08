@@ -1,0 +1,286 @@
+{
+  "about": [
+    "Signature vectors for config, key-set and vault signatures: ECDSA over the UTF-8 bytes of `message`, DER.",
+    "Read by the server (SignatureVectorsParityTest), the Android library (SignatureVectorsParityTest on the JVM,",
+    "SignatureVectorsDeviceTest on a device) and the iOS library (SignatureVectorsParityTests).",
+    "`signatures[].verifies` is what the libraries must answer: SHA-256 on every curve, and the curve's own digest",
+    "(SHA-384 for P-384, SHA-512 for P-521). `serverVerifies`, where present, is the server's answer when it",
+    "differs: the server signs and checks with SHA-256 only.",
+    "`keys[].signingKey` says whether a key is one the platforms verify with (spki-classes.json has the rule). A key",
+    "that is not must be refused as a signing key everywhere, and its `signature` must not verify under it.",
+    "Written by scripts/gen-signature-vectors.mjs."
+  ],
+  "message": "pinvault-signature-vectors:v1:{\"pins\":[{\"hostname\":\"api.example.com\",\"version\":3}]}",
+  "keys": [
+    {
+      "id": "p256",
+      "kind": "EC P-256",
+      "signingKey": true,
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+21wRGSRazSStwXgCavATlyiPmyOC/Ghx7s7nkr9/225LiTg2cE0PoVh8/z5IevoiEH/OtaPcqVNE5S5dOYfRA=="
+    },
+    {
+      "id": "p384",
+      "kind": "EC P-384",
+      "signingKey": true,
+      "spki": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEuBCaRyYBJXkU7tF1DKfpMdcsJDbh8/vb78PpSJn5TLJQHSK4Jci5kzbxoXsGOOvUcmPi5bR6UxozWcPFauCzEQeZTJJb9ih8VxEk4cavtYeIJYaPP6SpSyHDOAGDDcS4"
+    },
+    {
+      "id": "p521",
+      "kind": "EC P-521",
+      "signingKey": true,
+      "spki": "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQB5CePe3YISowTa1eEjRD90FwL2sDBDCB3Gf6UTPc97QqfPXiXUKTMyueQfhjme9ZYN+OPYsuORf/q0BpPQNGSV7EAIRFWKMw0p0HrXmcFTBbwqjjGgOw0bt1pRV0kaSI3uHUnFHGbi1Z93XgxsCUblxh7lv+i13/aF9EeOIhFUPLN/6Y="
+    },
+    {
+      "id": "p384-other",
+      "kind": "EC P-384 (another key)",
+      "signingKey": true,
+      "spki": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE1l/Gw42azkcyzKr8Nm/TO3IxoN1m3CHYES6Mjn+rsVxF6qRjseOhhP2k50vIWalCVgG5S/AZjYMuOxsvVOVTtMGeeBjRm2blyyNp6WSfAwFGiDr2oO4KMyZ/98l1Jm5x"
+    },
+    {
+      "id": "p224",
+      "kind": "EC P-224",
+      "signingKey": false,
+      "spki": "ME4wEAYHKoZIzj0CAQYFK4EEACEDOgAELVDLJ2kKVrlQ6/ot3A6hdsVy+6iGSGUsV4IA7ucTA9MhtgWHPsX3ypqg2gLKk2dNWHNzB7aLerw=",
+      "signature": "MD0CHQDHVpTO4J26km0kpeHLJEKZVLpz3LDt5AV+tiVMAhw+TW/DQLyQprsscVti73cYmbO7b/bdz8Py9NH6"
+    },
+    {
+      "id": "secp256k1",
+      "kind": "EC secp256k1",
+      "signingKey": false,
+      "spki": "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEv/EuvWaSRVPDO5M4htNCNdMhEosEtUztCP/kTUwGR3iLrla6QvtH2wvqPJO//6qPE3DKXc1N4qCPEIIPVNEmMg==",
+      "signature": "MEQCIBGZHuNHho4sh1MViO791+g+RUvUZcI0WBNDwj6NWhmgAiAW4DzYFwHBKiGUhBgrDiBQp1thjPS+O3L90WlJUickxg=="
+    },
+    {
+      "id": "p256-compressed",
+      "kind": "EC P-256, compressed point",
+      "signingKey": false,
+      "spki": "MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADexWNdoRmfGLa4psvcVxLfD8We8yDgelrUYbbL4Mh3NE=",
+      "signature": "MEUCIQCVQvMd9xvRHTa3S8cVZtAGKx37oN1NcuHnA5vqyKnuKAIgRbVKoNJ0vOFTHPqT+4JCRNoBFfPQLTLBuZXbIyIfMng="
+    },
+    {
+      "id": "p256-explicit",
+      "kind": "EC P-256, explicit curve parameters",
+      "signingKey": false,
+      "spki": "MIIBSzCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP////8AAAABAAAAAAAAAAAAAAAA////////////////MFsEIP////8AAAABAAAAAAAAAAAAAAAA///////////////8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw+J9JgSwMVAMSdNgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8AAAAA//////////+85vqtpxeehPO5ysL8YyVRAgEBA0IABHsVjXaEZnxi2uKbL3FcS3w/FnvMg4Hpa1GG2y+DIdzRTzInQlt2s8KvvFl0voyLmkLoWyt9hpcI3AhhdG1f9jU=",
+      "signature": "MEUCIByv/0fjUxWZZL7nogFgtwLWR9Odp5oJF74aHMl5MQNyAiEA3FuDI20gGqtR2f1QAMiNmzyIatZk98UgfDyFK2pbtKI="
+    },
+    {
+      "id": "rsa-2048",
+      "kind": "RSA 2048",
+      "signingKey": false,
+      "spki": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuNNnEA1LsVKuPLbiHJzYAVlronfa6sb/VSFKZPivodbbDdgGevAtNPwlEScYCpT2prPb3jlt9raV7T0lvVE+zQbPOvZD7ij487T3/Bmn/fhEJZ/NTNqhkFNTaV1T0cvExH8BFXJqyx29JCLmKVNXpDeKuDC3/DiX+pvzh6IqbKjoUEo5xZ7Nh6dNew/AKSZ5NlGRjFd8R8PwAgud0rF7Wa4M8zf4136orpzrqTHvMRQsPEDZmSxxcPCyT7NhYdgRODT4TTjnbGx7zLgOIDrkG0OJMvhKYeMKVaW7ztWc7sX+hjBLHA1WIFwnfr5I4fL6QYAa3WKTVCZKAatCuHPoGQIDAQAB",
+      "signature": null
+    },
+    {
+      "id": "ed25519",
+      "kind": "Ed25519",
+      "signingKey": false,
+      "spki": "MCowBQYDK2VwAyEAzGfJjKWBk08ZrU3/OgQV8TZ6hDFkykm21pgFxsqQiYY=",
+      "signature": null
+    }
+  ],
+  "signatures": [
+    {
+      "name": "p256: SHA-256, DER, OpenSSL",
+      "key": "p256",
+      "signature": "MEYCIQDinP+X0hLAAaXJbkBkX0lv9tCm20AkmkjoW65ooj5drQIhAJfs5lwWpEUNkqeh8gzb8g7NxjY1wiGFkExI/m09t4cN",
+      "verifies": true
+    },
+    {
+      "name": "p256: SHA-256, DER, JDK",
+      "key": "p256",
+      "signature": "MEUCIQD0o8bKV31sX9Q+zrfmOp8+qoOGQ8Wv9loXQ42dMoZx2QIgbkGAUNFunO/tsnoMB8I75kThCPpvAr3Z4oFzM2sY3dA=",
+      "verifies": true
+    },
+    {
+      "name": "p256: SHA-256, raw r||s",
+      "key": "p256",
+      "signature": "g211BrbX9vXXtX0c0zmQWTdOaLSconqYL/AfJPoegK/8sgLh7QU/pfidkYhJEm2Q2YKS4SkNLbLfgKlT/VOU8w==",
+      "verifies": false
+    },
+    {
+      "name": "p256: SHA-256, last byte flipped",
+      "key": "p256",
+      "signature": "MEYCIQCq8YCLhPQ0vGD5Qxkz3P4K+JcxgTOzW5CWquXlGtkDqQIhAOXAeUpPSwfJXtpsqFxqC72ll9qdF+/aHSrKaeur+YV/",
+      "verifies": false
+    },
+    {
+      "name": "p384: SHA-256, DER, OpenSSL",
+      "key": "p384",
+      "signature": "MGQCMA6Pxiy3xINxLK3PqlphBRN8odeyaZjn3LvOrxHdcGPPL1LF/qeyiIA6iGGcRgHyyQIwNaQn7xtG1zB/OkOkOWfydD3qqmk18jIgSENyJOx9+GIv6JfIk8NKvvzFygvMTGc7",
+      "verifies": true
+    },
+    {
+      "name": "p384: SHA-256, DER, JDK",
+      "key": "p384",
+      "signature": "MGQCMCxnmr/lvAKlIyFaeVu4dBXR2OChxRGOiTHIXpn7tjEsD+XllxyWPCf3UL9ytDaRxgIwR6FKfB1icMNtMYG3ZxbDgELnNNS74PPzb3WNYp77o6GBs1UmaUqLVDmA1fVH7kef",
+      "verifies": true
+    },
+    {
+      "name": "p384: SHA-256, raw r||s",
+      "key": "p384",
+      "signature": "Q93Gvae5R+IQKe4TVbMce8Nfk96XM0ve8vn+sTJSFnkYR29TWWEXZ5RjFww3gdka2uh5jWQ7hVM1+3ZIOHSDWwP3G9DZ/aDkDcoK/NSFJhafbM2YCrzU0Qwivfddrrr9",
+      "verifies": false
+    },
+    {
+      "name": "p384: SHA-256, last byte flipped",
+      "key": "p384",
+      "signature": "MGUCMQC+q7thdkiTWjKOay+9HkUpQad+i2aZnA9rPljrYxShmH8xJjtkIpT5XADeloGoB6ECMCg+rEV+OLIZaL63hd2ClvHh4kw6ANAhF6bRpzkLu1/oZTIyGTg3Y6p84W2SNY6nBg==",
+      "verifies": false
+    },
+    {
+      "name": "p521: SHA-256, DER, OpenSSL",
+      "key": "p521",
+      "signature": "MIGIAkIBTVXwNxALEwv2Sgy+8Z4EnQNg/G6RjLT5WgzG8RQwa8NbiwrjUcpB275Ze6497K3P7jn5uBypFZWidzXq8SNJvqUCQgHU3/3zUqwsEaACT0MaaerKm+kzIE1VSRp0+MjD3FmeinN6Sor+nYMCzixaVT2JClhyZgsUTYcBXu1ZebPSRHroEw==",
+      "verifies": true
+    },
+    {
+      "name": "p521: SHA-256, DER, JDK",
+      "key": "p521",
+      "signature": "MIGIAkIB6ILGQN/zHZSssFYLlDytpU5Royz4Eh0Mspii05/9Op/3BZvPE8Dge7ORisNkKf73mZ6UG5Hs/5OJcpIPwbE8u6YCQgFgA8rogXBFbSsSAGOpDh9i7hd+PuBOIoBndH7MAo51pTMvcnaibiL90huMRw5lrkWFvQmnJ/+US0idEDw03p4HoQ==",
+      "verifies": true
+    },
+    {
+      "name": "p521: SHA-256, raw r||s",
+      "key": "p521",
+      "signature": "ARSzSFEih0uOuLfszJneb3ct0mtbGPv+KpQVtvg0tBEdsm0q34elIwHb4AjqJUVtv09kfsw0TNB6jQZf4D/nx5MrAdJ+JLcg5/oT/uzG3kJ5Dg7fgJ4YrzyDqQuwzi38MaZ1Fdy6L79pYaV0H+MIudBKtb6cgzIgNVnJX2tn+3YwB6OG",
+      "verifies": false
+    },
+    {
+      "name": "p521: SHA-256, last byte flipped",
+      "key": "p521",
+      "signature": "MIGHAkIB+hohzZ4U/QEnH/xD2cXXWEBiqsETf3W+8gv9+KU0gPj6T6ekLjWdekfRle2AGlgLqoegQ2xDEUx5BPxk5ORBp1gCQXdw7TgrcCjn5A0ZuC2TPg9qGSA99uwdEX42mwAWr1k3fx9nDv7tKFYk/oFoXqBR0NGYhwfRAuBgLeu5f1LlS7kD",
+      "verifies": false
+    },
+    {
+      "name": "p384: SHA-384, DER, OpenSSL",
+      "key": "p384",
+      "signature": "MGUCMAEYGfZR2tPh1WW4S72x+I/QzqPGzAZbtuPybMmAMYGYFDXY4wtLEHyj7REDxd+XMgIxAOkxVg8NQGNng97tkdSWTJ5NVpmFNSE4GmBbggPs5umwNC3OYrDLYeXYXXyG+opm8Q==",
+      "verifies": true,
+      "serverVerifies": false
+    },
+    {
+      "name": "p384: SHA-384, DER, JDK",
+      "key": "p384",
+      "signature": "MGUCMH+bqgWzn/pKP+bzQOOZmxG2as9G8o8KFdsEg56q3jlyoK2Mbe9Z1mHRQDtdSNMSgAIxAMLJzc8BS/IY1sa9CgkxFt6mMfSmfonD1NtoDKujmwttOh76Io1cmMiqZskVJqmcTQ==",
+      "verifies": true,
+      "serverVerifies": false
+    },
+    {
+      "name": "p521: SHA-512, DER, OpenSSL",
+      "key": "p521",
+      "signature": "MIGIAkIBWZOWnEXDiytZRWnxHFEHPiDNHNtMbp8OKodVJoQz3+jVT0gdHITJGarunwKH6VsrYtrM9FOp0jqbDOAzN+0z0IkCQgCk1Gv9v1d1q9ofLphDbsXGe5mb1LuaJ2sAF2q962ySTQ9EqYYNwKlDQjuTyVjaFkVZ4qGuAzrFHE8xO7tC6x1TBg==",
+      "verifies": true,
+      "serverVerifies": false
+    },
+    {
+      "name": "p521: SHA-512, DER, JDK",
+      "key": "p521",
+      "signature": "MIGHAkEwuU4XyooO/GS0VDCy8zujW+uaNWwCbezP3Ui3XWjmzqE7JIHmEHDj+zcACZ2ntZfNwjmanIf7yaULeVOMzo/ZbAJCAOI/6nxKZ6bhxhMpIE0VjFWS0ADt5hdkAwOG4PFEZKD6y8hXfpvin9I8w7SNtUo9eW198FSpQ3BYT7L16a0h9DfZ",
+      "verifies": true,
+      "serverVerifies": false
+    },
+    {
+      "name": "p256: SHA-384, DER (not a digest for this curve)",
+      "key": "p256",
+      "signature": "MEUCIQDRz5nyI73H1e/zJAKoeeySUzmdPY4+XPiUSwfE6QHe3AIgdbI3IJRwwmc1V70eQvoZlR/C95MatgoCCjfLLPo7gdI=",
+      "verifies": false
+    },
+    {
+      "name": "p256: SHA-512, DER (not a digest for this curve)",
+      "key": "p256",
+      "signature": "MEYCIQDCxTHDMk25bWW+dgH6Upba0UWFf8hm9BAUxiHAzE5NUQIhAI+J/zcUngIsVxl1Cqcl25mlUCNWRB+WjrZ1ASh6djok",
+      "verifies": false
+    },
+    {
+      "name": "p384: SHA-512, DER (not a digest for this curve)",
+      "key": "p384",
+      "signature": "MGYCMQCPKrtj8Hyalmgc+hGPQMlp4i82WhNlENfxtdYLEoLKFysTfUbnGFiS8QcWylJte2ACMQDS9kziGfPVr8IhQ/LcPn+LFgNpGCiULURQyQ+L9+z0KeFlT/kKywlLeiFV2guje+o=",
+      "verifies": false
+    },
+    {
+      "name": "p521: SHA-384, DER (not a digest for this curve)",
+      "key": "p521",
+      "signature": "MIGHAkFihG4kQ8x3fZ1GDmlMb/x1hIlh2oH2bypAYQTLgNQDzIK5MhQDgLq0P052PrVB57z7Yaqcv4zRSvi8aW33+7b+aQJCAPOmr36QiekUz+cFyJFXHxEQ3csxT8HI6HNzNG5Jh2KYi7BznjsUSPrw/Iig/EJbQkZ8LXDlIkDxgPqF8cbZm/V7",
+      "verifies": false
+    },
+    {
+      "name": "p384: SHA-384, raw r||s",
+      "key": "p384",
+      "signature": "WqfQjT9EdLb8eo4B0CMhi9atXidI2/NX1WWLdDbeM28IzprHLv2LYAGzzBaHfqwPzshca8ZQMzw1c3/aTHc+fUhEdIDaWU0UGcdtg0e7OdDgjjP6isfHqSAo7Ft2t3HI",
+      "verifies": false
+    },
+    {
+      "name": "p384: signed by another P-384 key",
+      "key": "p384",
+      "signature": "MGQCMGPblHJiCamqyaXr1EKfukxebalJGkzq4XeO1abkjhfryqBQQn6+K78XYuhcCcSsNQIwSyCogPHBgzL9AXTrwoNJEZqd8xhELjO9jn2LExTy04ZxHay+qDl3V59SEJ2jcumi",
+      "verifies": false
+    },
+    {
+      "name": "p384: a P-256 signature",
+      "key": "p384",
+      "signature": "MEUCIQCibryBSsZ7X6zhDnjZa+rC5ikRchVQ7KA0ba9RaY11QAIgSw+jMu8PU+ZtBjoElHSs9VRaG2I2QIjNoS3BAzzirQk=",
+      "verifies": false
+    },
+    {
+      "name": "p256: empty signature",
+      "key": "p256",
+      "signature": "",
+      "verifies": false
+    },
+    {
+      "name": "p256: not Base64",
+      "key": "p256",
+      "signature": "!!not-base64!!",
+      "verifies": false
+    },
+    {
+      "name": "p256: r and s rebuilt in strict DER",
+      "key": "p256",
+      "signature": "MEUCIQDK0d+CHqMULOfbbrmhZzDHhlnu2gv2LuD3jtUt6usERgIgcodIdFjw0SPKEQXQZGTJV7jgKvsl4uKUXxr3iv9MtyY=",
+      "verifies": true
+    },
+    {
+      "name": "p256: the other valid signature of the same message (s replaced by n - s)",
+      "key": "p256",
+      "signature": "MEYCIQDK0d+CHqMULOfbbrmhZzDHhlnu2gv2LuD3jtUt6usERgIhAI14t4qnDy7dNe76L5ubNqgEBs+ygTS78JSe0zf9Fm4r",
+      "verifies": true
+    },
+    {
+      "name": "p256: one byte after the signature",
+      "key": "p256",
+      "signature": "MEUCIQDK0d+CHqMULOfbbrmhZzDHhlnu2gv2LuD3jtUt6usERgIgcodIdFjw0SPKEQXQZGTJV7jgKvsl4uKUXxr3iv9MtyYA",
+      "verifies": false
+    },
+    {
+      "name": "p256: r with a zero byte in front that DER does not allow",
+      "key": "p256",
+      "signature": "MEYCIgAAytHfgh6jFCzn2265oWcwx4ZZ7toL9i7g947VLerrBEYCIHKHSHRY8NEjyhEF0GRkyVe44Cr7JeLilF8a94r/TLcm",
+      "verifies": false
+    },
+    {
+      "name": "p256: outer length in long form where the short form fits",
+      "key": "p256",
+      "signature": "MIFFAiEAytHfgh6jFCzn2265oWcwx4ZZ7toL9i7g947VLerrBEYCIHKHSHRY8NEjyhEF0GRkyVe44Cr7JeLilF8a94r/TLcm",
+      "verifies": false
+    },
+    {
+      "name": "p256: r = 0",
+      "key": "p256",
+      "signature": "MCUCAQACIHKHSHRY8NEjyhEF0GRkyVe44Cr7JeLilF8a94r/TLcm",
+      "verifies": false
+    },
+    {
+      "name": "p256: s = n",
+      "key": "p256",
+      "signature": "MEYCIQDK0d+CHqMULOfbbrmhZzDHhlnu2gv2LuD3jtUt6usERgIhAP////8AAAAA//////////+85vqtpxeehPO5ysL8YyVR",
+      "verifies": false
+    },
+    {
+      "name": "p256: s + n (the same value modulo the order)",
+      "key": "p256",
+      "signature": "MEYCIQDK0d+CHqMULOfbbrmhZzDHhlnu2gv2LuD3jtUt6usERgIhAXKHSHNY8NEkyhEF0GRkyVd1xyWozPqBGVLUwk37r9x3",
+      "verifies": false
+    }
+  ]
+}

@@ -206,6 +206,19 @@ data class ConfigApiBlock @JvmOverloads constructor(
             return "Config API '$id': signaturePublicKey is missing — without it no config is verified, so whoever " +
                 "answers for the Config API decides the pins. Call allowUnsigned() to accept that (tests, demos)."
         }
+        // Keys the library cannot verify with are left out of the count: a
+        // block that asks for more signatures than it has usable keys would
+        // start and then refuse every config.
+        val signingKeys = effectiveSignatureKeys().filter { it.isNotBlank() }
+        if (signingKeys.isNotEmpty()) {
+            val usable = signingKeys.mapNotNull { io.github.umutcansu.pinvault.crypto.ConfigSignatureVerifier.canonicalKey(it) }.distinct().size
+            if (usable < requiredSignatures.coerceAtLeast(1)) {
+                return "Config API '$id': requiredSignatures($requiredSignatures) needs that many different signing keys this " +
+                    "library can verify with, and $usable of the ${signingKeys.size} configured are. A signing key is an EC " +
+                    "public key on P-256, P-384 or P-521 (X.509 SubjectPublicKeyInfo, Base64; the curve named, the point " +
+                    "uncompressed)."
+            }
+        }
         return keyRulesError()
     }
 
@@ -840,10 +853,6 @@ data class ConfigApiBlock @JvmOverloads constructor(
          * parsed form (see SignatureTrust), which this pure-text step cannot.
          */
         internal fun normalizeKeyText(key: String): String =
-            key.lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("-----") }
-                .joinToString("")
-                .filterNot { it.isWhitespace() }
+            io.github.umutcansu.pinvault.crypto.SpkiKeys.textBody(key)
     }
 }

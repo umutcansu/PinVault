@@ -149,6 +149,92 @@ final class VaultFileGuardTests: XCTestCase {
 
     // MARK: The stored copy is verified when it is read
 
+    // MARK: Signatures sent again with "not modified" (a signing-key rotation)
+
+    private let nextSigner = TestSigner()
+
+    private func blockTrusting(_ keys: String...) -> ConfigApiBlock {
+        vaultBlock(signaturePublicKeys: keys)
+    }
+
+    private func notModified(_ version: Int, signature: String? = nil) -> VaultFetchResponse {
+        VaultFetchResponse(content: Data(), version: version, notModified: true, signature: signature)
+    }
+
+    func testACopyStoredUnderTheOldSigningKeySurvivesTheRotationWhenNotModifiedBringsTheNewSignature() async throws {
+        let content = Data(utf8: "truststore")
+        // Both keys are trusted while the rotation is under way.
+        let both = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await both.fetch(file("ts")) else { return XCTFail() }
+
+        // The server signs with the new key now and answers the same version.
+        api.answer(notModified(3, signature: nextSigner.vaultV1("ts", 3, content)))
+        guard case .alreadyCurrent = await both.fetch(file("ts")) else { return XCTFail() }
+        XCTAssertEqual(meta.signatures("ts")?.entries.count, 2)
+
+        // The old key is retired: the copy still reads, by the new key's signature.
+        XCTAssertEqual(fixture(blockTrusting(nextSigner.pub)).load(file("ts")), content)
+        XCTAssertTrue(try storage.exists(key: "ts"))
+    }
+
+    func testWithoutTheNewSignatureTheCopyIsDeletedOnceTheOldKeyIsRetired() async throws {
+        let content = Data(utf8: "truststore")
+        let both = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await both.fetch(file("ts")) else { return XCTFail() }
+        api.answer(notModified(3))
+        guard case .alreadyCurrent = await both.fetch(file("ts")) else { return XCTFail() }
+        XCTAssertEqual(meta.signatures("ts")?.entries.count, 1)
+
+        XCTAssertNil(fixture(blockTrusting(nextSigner.pub)).load(file("ts")))
+        XCTAssertFalse(try storage.exists(key: "ts"))
+    }
+
+    func testSignaturesSentWithNotModifiedAreTakenOnlyWhenTheyVerifyForTheStoredCopy() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let recorded = meta.signatures("ts")
+
+        let refused: [(String, String)] = [
+            ("other content", nextSigner.vaultV1("ts", 3, Data(utf8: "other"))),
+            ("another version", nextSigner.vaultV1("ts", 4, content)),
+            ("another file", nextSigner.vaultV1("flags", 3, content)),
+            ("a key that is not trusted", TestSigner().vaultV1("ts", 3, content)),
+            ("not a signature", "AAAA"),
+        ]
+        for (name, signature) in refused {
+            api.answer(notModified(3, signature: signature))
+            guard case .alreadyCurrent = await f.fetch(file("ts")) else { return XCTFail(name) }
+            XCTAssertEqual(meta.signatures("ts"), recorded, "\(name): the record is as it was")
+            XCTAssertEqual(f.load(file("ts")), content, "\(name): the copy is still handed out")
+        }
+        XCTAssertTrue(removed.get().isEmpty, "nothing was deleted or marked")
+        XCTAssertEqual(f.status(file("ts")), .available)
+    }
+
+    func testTheSameSignaturesAgainChangeNothingAndTheRecordNeverHoldsMoreThanSixteen() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let first = try XCTUnwrap(meta.signatures("ts"))
+
+        api.answer(notModified(3, signature: first.entries[0].signature))
+        _ = await f.fetch(file("ts"))
+        XCTAssertEqual(meta.signatures("ts"), first)
+
+        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one.
+        for _ in 0..<20 {
+            api.answer(notModified(3, signature: nextSigner.vaultV1("ts", 3, content)))
+            _ = await f.fetch(file("ts"))
+        }
+        XCTAssertEqual(meta.signatures("ts")?.entries.count, 16)
+        XCTAssertEqual(f.load(file("ts")), content)
+    }
+
     func testAFetchedFileIsReadBackOnlyWhileItsStoredSignatureStillVerifies() async throws {
         let content = Data(utf8: "truststore")
         let f = fixture(block())

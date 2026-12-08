@@ -24,6 +24,14 @@ android {
         }
     }
 
+    // The shared parity fixtures, as assets of the device tests (SignatureVectorsDeviceTest
+    // reads signature-vectors.json with the phone's own providers).
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDir("../pinvault-ios/Tests/PinVaultTests/Fixtures/parity")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -337,14 +337,28 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
     ) async throws -> VaultFetchResponse {
         Self.log.d("Downloading vault file (meta): \(endpoint) v=\(currentVersion)")
         let path = endpoint.contains("?") ? "\(endpoint)&version=\(currentVersion)" : "\(endpoint)?version=\(currentVersion)"
-        let request = Self.request(try concat(configUrl, path), headers: ["X-Device-Id": deviceId, "X-Vault-Token": accessToken])
+        let request = Self.request(
+            try concat(configUrl, path),
+            headers: ["X-Device-Id": deviceId, "X-Vault-Token": accessToken, ForbiddenAsConflict.featuresHeader: Self.keyKindsFeature])
         let response = try await send(request, BoundedBody.Limit(maxBytes: vaultBodyLimit, what: "vault file"))
         let header = { (name: String) in response.http?.value(forHTTPHeaderField: name) }
         let version = header("X-Vault-Version").flatMap { Int($0) } ?? currentVersion
         let encryption = header("X-Vault-Encryption") ?? "plain"
 
         if response.statusCode == 304 {
-            return VaultFetchResponse(content: Data(), version: version, encryption: encryption, notModified: true)
+            // "Not modified" may bring the file's signatures again: after a
+            // signing-key rotation they are by other keys than those the copy
+            // was stored with (`VaultFileGuard.refreshSignatures`).
+            return VaultFetchResponse(
+                content: Data(),
+                version: version,
+                encryption: encryption,
+                notModified: true,
+                signature: header("X-Vault-Signature"),
+                signatures: header("X-Vault-Signatures").map(Self.parseSignaturesHeader),
+                signatureV2: header(Self.vaultSignatureV2Header),
+                signaturesV2: header(Self.vaultSignaturesV2Header).map(Self.parseSignaturesHeader)
+            )
         }
         guard (200..<300).contains(response.statusCode) else {
             // Quoted, never parsed whole: a long error body is cut, not refused.
@@ -691,7 +705,9 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
     /// - Throws: ``AttestationHttpError`` for any non-2xx answer, with the
     ///   server's `error` and its `message` or `reason`.
     func attest(body: Data) async throws -> Data {
-        let request = Self.request(try concat(configUrl, AttestationEndpoints.attest), method: "POST", json: body)
+        // The verdict may carry a config envelope, and an envelope a signing-key set.
+        let request = Self.request(
+            try concat(configUrl, AttestationEndpoints.attest), method: "POST", headers: Self.features(Self.keyKindsFeature), json: body)
         let response = try await send(request, .always(BoundedBody.smallMaxBytes, "attestation"))
         guard (200..<300).contains(response.statusCode) else {
             throw AttestationHttpError.of(httpStatus: response.statusCode, body: response.data)
@@ -729,8 +745,14 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
     /// Sent with every signed-config request so a backend knows what this
     /// client understands: `redelivery` — the same signed config may be served
     /// again (signature caching); `multisig` — the `signatures` field; `keyset`
-    /// — signing-key sets. A backend must not rely on any of these without it.
-    static let signedConfigFeatures = "redelivery,multisig,keyset"
+    /// — signing-key sets; `keykinds` — a signing key of a kind this client
+    /// does not know is skipped in a signing-key set, not a reason to refuse
+    /// the set (older clients refuse it, and the config response with it). A
+    /// backend must not rely on any of these without it.
+    static let signedConfigFeatures = "redelivery,multisig,keyset,keykinds"
+    /// The one feature sent on requests whose answer can carry a signing-key
+    /// set or vault signatures but no config options: attestation, vault downloads.
+    static let keyKindsFeature = "keykinds"
     /// Feature sent with enrollment and renewal: `csr` — the body carries a
     /// PKCS#10 request over the device's own key, answer with a PEM chain.
     static let csrFeature = "csr"

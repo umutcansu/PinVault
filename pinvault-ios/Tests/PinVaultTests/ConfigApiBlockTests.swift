@@ -5,7 +5,8 @@ import XCTest
 final class ConfigApiBlockTests: XCTestCase {
 
     private let pins = [HostPin(hostname: "config.example.com", sha256: [pin("A"), pin("B")])]
-    private let key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+    // A real key: a block is held to having as many signing keys the library can verify with as it requires.
+    private let key = TestSigner().pub
 
     private func builder(_ url: String = "https://config.example.com") -> ConfigApiBlock.Builder {
         ConfigApiBlock.Builder("api", url: url).bootstrapPins(pins).signaturePublicKey(key)
@@ -28,6 +29,30 @@ final class ConfigApiBlockTests: XCTestCase {
         XCTAssertNil(ConfigApiBlock(id: "api", configUrl: "HTTPS://config.example.com/", bootstrapPins: pins, signaturePublicKey: key).configurationError())
         let onePin = ConfigApiBlock(id: "api", configUrl: "https://c/", bootstrapPins: [HostPin(hostname: "c", sha256: [pin("A")])])
         XCTAssertEqual(onePin.configurationError(), "At least 2 pins required (primary + backup) for hostname: c")
+    }
+
+    // A key the library cannot verify with is left out of the count: a block
+    // that asks for more signatures than it has usable keys would start and
+    // then refuse every config.
+    func testABlockMustHaveAsManySigningKeysTheLibraryCanVerifyWithAsItRequires() throws {
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "spki-classes", withExtension: "json", subdirectory: "Fixtures/parity"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
+        let rsa = try XCTUnwrap(cases.first { $0["name"] as? String == "RSA 2048" }?["text"] as? String)
+        let url = "https://config.example.com/"
+        func error(_ keys: [String], _ required: Int) -> String? {
+            ConfigApiBlock(id: "api", configUrl: url, bootstrapPins: pins, signaturePublicKeys: keys, requiredSignatures: required).configurationError()
+        }
+        // One good key and one of another kind, one signature required: fine, the other key signs nothing.
+        XCTAssertNil(error([key, rsa], 1))
+        // Two required: the raw count allows it, the usable count does not.
+        let two = try XCTUnwrap(error([key, rsa], 2))
+        XCTAssertTrue(two.contains("requiredSignatures(2)") && two.contains("1 of the 2 configured"), two)
+        // The same key written twice is one key.
+        XCTAssertNotNil(error([key, "-----BEGIN PUBLIC KEY-----\n\(key)\n-----END PUBLIC KEY-----"], 2))
+        // No usable key at all.
+        let none = try XCTUnwrap(error(["not-a-key"], 1))
+        XCTAssertTrue(none.contains("0 of the 1 configured"), none)
     }
 
     // The initializer has no checks and its keys default to none: such a block

@@ -138,14 +138,14 @@ final class SignatureTrustTests: XCTestCase {
         let cases: [(String, SignedKeySet, String)] = [
             ("wrong type", keySet(version: 1, keys: [b.pub], type: "something-else"),
              "Signing-key set rejected — type 'something-else' is not 'pinvault-signing-keys'."),
-            ("no keys", keySet(version: 1, keys: []), "Signing-key set rejected — it lists no signing keys."),
+            ("no keys", keySet(version: 1, keys: []), "Signing-key set rejected — it lists no signing key this library verifies with."),
             ("recovery key as signing key", keySet(version: 1, keys: [b.pub, recovery.pub]),
              "Signing-key set rejected — a recovery key may not be a signing key."),
             ("more signatures than keys", keySet(version: 1, keys: [b.pub], required: 2),
-             "Signing-key set rejected — it requires 2 signatures but lists only 1 key(s)."),
+             "Signing-key set rejected — it requires 2 signatures but lists only 1 key(s) this library verifies with."),
             ("zero version", keySet(version: 0, keys: [b.pub]), "Signing-key set rejected — version must be positive."),
             ("not a key", keySet(version: 1, keys: ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnotakey"]),
-             "Signing-key set rejected — not an EC public key: MFkwEwYHKoZIzj0C…"),
+             "Signing-key set rejected — not a public key: MFkwEwYHKoZIzj0C…"),
             ("too many keys", keySet(version: 1, keys: (0..<33).map { _ in TestSigner().pub }),
              "Signing-key set rejected — more than 32 keys."),
             ("not JSON", signedSet("not json"), "Signing-key set rejected — the payload is not a key set."),
@@ -355,5 +355,120 @@ final class SignatureTrustTests: XCTestCase {
             .build()
         XCTAssertNil(SignatureTrust.forBlock(unsigned, store: nil))
         XCTAssertTrue(try SignatureTrust.single(configApiId: "default", key: a.pub).verifyConfig(payload: payload, entries: [a.entry(payload)]).ok)
+    }
+
+    // ── Keys of a kind this library does not know, and keys that are no keys (SpkiKeys) ──
+
+    /// A key from the shared cases (`Fixtures/parity/spki-classes.json`) by its name.
+    private func sharedKey(_ name: String) throws -> String {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "spki-classes", withExtension: "json", subdirectory: "Fixtures/parity"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
+        return try XCTUnwrap(cases.first { $0["name"] as? String == name }?["text"] as? String, name)
+    }
+
+    private func rsa() throws -> String { try sharedKey("RSA 2048") }
+    private func compressed() throws -> String { try sharedKey("P-256, compressed point") }
+
+    func testAKeyOfAnUnknownKindInAKeySetIsSkippedNotAReasonToRefuseTheSet() throws {
+        let t = trust(store: newStore())
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 1, keys: [b.pub, try rsa()])))
+        XCTAssertEqual(try t.trustedKeys(), [b.pub])
+        XCTAssertEqual(try t.requiredSignatures(), 1)
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [b.entry(payload)]).ok)
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok, "the set replaced the compiled-in key")
+    }
+
+    func testAKeySetNeedsAsManyKeysTheLibraryVerifiesWithAsItRequires() throws {
+        let cases: [(String, SignedKeySet)] = [
+            ("two required, one usable", keySet(version: 1, keys: [b.pub, try rsa()], required: 2)),
+            ("only a key of an unknown kind", keySet(version: 1, keys: [try rsa()])),
+        ]
+        for (name, set) in cases {
+            let t = trust(store: newStore())
+            XCTAssertNotNil(assertSecurityRefusal { try t.applyKeySetUpdate(set) }, name)
+            XCTAssertEqual(try t.keySetVersion(), 0, "\(name): nothing applied")
+            XCTAssertEqual(try t.trustedKeys(), [a.pub], "\(name): the compiled-in key stays")
+        }
+    }
+
+    func testAKeyThatIsNoKeyRefusesTheWholeSet() throws {
+        let cases: [(String, String)] = [
+            ("a compressed point", try compressed()),
+            ("empty text", ""),
+            ("text that is not Base64", "!!not-a-key!!"),
+            ("a key with a byte after it", try sharedKey("one byte after the key")),
+        ]
+        for (name, key) in cases {
+            let t = trust(store: newStore())
+            XCTAssertNotNil(assertSecurityRefusal { try t.applyKeySetUpdate(keySet(version: 1, keys: [b.pub, key])) }, name)
+            XCTAssertEqual(try t.keySetVersion(), 0, "\(name): nothing applied")
+        }
+    }
+
+    func testARecoveryKeyOfAnUnknownKindStillMayNotBeListedAsASigningKey() throws {
+        let t = trust(recoveryKeys: [recovery.pub, try rsa()], store: newStore())
+        let message = assertSecurityRefusal { try t.applyKeySetUpdate(keySet(version: 1, keys: [b.pub, try rsa()])) }
+        XCTAssertEqual(message, "Signing-key set rejected — a recovery key may not be a signing key.")
+    }
+
+    func testAStoredSetWhoseKeyListThisLibraryRefusesDoesNotBringTheCompiledInKeysBack() throws {
+        let store = newStore()
+        // As an earlier library stored it: signed by the recovery key, listing a key that is no key today.
+        try store.save("default", keySet(version: 4, keys: [try compressed()]))
+
+        let t = trust(store: store)
+        XCTAssertEqual(try t.keySetVersion(), 4)
+        XCTAssertEqual(try t.trustedKeys(), [])
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok, "the compiled-in key does not come back")
+
+        // The same set offered again is refused; a set with a higher version ends it.
+        XCTAssertNotNil(assertSecurityRefusal { try t.applyKeySetUpdate(keySet(version: 4, keys: [try compressed()])) })
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 5, keys: [c.pub])))
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [c.entry(payload)]).ok)
+        XCTAssertEqual(try trust(store: store).trustedKeys(), [c.pub])
+    }
+
+    func testAStoredSetTheRecoveryKeysDidNotSignStillFallsBackToTheCompiledInKeys() throws {
+        let store = newStore()
+        try store.save("default", keySet(version: 4, keys: [try compressed()], signers: [recovery2]))
+        let t = trust(store: store)
+        XCTAssertEqual(try t.keySetVersion(), 0)
+        XCTAssertEqual(try t.trustedKeys(), [a.pub])
+    }
+
+    func testCompiledInKeysOfAnUnknownKindSignNothingAndStayInTheFingerprints() throws {
+        let rsa = try rsa()
+        let t = trust(keys: [a.pub, rsa], recoveryKeys: [])
+        XCTAssertEqual(try t.trustedKeys(), [a.pub])
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok)
+        let lines = [a.pub, rsa].sorted().map { $0 + "\n" }.joined()
+        XCTAssertEqual(t.anchorsFingerprint(), Hashing.sha256Hex(Data(("pinvault-trust-anchors:v1\nsigning:1\n" + lines + "recovery:1\n").utf8)))
+        // A key that is no key is not in it.
+        XCTAssertEqual(
+            trust(keys: [a.pub, "not-a-key", try compressed()], recoveryKeys: []).anchorsFingerprint(),
+            trust(keys: [a.pub], recoveryKeys: []).anchorsFingerprint())
+        // The recovery fingerprint (the floor's epoch) lists a recovery key of an unknown kind too.
+        let withUnknown = trust(recoveryKeys: [recovery.pub, rsa])
+        let recoveryLines = [recovery.pub, rsa].sorted().map { $0 + "\n" }.joined()
+        XCTAssertEqual(withUnknown.recoveryFingerprint(), Hashing.sha256Hex(Data(("pinvault-recovery-anchors:v1\nrecovery:1\n" + recoveryLines).utf8)))
+    }
+
+    func testTheFingerprintOfStandardKeysIsTheOneEarlierReleasesComputed() throws {
+        XCTAssertEqual(
+            trust().anchorsFingerprint(),
+            Hashing.sha256Hex(Data("pinvault-trust-anchors:v1\nsigning:1\n\(a.pub)\nrecovery:1\n\(recovery.pub)\n".utf8)))
+        XCTAssertEqual(
+            trust().recoveryFingerprint(),
+            Hashing.sha256Hex(Data("pinvault-recovery-anchors:v1\nrecovery:1\n\(recovery.pub)\n".utf8)))
+        // A PEM spelling of the same key is the same anchor.
+        var lines: [String] = []
+        var rest = Substring(a.pub)
+        while !rest.isEmpty {
+            lines.append(String(rest.prefix(64)))
+            rest = rest.dropFirst(64)
+        }
+        let pem = "-----BEGIN PUBLIC KEY-----\n" + lines.joined(separator: "\n") + "\n-----END PUBLIC KEY-----\n"
+        XCTAssertEqual(trust(keys: [pem]).anchorsFingerprint(), trust().anchorsFingerprint())
     }
 }

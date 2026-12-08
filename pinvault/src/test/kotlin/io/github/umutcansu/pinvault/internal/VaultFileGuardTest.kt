@@ -121,6 +121,106 @@ class VaultFileGuardTest {
     private fun signedV1(key: String, version: Int, content: ByteArray) =
         VaultFetchResponse(content = content, version = version, signature = v1(key, version, content))
 
+    // ── Signatures sent again with "not modified" (a signing-key rotation) ──
+
+    private val nextKeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    private val nextPubB64 = Base64.encodeToString(nextKeyPair.public.encoded, Base64.NO_WRAP)
+
+    private fun v1By(pair: java.security.KeyPair, key: String, version: Int, content: ByteArray): String =
+        Signature.getInstance("SHA256withECDSA").run {
+            initSign(pair.private)
+            update("pinvault-vault-file:v1:$key:$version:${sha256Hex(content)}".toByteArray(Charsets.UTF_8))
+            Base64.encodeToString(sign(), Base64.NO_WRAP)
+        }
+
+    private fun blockTrusting(vararg keys: String) = ConfigApiBlock(
+        id = "default", configUrl = "https://example.test/", bootstrapPins = emptyList(), signaturePublicKeys = keys.toList()
+    )
+
+    private fun notModified(version: Int, signature: String? = null) =
+        VaultFetchResponse(content = ByteArray(0), version = version, notModified = true, signature = signature)
+
+    @Test
+    fun `a copy stored under the old signing key survives the rotation when "not modified" brings the new signature`() = runTest {
+        val content = "truststore".toByteArray()
+        // Both keys are trusted while the rotation is under way.
+        val both = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(both.fetch(file("ts")) is VaultFileResult.Updated)
+
+        // The server signs with the new key now and answers the same version.
+        response = notModified(3, signature = v1By(nextKeyPair, "ts", 3, content))
+        assertTrue(both.fetch(file("ts")) is VaultFileResult.AlreadyCurrent)
+        assertEquals(2, meta.signatures("ts")!!.entries.size)
+
+        // The old key is retired: the copy still reads, by the new key's signature.
+        val newOnly = Fixture(blockTrusting(nextPubB64))
+        assertArrayEquals(content, newOnly.load(file("ts")))
+        assertTrue(storage.exists("ts"))
+    }
+
+    @Test
+    fun `without the new signature the copy is deleted once the old key is retired`() = runTest {
+        val content = "truststore".toByteArray()
+        val both = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(both.fetch(file("ts")) is VaultFileResult.Updated)
+        response = notModified(3)
+        assertTrue(both.fetch(file("ts")) is VaultFileResult.AlreadyCurrent)
+        assertEquals(1, meta.signatures("ts")!!.entries.size)
+
+        assertNull(Fixture(blockTrusting(nextPubB64)).load(file("ts")))
+        assertFalse(storage.exists("ts"))
+    }
+
+    @Test
+    fun `signatures sent with "not modified" are taken only when they verify for the stored copy`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+        val recorded = meta.signatures("ts")!!
+
+        val refused = mapOf(
+            "other content" to v1By(nextKeyPair, "ts", 3, "other".toByteArray()),
+            "another version" to v1By(nextKeyPair, "ts", 4, content),
+            "another file" to v1By(nextKeyPair, "flags", 3, content),
+            "a key that is not trusted" to v1By(
+                KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair(), "ts", 3, content
+            ),
+            "not a signature" to "AAAA"
+        )
+        for ((name, signature) in refused) {
+            response = notModified(3, signature = signature)
+            assertTrue(name, f.fetch(file("ts")) is VaultFileResult.AlreadyCurrent)
+            assertEquals("$name: the record is as it was", recorded, meta.signatures("ts"))
+            assertArrayEquals("$name: the copy is still handed out", content, f.load(file("ts")))
+        }
+        assertTrue("nothing was deleted or marked", removed.isEmpty())
+        assertEquals(VaultFileStatus.AVAILABLE, f.status(file("ts")))
+    }
+
+    @Test
+    fun `the same signatures again change nothing, and the record never holds more than sixteen`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+        val first = meta.signatures("ts")!!
+
+        response = notModified(3, signature = first.entries.single().signature)
+        f.fetch(file("ts"))
+        assertEquals(first, meta.signatures("ts"))
+
+        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one.
+        repeat(20) {
+            response = notModified(3, signature = v1By(nextKeyPair, "ts", 3, content))
+            f.fetch(file("ts"))
+        }
+        assertEquals(16, meta.signatures("ts")!!.entries.size)
+        assertArrayEquals(content, f.load(file("ts")))
+    }
+
     // ── A copy the storage could not write (review 2026-11-11) ──
 
     @Test

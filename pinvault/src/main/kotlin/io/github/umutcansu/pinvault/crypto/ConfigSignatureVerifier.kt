@@ -2,13 +2,22 @@ package io.github.umutcansu.pinvault.crypto
 
 import android.util.Base64
 import timber.log.Timber
+import java.security.InvalidKeyException
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
+import java.security.SignatureException
 import java.security.spec.X509EncodedKeySpec
 
 /**
- * Verifies ECDSA-SHA256 signatures on config payloads.
+ * Verifies ECDSA signatures on config payloads, signing-key sets and vault
+ * files.
+ *
+ * A signing key is an EC key on P-256, P-384 or P-521 ([SpkiKeys] says what a
+ * key is, from its bytes). The signature is DER; the digest is SHA-256 or the
+ * curve's own (SHA-384 for P-384, SHA-512 for P-521), so a signer that holds
+ * a P-384 key where only SHA-384 can be asked for is verified as well as one
+ * that signs everything with SHA-256.
  *
  * The public key is embedded in the APK at build time via [PinVaultConfig.signaturePublicKey].
  * The corresponding private key lives on the config backend (never in the APK).
@@ -49,37 +58,45 @@ internal object ConfigSignatureVerifier {
         }
 
     private fun verifyOrThrow(payload: String, signature: String, publicKeyBase64: String): Boolean {
-        val keyBytes = Base64.decode(publicKeyBase64, Base64.NO_WRAP)
+        val key = SpkiKeys.read(publicKeyBase64)
+        val algorithms = ALGORITHMS[key.keyClass]
+            ?: throw InvalidKeyException("not a signing key (${key.keyClass.label})")
         val publicKey = KeyFactory.getInstance("EC")
-            .generatePublic(X509EncodedKeySpec(keyBytes))
-
-        val sig = Signature.getInstance("SHA256withECDSA")
-        sig.initVerify(publicKey)
-        sig.update(payload.toByteArray(Charsets.UTF_8))
-
+            .generatePublic(X509EncodedKeySpec(Base64.decode(key.canonical, Base64.NO_WRAP)))
         val signatureBytes = Base64.decode(signature, Base64.NO_WRAP)
-        return sig.verify(signatureBytes)
+        val message = payload.toByteArray(Charsets.UTF_8)
+        return algorithms.any { algorithm ->
+            val sig = Signature.getInstance(algorithm)
+            sig.initVerify(publicKey)
+            sig.update(message)
+            try {
+                sig.verify(signatureBytes)
+            } catch (_: SignatureException) {
+                false
+            }
+        }
     }
 
     /**
-     * One canonical text form per EC public key: accepts Base64 (line breaks
-     * and PEM armour allowed), parses it, and re-encodes the parsed key as
-     * single-line Base64 X.509. Two spellings of the same key — a trailing
-     * newline, a wrapped PEM body — map to the same string, so key lists can
-     * be de-duplicated and compared safely. `null` when it is not an EC key.
+     * The digests a signature may be made with, per kind of signing key.
+     * SHA-256 first: it is what servers sign with today.
      */
-    fun canonicalKey(key: String): String? = try {
-        val body = key.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("-----") }
-            .joinToString("")
-            .filterNot { it.isWhitespace() }
-        val publicKey = KeyFactory.getInstance("EC")
-            .generatePublic(X509EncodedKeySpec(Base64.decode(body, Base64.NO_WRAP)))
-        Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
-    } catch (_: Exception) {
-        null
-    }
+    private val ALGORITHMS = mapOf(
+        KeyClass.EC_P256 to listOf("SHA256withECDSA"),
+        KeyClass.EC_P384 to listOf("SHA256withECDSA", "SHA384withECDSA"),
+        KeyClass.EC_P521 to listOf("SHA256withECDSA", "SHA512withECDSA"),
+    )
+
+    /**
+     * One canonical text form per signing key: accepts Base64 (line breaks
+     * and PEM armour allowed) and gives the key's bytes as single-line Base64
+     * X.509. Two spellings of the same key — a trailing newline, a wrapped
+     * PEM body — map to the same string, so key lists can be de-duplicated
+     * and compared safely. `null` when it is not a key this library verifies
+     * with ([SpkiKeys]: an EC key on P-256, P-384 or P-521, the curve named
+     * and the point uncompressed).
+     */
+    fun canonicalKey(key: String): String? = SpkiKeys.read(key).takeIf { it.keyClass.isSigningKey }?.canonical
 
     /**
      * Key id of a Base64 X.509 public key: Base64 of SHA-256 over the

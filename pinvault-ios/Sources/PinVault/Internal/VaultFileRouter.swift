@@ -209,6 +209,12 @@ final class VaultFileRouter: Sendable {
                     vaultGuard?.pendingStored(file)
                 } else {
                     vaultGuard?.confirmed(file)
+                    // The answer may carry the file's signatures again. After the
+                    // signing key changed they are by keys the stored copy has no
+                    // signature of: without them the copy is deleted the moment
+                    // the old key stops being trusted.
+                    vaultGuard?.refreshSignatures(
+                        file, storage, storedVerifier(file), offered: signatureEntries(response, client.block.serverScope))
                 }
                 return .alreadyCurrent(key: file.key, version: knownVersion)
             }

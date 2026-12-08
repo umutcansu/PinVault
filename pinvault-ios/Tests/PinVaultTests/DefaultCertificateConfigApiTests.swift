@@ -278,7 +278,7 @@ final class DefaultCertificateConfigApiTests: XCTestCase {
         enqueueJSON(json(SignedConfigResponse(payload: payload, signature: key.sign(payload))))
         _ = try await api(signaturePublicKey: key.pub).fetchConfig(currentVersion: 1)
         let features = try XCTUnwrap(server.takeRequest()).features
-        XCTAssertEqual(features, ["redelivery", "multisig", "keyset", "forbidden-as-409"])
+        XCTAssertEqual(features, ["redelivery", "multisig", "keyset", "keykinds", "forbidden-as-409"])
     }
 
     // MARK: CSR enrollment and renewal
@@ -709,6 +709,8 @@ final class DefaultCertificateConfigApiTests: XCTestCase {
         XCTAssertEqual(request.path, "/api/v1/vault/flags?x=1&version=6")
         XCTAssertEqual(request.header("X-Device-Id"), "dev")
         XCTAssertEqual(request.header("X-Vault-Token"), "tok")
+        // The answer can carry vault signatures: the server learns what this client copes with.
+        XCTAssertEqual(request.features, ["keykinds", "forbidden-as-409"])
     }
 
     // MARK: Bodies are read with a ceiling (L-13)
@@ -827,6 +829,8 @@ final class DefaultCertificateConfigApiTests: XCTestCase {
         let request = try XCTUnwrap(server.takeRequest())
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(String(decoding: request.body, as: UTF8.self), #"{"report":1}"#)
+        // The verdict can carry a config envelope, and an envelope a signing-key set.
+        XCTAssertEqual(request.features, ["keykinds", "forbidden-as-409"])
     }
 
     // MARK: Scoped fetches
@@ -840,6 +844,6 @@ final class DefaultCertificateConfigApiTests: XCTestCase {
         XCTAssertEqual(request.query("hosts"), "a.example.com,b.example.com")
         XCTAssertEqual(request.query("currentVersion"), "2")
         XCTAssertEqual(request.header("X-Device-Id"), "dev-1")
-        XCTAssertEqual(request.features, ["redelivery", "multisig", "keyset", "forbidden-as-409"])
+        XCTAssertEqual(request.features, ["redelivery", "multisig", "keyset", "keykinds", "forbidden-as-409"])
     }
 }

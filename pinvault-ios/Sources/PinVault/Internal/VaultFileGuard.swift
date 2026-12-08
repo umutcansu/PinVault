@@ -160,6 +160,50 @@ final class VaultFileGuard: Sendable {
         try meta.setConfirmedAt(file.key, now(file.configApiId))
     }
 
+    /// Signature entries kept on record per file: as many as are looked at when one is checked.
+    private static let maxRecordedSignatures = 16
+
+    /// The server answered "not modified" and sent the file's signatures again
+    /// (`offered`): after a signing-key rotation they are by keys the copy on
+    /// record has no signature of. They are taken only when they verify, by
+    /// the keys trusted now and at the full threshold, over what is stored
+    /// HERE — the copy's own bytes and the version its recorded signatures
+    /// name; nothing from the answer goes into what is checked. The recorded
+    /// entries stay behind them (16 in all), so one answer with fewer
+    /// signatures never removes one a later rotation needs.
+    ///
+    /// Anything else changes nothing: no signature offered, the same ones as
+    /// on record, a copy that is only readable after the user unlocked it or
+    /// that carries its own signatures, a store or key set that cannot be
+    /// read, signatures that do not verify. Nothing is deleted here and no
+    /// problem is recorded.
+    func refreshSignatures(_ file: VaultFileConfig, _ storage: any VaultStorageProvider, _ verifier: StoredVerifier?, offered: [SignatureEntry]) {
+        guard let verifier, !offered.isEmpty, !carriesOwnSignatures(file), file.userAuth == .none else { return }
+        quietly(file.key) {
+            guard let recorded = try meta.signatures(file.key), recorded.scheme == verifier.scheme else { return }
+            let fresh = Array(offered.prefix(Self.maxRecordedSignatures))
+            let known = Set(recorded.entries.map(\.signature))
+            if fresh.allSatisfy({ known.contains($0.signature) }) { return }
+            guard let bytes = try? storage.load(key: file.key) else { return }
+            let problem: String?
+            do {
+                problem = try verifier.verify(bytes, recorded.version, fresh)
+            } catch {
+                // The trusted keys cannot be read right now: no verdict, nothing changes.
+                return
+            }
+            if let problem {
+                log.w("Vault file '\(file.key)': the signatures sent with \"not modified\" do not verify for the stored copy — " +
+                    "keeping the ones on record (\(problem))")
+                return
+            }
+            let offeredSignatures = Set(fresh.map(\.signature))
+            let merged = Array((fresh + recorded.entries.filter { !offeredSignatures.contains($0.signature) }).prefix(Self.maxRecordedSignatures))
+            try meta.saveSignatures(file.key, StoredSignatures(version: recorded.version, scheme: recorded.scheme, entries: merged))
+            log.i("Vault file '\(file.key)': \(merged.count) signature(s) on record after \"not modified\"")
+        }
+    }
+
     /// True when the stored copy of a signed file has no usable signature on
     /// record, so the fetch must download the file whatever version the device holds.
     func needsSignature(_ file: VaultFileConfig, _ verifier: StoredVerifier?) -> Bool {

@@ -1,7 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// Verifies ECDSA-SHA256 signatures on config payloads.
+/// Verifies ECDSA signatures on config payloads, signing-key sets and vault
+/// files.
+///
+/// A signing key is an EC key on P-256, P-384 or P-521 (`SpkiKeys` says what a
+/// key is, from its bytes). The signature is DER; the digest is SHA-256 or the
+/// curve's own (SHA-384 for P-384, SHA-512 for P-521), so a signer that holds
+/// a P-384 key where only SHA-384 can be asked for is verified as well as one
+/// that signs everything with SHA-256.
 ///
 /// The public key is compiled into the app (`signaturePublicKey`); the
 /// private key lives on the config backend.
@@ -9,8 +16,8 @@ enum ConfigSignatureVerifier {
 
     private static let log = PinVaultLog.tag("ConfigSignatureVerifier")
 
-    /// True when `signature` (Base64 DER) is a valid ECDSA-SHA256 signature
-    /// of the UTF-8 bytes of `payload` by `publicKeyBase64` (Base64 SPKI).
+    /// True when `signature` (Base64 DER) is a valid ECDSA signature of the
+    /// UTF-8 bytes of `payload` by `publicKeyBase64` (Base64 SPKI).
     static func verify(payload: String, signature: String, publicKeyBase64: String) -> Bool {
         do {
             let valid = try verifyOrThrow(payload: payload, signature: signature, publicKeyBase64: publicKeyBase64)
@@ -34,23 +41,22 @@ enum ConfigSignatureVerifier {
     }
 
     private static func verifyOrThrow(payload: String, signature: String, publicKeyBase64: String) throws -> Bool {
-        guard let keyBytes = AndroidBase64.decode(publicKeyBase64) else { throw SignatureError.malformed("key is not Base64") }
-        let key = try ECPublicKey(spki: keyBytes)
+        let key = try ECPublicKey(SpkiKeys.read(publicKeyBase64))
         guard let signatureBytes = AndroidBase64.decode(signature) else {
             throw SignatureError.malformed("signature is not Base64")
         }
         return try key.isValid(derSignature: signatureBytes, over: Data(payload.utf8))
     }
 
-    /// One canonical text form per EC public key: accepts Base64 (line breaks
-    /// and PEM armour allowed), parses it, and re-encodes the parsed key as
-    /// single-line Base64 SPKI. Two spellings of the same key map to the same
-    /// string, so key lists can be de-duplicated and compared safely. nil when
-    /// it is not an EC key.
+    /// One canonical text form per signing key: accepts Base64 (line breaks
+    /// and PEM armour allowed) and gives the key's bytes as single-line Base64
+    /// SPKI. Two spellings of the same key map to the same string, so key
+    /// lists can be de-duplicated and compared safely. nil when it is not a
+    /// key this library verifies with (`SpkiKeys`: an EC key on P-256, P-384
+    /// or P-521, the curve named and the point uncompressed).
     static func canonicalKey(_ key: String) -> String? {
-        guard let der = AndroidBase64.decode(ConfigApiBlock.normalizeKeyText(key)),
-              let parsed = try? ECPublicKey(spki: der) else { return nil }
-        return Base64.encode(parsed.spki)
+        let read = SpkiKeys.read(key)
+        return read.keyClass.isSigningKey ? read.canonical : nil
     }
 
     /// Key id of a Base64 SPKI public key: Base64 of SHA-256 over the SPKI
@@ -89,8 +95,7 @@ enum ConfigSignatureVerifier {
         }
     }
 
-    /// An EC public key on a named curve (what Java's `KeyFactory("EC")`
-    /// reads from an SPKI), verifying SHA-256 ECDSA signatures in DER form.
+    /// A signing key, verifying ECDSA signatures in DER form.
     private struct ECPublicKey {
         private enum Key {
             case p256(P256.Signing.PublicKey)
@@ -100,38 +105,32 @@ enum ConfigSignatureVerifier {
 
         private let key: Key
 
-        init(spki: Data) throws {
-            let parsed = try SPKI.parse(spki)
-            guard case .ec(let curve) = parsed.algorithm else { throw SignatureError.malformed("not an EC key") }
-            // Uncompressed points only, as the JDK reads them.
-            guard parsed.keyBytes.first == 0x04 else { throw SignatureError.malformed("not an uncompressed EC point") }
-            switch curve {
-            case KeyAlgorithmOID.prime256v1: key = .p256(try P256.Signing.PublicKey(x963Representation: parsed.keyBytes))
-            case KeyAlgorithmOID.secp384r1: key = .p384(try P384.Signing.PublicKey(x963Representation: parsed.keyBytes))
-            case KeyAlgorithmOID.secp521r1: key = .p521(try P521.Signing.PublicKey(x963Representation: parsed.keyBytes))
-            default: throw SignatureError.malformed("unsupported EC curve \(curve)")
+        init(_ read: SpkiKeys.Read) throws {
+            guard let point = read.point else { throw SignatureError.malformed("not a signing key (\(read.keyClass.rawValue))") }
+            switch read.keyClass {
+            case .ecP256: key = .p256(try P256.Signing.PublicKey(x963Representation: point))
+            case .ecP384: key = .p384(try P384.Signing.PublicKey(x963Representation: point))
+            case .ecP521: key = .p521(try P521.Signing.PublicKey(x963Representation: point))
+            case .unknown, .malformed: throw SignatureError.malformed("not a signing key (\(read.keyClass.rawValue))")
             }
         }
 
-        /// The key re-encoded as an X.509 SubjectPublicKeyInfo (Java `PublicKey.getEncoded()`).
-        var spki: Data {
-            switch key {
-            case .p256(let key): return key.derRepresentation
-            case .p384(let key): return key.derRepresentation
-            case .p521(let key): return key.derRepresentation
-            }
-        }
-
-        /// `SHA256withECDSA` over `message`, whatever the curve.
+        /// SHA-256 on every curve, or the curve's own digest (SHA-384 for
+        /// P-384, SHA-512 for P-521). SHA-256 first: it is what servers sign
+        /// with today.
         func isValid(derSignature: Data, over message: Data) throws -> Bool {
-            let digest = SHA256.hash(data: message)
             switch key {
             case .p256(let key):
-                return key.isValidSignature(try P256.Signing.ECDSASignature(derRepresentation: derSignature), for: digest)
+                let signature = try P256.Signing.ECDSASignature(derRepresentation: derSignature)
+                return key.isValidSignature(signature, for: SHA256.hash(data: message))
             case .p384(let key):
-                return key.isValidSignature(try P384.Signing.ECDSASignature(derRepresentation: derSignature), for: digest)
+                let signature = try P384.Signing.ECDSASignature(derRepresentation: derSignature)
+                return key.isValidSignature(signature, for: SHA256.hash(data: message))
+                    || key.isValidSignature(signature, for: SHA384.hash(data: message))
             case .p521(let key):
-                return key.isValidSignature(try P521.Signing.ECDSASignature(derRepresentation: derSignature), for: digest)
+                let signature = try P521.Signing.ECDSASignature(derRepresentation: derSignature)
+                return key.isValidSignature(signature, for: SHA256.hash(data: message))
+                    || key.isValidSignature(signature, for: SHA512.hash(data: message))
             }
         }
     }

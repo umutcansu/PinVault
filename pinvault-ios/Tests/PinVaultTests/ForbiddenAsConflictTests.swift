@@ -50,7 +50,9 @@ final class ForbiddenAsConflictTests: XCTestCase {
         ))
         _ = try? await api.downloadVaultFileWithMeta(endpoint: "api/v1/vault/flags")
         for request in server.requests {
-            XCTAssertEqual(request.features, ["forbidden-as-409"], request.path)
+            // A vault download has a feature of its own (`keykinds`); the others send none.
+            let own = request.path.contains("/vault/flags") ? ["keykinds"] : []
+            XCTAssertEqual(request.features, own + ["forbidden-as-409"], request.path)
         }
         XCTAssertEqual(server.requestCount, 3)
     }

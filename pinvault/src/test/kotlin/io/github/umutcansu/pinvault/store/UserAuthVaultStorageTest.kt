@@ -352,6 +352,21 @@ class UserAuthVaultStorageTest {
     }
 
     @Test
+    fun `signatures too long for the record's two-byte length are refused at save, not stored with a wrapped length`() {
+        keys.ensureKey()
+        val envelope = SoftwareUserAuthKeys.serverEnvelope("content".toByteArray(), keys.publicKey())
+        val fits = listOf(SignatureEntry(keyId = "k", signature = "A".repeat(0xFFFF - 2)))
+        storage().saveSealedByServer("fits", envelope, 1, fits)
+        assertTrue(inner.exists("fits"))
+
+        val tooLong = listOf(SignatureEntry(keyId = "k", signature = "A".repeat(0xFFFF - 1)))
+        assertThrows(IllegalArgumentException::class.java) {
+            storage().saveSealedByServer("st", envelope, 1, tooLong)
+        }
+        assertFalse(inner.exists("st"))
+    }
+
+    @Test
     fun `malformed server envelope is refused at save`() {
         keys.ensureKey()
         assertThrows(IllegalArgumentException::class.java) {

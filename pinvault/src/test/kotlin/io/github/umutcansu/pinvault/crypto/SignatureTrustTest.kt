@@ -415,4 +415,139 @@ class SignatureTrustTest {
         t.applyKeySetUpdate(keySet(version = 1, keys = listOf(b.pub())))
         assertEquals(base, t.anchorsFingerprint())
     }
+
+    // ── Keys of a kind this library does not know, and keys that are no keys (SpkiKeys) ──
+
+    private val rsa: String = Base64.getEncoder().encodeToString(
+        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public.encoded
+    )
+
+    /** The key of [pair] with its point compressed: it names P-256 and is not a key this library (or any other) reads. */
+    private fun compressed(pair: KeyPair): String {
+        val spki = pair.public.encoded
+        val point = spki.copyOfRange(spki.size - 65, spki.size)
+        val short = byteArrayOf((0x02 + (point[64].toInt() and 1)).toByte()) + point.copyOfRange(1, 33)
+        return Base64.getEncoder().encodeToString(
+            byteArrayOf(0x30, 0x39) + spki.copyOfRange(2, 23) + byteArrayOf(0x03, 0x22, 0x00) + short
+        )
+    }
+
+    private fun sha256Hex(text: String) =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    @Test
+    fun `a key of an unknown kind in a key set is skipped, not a reason to refuse the set`() {
+        val t = trust(store = newStore())
+        assertTrue(t.applyKeySetUpdate(keySet(version = 1, keys = listOf(b.pub(), rsa))))
+        assertEquals(listOf(b.pub()), t.trustedKeys())
+        assertEquals(1, t.requiredSignatures())
+        assertTrue(t.verifyConfig(payload, listOf(b.entry(payload))).ok)
+        assertFalse("the set replaced the compiled-in key", t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+    }
+
+    @Test
+    fun `a key set needs as many keys the library verifies with as it requires`() {
+        val cases = mapOf(
+            "two required, one usable" to keySet(version = 1, keys = listOf(b.pub(), rsa), required = 2),
+            "only a key of an unknown kind" to keySet(version = 1, keys = listOf(rsa))
+        )
+        for ((name, set) in cases) {
+            val t = trust(store = newStore())
+            try {
+                t.applyKeySetUpdate(set)
+                fail("$name: expected SecurityException")
+            } catch (_: SecurityException) {
+                assertEquals("$name: nothing applied", 0, t.keySetVersion())
+                assertEquals("$name: the compiled-in key stays", listOf(a.pub()), t.trustedKeys())
+            }
+        }
+    }
+
+    @Test
+    fun `a key that is no key refuses the whole set`() {
+        val cases = mapOf(
+            "a compressed point" to compressed(b),
+            "empty text" to "",
+            "text that is not Base64" to "!!not-a-key!!",
+            "a key with a byte after it" to Base64.getEncoder().encodeToString(c.public.encoded + byteArrayOf(0))
+        )
+        for ((name, key) in cases) {
+            val t = trust(store = newStore())
+            try {
+                t.applyKeySetUpdate(keySet(version = 1, keys = listOf(b.pub(), key)))
+                fail("$name: expected SecurityException")
+            } catch (_: SecurityException) {
+                assertEquals("$name: nothing applied", 0, t.keySetVersion())
+            }
+        }
+    }
+
+    @Test
+    fun `a recovery key of an unknown kind still may not be listed as a signing key`() {
+        val t = trust(recoveryKeys = listOf(recovery.pub(), rsa), store = newStore())
+        try {
+            t.applyKeySetUpdate(keySet(version = 1, keys = listOf(b.pub(), rsa)))
+            fail("expected SecurityException")
+        } catch (e: SecurityException) {
+            assertTrue(e.message, e.message!!.contains("recovery key"))
+        }
+    }
+
+    @Test
+    fun `a stored set whose key list this library refuses does not bring the compiled-in keys back`() {
+        val store = newStore()
+        // As an earlier library stored it: signed by the recovery key, listing a key that is no key today.
+        store.save("default", keySet(version = 4, keys = listOf(compressed(b))))
+
+        val t = trust(store = store)
+        assertEquals(4, t.keySetVersion())
+        assertTrue(t.trustedKeys().isEmpty())
+        assertFalse("the compiled-in key does not come back", t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+
+        // The same set offered again is refused; a set with a higher version ends it.
+        try {
+            t.applyKeySetUpdate(keySet(version = 4, keys = listOf(compressed(b))))
+            fail("expected SecurityException")
+        } catch (_: SecurityException) {
+        }
+        assertTrue(t.applyKeySetUpdate(keySet(version = 5, keys = listOf(c.pub()))))
+        assertTrue(t.verifyConfig(payload, listOf(c.entry(payload))).ok)
+        assertEquals(listOf(c.pub()), trust(store = store).trustedKeys())
+    }
+
+    @Test
+    fun `a stored set the recovery keys did not sign still falls back to the compiled-in keys`() {
+        val store = newStore()
+        store.save("default", keySet(version = 4, keys = listOf(compressed(b)), signers = listOf(recovery2)))
+        val t = trust(store = store)
+        assertEquals(0, t.keySetVersion())
+        assertEquals(listOf(a.pub()), t.trustedKeys())
+    }
+
+    @Test
+    fun `compiled-in keys of an unknown kind sign nothing and stay in the fingerprint`() {
+        val t = trust(keys = listOf(a.pub(), rsa), recoveryKeys = emptyList())
+        assertEquals(listOf(a.pub()), t.trustedKeys())
+        assertTrue(t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+        assertEquals(
+            sha256Hex("pinvault-trust-anchors:v1\nsigning:1\n" + listOf(a.pub(), rsa).sorted().joinToString("") { "$it\n" } + "recovery:1\n"),
+            t.anchorsFingerprint()
+        )
+        // A key that is no key is not in it.
+        assertEquals(
+            trust(keys = listOf(a.pub()), recoveryKeys = emptyList()).anchorsFingerprint(),
+            trust(keys = listOf(a.pub(), "not-a-key", compressed(b)), recoveryKeys = emptyList()).anchorsFingerprint()
+        )
+    }
+
+    @Test
+    fun `the fingerprint of standard keys is the one earlier releases computed`() {
+        assertEquals(
+            sha256Hex("pinvault-trust-anchors:v1\nsigning:1\n${a.pub()}\nrecovery:1\n${recovery.pub()}\n"),
+            trust().anchorsFingerprint()
+        )
+        // A PEM spelling of the same key is the same anchor.
+        val pem = "-----BEGIN PUBLIC KEY-----\n" + a.pub().chunked(64).joinToString("\n") + "\n-----END PUBLIC KEY-----\n"
+        assertEquals(trust().anchorsFingerprint(), trust(keys = listOf(pem)).anchorsFingerprint())
+    }
 }

@@ -1,0 +1,53 @@
+crypto/ConfigSignatureVerifier.kt: KeyClass.EC_P256 to listOf("SHA256withECDSA"),
+crypto/ConfigSignatureVerifier.kt: KeyClass.EC_P384 to listOf("SHA256withECDSA", "SHA384withECDSA"),
+crypto/ConfigSignatureVerifier.kt: KeyClass.EC_P521 to listOf("SHA256withECDSA", "SHA512withECDSA"),
+crypto/ConfigSignatureVerifier.kt: val publicKey = KeyFactory.getInstance("EC")
+crypto/ConfigSignatureVerifier.kt: val sig = Signature.getInstance(algorithm)
+crypto/VaultFileDecryptor.kt: "SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT
+crypto/VaultFileDecryptor.kt: val aes = Cipher.getInstance("AES/GCM/NoPadding")
+crypto/VaultFileDecryptor.kt: val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+internal/ClientCertRenewer.kt: "EC", "ECDSA" -> "SHA256withECDSA"
+internal/ClientCertRenewer.kt: "RSA" -> "SHA256withRSA"
+internal/ClientCertRenewer.kt: java.security.Signature.getInstance(algorithm).run {
+internal/ClientCertRenewer.kt: val signature = java.security.Signature.getInstance(algorithm).run {
+internal/TokenProof.kt: val header = """{"typ":"dpop+jwt","alg":"ES256","jwk":{"kty":"EC","crv":"P-256","x":"$x","y":"$y"}}"""
+keystore/ClientIdentityKeyProvider.kt: .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+keystore/ClientIdentityKeyProvider.kt: Signature.getInstance("SHA256withECDSA").run {
+keystore/ClientIdentityKeyProvider.kt: const val ATTESTATION_EXTENSION_OID = "1.3.6.1.4.1.11129.2.1.17"
+keystore/ClientIdentityKeyProvider.kt: gen.initialize(ECGenParameterSpec("secp256r1"))
+keystore/ClientIdentityKeyProvider.kt: val gen = KeyPairGenerator.getInstance("EC")
+keystore/ClientIdentityKeyProvider.kt: val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+keystore/DeviceKeyProvider.kt: .setKeySize(2048)
+keystore/DeviceKeyProvider.kt: gen.initialize(2048)
+keystore/DeviceKeyProvider.kt: val gen = KeyPairGenerator.getInstance("RSA")
+keystore/DeviceKeyProvider.kt: val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+keystore/FreshAttestationKeys.kt: .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+keystore/FreshAttestationKeys.kt: KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+keystore/KeyInspector.kt: is PrivateKey -> KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE).getKeySpec(key, KeyInfo::class.java)
+keystore/UserAuthKeys.kt: .setKeySize(2048)
+keystore/UserAuthKeys.kt: Cipher.getInstance(UserAuthKeys.RSA_TRANSFORMATION).init(Cipher.DECRYPT_MODE, key, UserAuthKeys.OAEP)
+keystore/UserAuthKeys.kt: KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, ANDROID_KEYSTORE).apply {
+keystore/UserAuthKeys.kt: const val ATTESTATION_EXTENSION_OID = "1.3.6.1.4.1.11129.2.1.17"
+keystore/UserAuthKeys.kt: const val RSA_TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
+keystore/UserAuthKeys.kt: return Cipher.getInstance(UserAuthKeys.RSA_TRANSFORMATION).apply {
+keystore/UserAuthKeys.kt: return KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(certificate.publicKey.encoded))
+keystore/UserAuthKeys.kt: val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
+keystore/UserAuthKeys.kt: val info = KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE).getKeySpec(key, KeyInfo::class.java)
+ssl/ChainPinMatcher.kt: private const val SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
+ssl/DynamicSSLManager.kt: val sslCtx = SSLContext.getInstance("TLS")
+store/EncryptedFileStorageProvider.kt: .setKeySize(256)
+store/EncryptedFileStorageProvider.kt: private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+store/EncryptedFileStorageProvider.kt: val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)  ×3
+store/EncryptedFileStorageProvider.kt: val decCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+store/EncryptedFileStorageProvider.kt: val encCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+store/EncryptedFileStorageProvider.kt: val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+store/PrefsCipher.kt: .setKeySize(256)
+store/PrefsCipher.kt: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
+store/PrefsCipher.kt: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER).run {
+store/PrefsCipher.kt: Mac.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256).run {
+store/PrefsCipher.kt: private const val TRANSFORMATION = "AES/GCM/NoPadding"
+store/PrefsCipher.kt: val cipher = Cipher.getInstance(TRANSFORMATION)  ×2
+store/UserAuthVaultStorage.kt: private const val AES_GCM = "AES/GCM/NoPadding"
+store/UserAuthVaultStorage.kt: val cipher = Cipher.getInstance(AES_GCM)
+store/UserAuthVaultStorage.kt: val ciphertext = Cipher.getInstance(AES_GCM).run {
+store/UserAuthVaultStorage.kt: val wrapped = Cipher.getInstance(UserAuthKeys.RSA_TRANSFORMATION).run {

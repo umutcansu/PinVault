@@ -19,7 +19,15 @@ import org.junit.Test
 class ConfigApiBlockRulesTest {
 
     private val pins = listOf(HostPin("config.example.com", listOf("A".repeat(43) + "=", "B".repeat(43) + "=")))
-    private val key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+    private fun newKey(): String = java.util.Base64.getEncoder().encodeToString(
+        java.security.KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair().public.encoded
+    )
+
+    // Real keys: a block is held to having as many signing keys the library can verify with as it requires.
+    private val key = newKey()
+    private val secondKey = newKey()
+    private val recoveryKey = newKey()
 
     private fun builder(url: String = "https://config.example.com") =
         ConfigApiBlock.Builder("api", url).bootstrapPins(pins).signaturePublicKey(key)
@@ -52,17 +60,35 @@ class ConfigApiBlockRulesTest {
     )
 
     @Test
+    fun `a block must have as many signing keys the library can verify with as it requires`() {
+        val rsa = java.util.Base64.getEncoder().encodeToString(
+            java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public.encoded
+        )
+        // One good key and one of another kind, one signature required: fine, the other key signs nothing.
+        assertNull(constructed(keys = listOf(key, rsa), required = 1).configurationError())
+        // Two required: the raw count allows it, the usable count does not.
+        val error = constructed(keys = listOf(key, rsa), required = 2).configurationError()
+        assertTrue(error, error!!.contains("requiredSignatures(2)") && error.contains("1 of the 2 configured"))
+        // The same key written twice is one key.
+        val pem = "-----BEGIN PUBLIC KEY-----\n" + key.chunked(64).joinToString("\n") + "\n-----END PUBLIC KEY-----"
+        assertNotNull(constructed(keys = listOf(key, pem), required = 2).configurationError())
+        // No usable key at all: the block would start and refuse every config.
+        val none = constructed(keys = listOf("not-a-key"), required = 1).configurationError()
+        assertTrue(none, none!!.contains("0 of the 1 configured"))
+    }
+
+    @Test
     fun `the constructor cannot ask for more signatures than it has keys`() {
         assertNull(constructed().configurationError())
         // Used to pass init and then verify nothing: two signatures of one key never come.
         assertTrue(constructed(required = 2).configurationError()!!.contains("requiredSignatures(2)"))
         assertTrue(constructed(required = 0).configurationError()!!.contains("requiredSignatures(0)"))
-        assertNull(constructed(keys = listOf(key, key + "B"), required = 2).configurationError())
+        assertNull(constructed(keys = listOf(key, secondKey), required = 2).configurationError())
     }
 
     @Test
     fun `the constructor keeps recovery keys apart from signing keys`() {
-        val recovery = key + "R"
+        val recovery = recoveryKey
         assertNull(constructed(recovery = listOf(recovery)).configurationError())
         assertTrue(constructed(recovery = listOf(key)).configurationError()!!.contains("must not also be a signing key"))
         assertTrue(constructed(recovery = listOf(recovery), requiredRecovery = 2).configurationError()!!.contains("requiredRecoverySignatures(2)"))
@@ -82,7 +108,7 @@ class ConfigApiBlockRulesTest {
     @Test
     fun `the builder still throws on the key rules`() {
         try {
-            builder().signaturePublicKeys(key, key + "B").requiredSignatures(3).build()
+            builder().signaturePublicKeys(key, secondKey).requiredSignatures(3).build()
             fail("three signatures of two keys")
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message!!.contains("requiredSignatures(3)"))
