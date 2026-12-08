@@ -30,6 +30,8 @@ final class AttestationCoordinator: Sendable {
     /// Builds a manager for every block of `config` with `attestation()`.
     ///
     /// - Parameters:
+    ///   - isUsable: false for a block that must not attest (its configuration
+    ///     is refused); it gets no manager, as if it did not ask for attestation.
     ///   - api: the block's ``CertificateConfigApi``; attestation goes through
     ///     it when it is the library's own (adopts ``AttestationApi``).
     ///   - identityKey: the block's device key (its mTLS identity key, `clientCertLabel`).
@@ -43,6 +45,7 @@ final class AttestationCoordinator: Sendable {
     ///   - probe: the report builder; nil = ``DeviceIntegrityProbe/forConfig(_:defaultVerdictProvider:)``.
     convenience init(
         config: PinVaultConfig,
+        isUsable: (ConfigApiBlock) -> Bool = { _ in true },
         api: (ConfigApiBlock) -> (any CertificateConfigApi)?,
         identityKey: @escaping @Sendable (ConfigApiBlock) throws -> any ClientIdentityKeyProvider,
         deviceId: @escaping @Sendable () -> String?,
@@ -58,7 +61,7 @@ final class AttestationCoordinator: Sendable {
             try await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000)
         }
     ) {
-        let attesting = config.orderedConfigApis.filter(\.attestationEnabled)
+        let attesting = config.orderedConfigApis.filter { $0.attestationEnabled && isUsable($0) }
         let probe = attesting.isEmpty ? nil : (probe ?? DeviceIntegrityProbe.forConfig(config))
         let roundAware = probe?.verdictProvider as? any AttestationRoundVerdictProvider
         let managers = attesting.map { block -> AttestationManager in

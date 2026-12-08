@@ -4,6 +4,22 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.16.0 to the next release
+
+**Android: clients obtained before `reset()` stay closed.** `getClient()` and
+`applyTo` clients built before `PinVault.reset()` (or by an `init` that
+failed) refuse every handshake for good, also after the next `init`; their pin
+recovery no longer fetches a config. (An `applyTo` client used to follow
+whichever init ran last.) A client kept across a reset — a DI singleton, say —
+has to be built again after the next `init`. iOS has behaved like this since 2.2.0.
+
+**A start that arrives while another runs waits for it.** Two `init` / `start`
+calls at once return the same result, the first one's; the second no longer
+answers Ready before a config is loaded.
+
+**iOS: a second `start(config:)` keeps the running config.** Call `reset()`
+first to start with another one (the React Native and Flutter bridges do).
+
 ## Upgrading from 2.14.0 to 2.15.0
 
 **An app whose Config API block uses an unusual client certificate label may

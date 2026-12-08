@@ -452,6 +452,53 @@ final class SSLCertificateUpdaterTests: XCTestCase {
         guard case .failed(let reason, let exception) = result else { return XCTFail("\(result)") }
         XCTAssertTrue(reason.hasPrefix("Force update required but backend unreachable"), reason)
         guard case .forceUpdateFailed? = exception as? PinVaultError else { return XCTFail("\(String(describing: exception))") }
+        XCTAssertNil(provider.currentConfig, "loaded for the fetch, taken out again when it failed")
+        XCTAssertEqual(provider.getVersion(), 0)
+    }
+
+    // Kotlin `init that fails a forced update unloads the stored config, and the next update loads it again`.
+    func testAStartThatFailsAForcedUpdateUnloadsTheStoredConfigAndTheNextUpdateLoadsItAgain() async throws {
+        let refused = config(7, pins: [host(7)], forceUpdate: true, issuedAt: 1_000)
+        try stored(refused)
+        api.fails("backend unreachable")
+        let updater = updater()
+
+        guard case .failed(_, let exception) = try await updater.initializeAndUpdate(),
+              case .forceUpdateFailed? = exception as? PinVaultError else { return XCTFail("forceUpdateFailed expected") }
+        XCTAssertNil(provider.currentConfig)
+
+        // The backend answers again with the very same config: nothing new to
+        // apply (alreadyCurrent), but it is confirmed and has to be loaded.
+        api.returns(refused)
+        let update = await updater.updateNow()
+        XCTAssertEqual(update, .alreadyCurrent)
+        XCTAssertEqual(provider.currentConfig, refused)
+        XCTAssertEqual(provider.getVersion(), refused.computedVersion())
+    }
+
+    // Kotlin `after a failed forced update a config with the flag cleared is loaded too`.
+    func testAfterAFailedForcedUpdateAConfigWithTheFlagClearedIsLoadedToo() async throws {
+        let refused = config(7, pins: [host(7)], forceUpdate: true)
+        try stored(refused)
+        api.fails()
+        let updater = updater()
+        guard case .failed = try await updater.initializeAndUpdate() else { return XCTFail("failed expected") }
+        XCTAssertNil(provider.currentConfig)
+
+        // Same pins, force switched off: written back in place — which, with
+        // nothing loaded, has to load it (with pin recovery).
+        var relaxed = refused
+        relaxed.forceUpdate = false
+        api.returns(relaxed)
+        let update = await updater.updateNow()
+        XCTAssertEqual(update, .alreadyCurrent)
+        XCTAssertEqual(provider.currentConfig, relaxed)
+    }
+
+    func testWithoutAClientCertificateAStoredForceUpdateConfigIsTakenOutOfTheSessions() async throws {
+        try stored(config(7, pins: [host(7, forceUpdate: true)], forceUpdate: true))
+        _ = try await updater().initializeAndUpdate(needsClientCertificate: true)
+        XCTAssertNil(provider.currentConfig)
     }
 
     func testAStoredConfigStartsOfflineWithItsVersion() async throws {

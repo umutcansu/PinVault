@@ -123,13 +123,19 @@ final class HttpClientProvider: @unchecked Sendable {
     /// `expiresAt`). Should the pins differ after all, the change is treated as
     /// what it is (``DynamicSSLManager/onPinsChanged()``). Sessions read the
     /// config on every request, so the new object takes effect at once.
+    ///
+    /// With nothing loaded (before the first swap, after ``reset()``) this is a
+    /// ``swap(_:)``: the session handed out then is the fail-closed one without
+    /// the recovery interceptor, and keeping it would leave the block without
+    /// pin recovery until the next real swap (Kotlin does the same).
     func replaceConfigInPlace(_ newConfig: CertificateConfig) {
-        let pinsChanged = state.withLock { state -> Bool in
-            let changed = state.config.map { Self.pinShape($0) != Self.pinShape(newConfig) } ?? true
+        let pinsChanged = state.withLock { state -> Bool? in
+            guard let current = state.config else { return nil }
             state.config = newConfig
             state.version = newConfig.computedVersion()
-            return changed
+            return Self.pinShape(current) != Self.pinShape(newConfig)
         }
+        guard let pinsChanged else { return swap(newConfig) }
         if pinsChanged { sslManager.onPinsChanged() }
     }
 

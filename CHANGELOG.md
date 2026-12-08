@@ -87,6 +87,43 @@
   alone. Identities revoked before this change keep what they kept: repeat the
   revocation (`DELETE /api/v1/client-certs/{id}` on a revoked id is allowed) to
   cut their device off.
+- **Libraries: a refused config stays out of the clients on iOS too.** A start
+  that ends "Force update required but backend unreachable" (or, on a device
+  without its client certificate, with a stored config that demands an
+  update) took the stored config out of the clients on Android only; on iOS
+  the sessions kept handshaking with it. Now both platforms unload it and load
+  it again once the backend confirms it. iOS: a config that comes back while
+  nothing is loaded is loaded with pin recovery (it used to keep the
+  fail-closed session without recovery until the next real change).
+- **Libraries: one start sets PinVault up.** A start that arrives while another
+  is still setting up waits for that one's result and returns it; it used to
+  answer Ready at once, before any config was loaded (iOS also built a second
+  set of clients and keys). `reset()` lets go of a start still running: the
+  next start sets up afresh, and the abandoned one, should it fail later, no
+  longer marks the newer setup uninitialized or retires its clients. iOS: a
+  second start in code mode no longer replaces the running config (Android has
+  always ignored it).
+- **Libraries: a block its configuration refuses cannot be reached by other
+  roads.** Android `updateNow()` (and the periodic worker) went straight to the
+  default block's updater, past the refusal; it goes through the block now.
+  On both platforms such a block no longer attests, so no config arrives
+  through an attestation answer either. iOS `updateNow()` falls back to the
+  updater only in static-pin mode.
+- **Libraries: clients handed out before `reset()` or by a failed start stay
+  closed.** Android: their pin recovery fetched a config again after
+  `reset()`, which brought pinning back to a client the documentation says
+  refuses; now it fetches nothing (as on iOS). Android `applyTo` and
+  `getClient(settings)` clients also read the config of the setup they were
+  built from, not of whichever init runs later, so they no longer come back
+  after the next `init` either. Both platforms: the sessions of a start that
+  failed do the same. Build clients again after the next start.
+- **Android: a `wss://` upgrade is checked against the live config.** OkHttp
+  runs a WebSocket upgrade without network interceptors, so over a pooled
+  connection a socket opened after the config had expired or after `reset()`.
+  `applyTo` clients now refuse such an upgrade (`SSLHandshakeException`, as a
+  failed handshake), and so does React Native's WebSocket client. Still open:
+  the certificates of a reused connection or resumed TLS session are not
+  compared with the pins again for an upgrade.
 - **Docs and samples: which networking libraries are pinned.** The READMEs say,
   per platform, which libraries are pinned as they are (Retrofit, Ktor's OkHttp
   engine, Coil, Glide, Apollo; RN's `fetch` / axios / `<Image>`), which need

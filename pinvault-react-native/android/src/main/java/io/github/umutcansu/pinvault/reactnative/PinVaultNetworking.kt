@@ -367,6 +367,9 @@ internal class NetworkPinning(
         val forwarding = ForwardingSocketFactory { template?.sslSocketFactory }
         builder.sslSocketFactory(forwarding, ForwardingTrustManager { template?.x509TrustManager })
         if (httpsGate !in builder.interceptors()) builder.addInterceptor(httpsGate)
+        // A WebSocket upgrade skips network interceptors: the current start's
+        // config check for it (expiry, host covered) runs here instead.
+        if (upgradeCheck !in builder.interceptors()) builder.addInterceptor(upgradeCheck)
         // The current start's network interceptors (the per-request pin check of a pooled
         // or coalesced connection, among them) run for these clients too.
         if (forwardingNetwork !in builder.networkInterceptors()) builder.addNetworkInterceptor(forwardingNetwork)
@@ -389,6 +392,12 @@ internal class NetworkPinning(
                 throw IOException("requirePinnedReactNativeNetworking: React Native's networking hooks are no longer PinVault's")
             }
         }
+        chain.proceed(chain.request())
+    }
+
+    /** The current start's `wss://` upgrade check (`PinVault.applyTo`'s, through the template). */
+    private val upgradeCheck = Interceptor { chain ->
+        template?.let { BridgeNetworking.checkWebSocketUpgrade(it, chain.request()) }
         chain.proceed(chain.request())
     }
 

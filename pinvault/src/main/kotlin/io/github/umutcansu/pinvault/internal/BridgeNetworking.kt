@@ -47,4 +47,20 @@ object BridgeNetworking {
     fun hardenBuilder(builder: OkHttpClient.Builder, httpsOnly: Boolean, wrapCookieJar: Boolean) {
         builder.hardenHops(httpsOnly, wrapCookieJar)
     }
+
+    /**
+     * The config check `PinVault.applyTo` gives a WebSocket upgrade, for a
+     * builder that copies only the network interceptors of an `applyTo`
+     * client ([pinned]) — React Native's WebSocket client. OkHttp runs an
+     * upgrade without network interceptors, so without this a `wss://`
+     * socket opened after the config had expired, or after `reset()`.
+     *
+     * Throws [javax.net.ssl.SSLHandshakeException] when [request] is a
+     * `wss://` upgrade [pinned]'s live config does not allow (none, expired,
+     * host not covered); does nothing for any other request.
+     */
+    @JvmStatic
+    fun checkWebSocketUpgrade(pinned: OkHttpClient, request: okhttp3.Request) {
+        pinned.interceptors.filterIsInstance<io.github.umutcansu.pinvault.ssl.WebSocketConfigCheck>().forEach { it.check(request) }
+    }
 }

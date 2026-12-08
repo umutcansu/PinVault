@@ -44,7 +44,7 @@ internal class ConfigApiClient(
      * Callback fired when a pin-mismatch recovery updates config for THIS
      * block. PinVault forwards the [UpdateResult] to its public listener.
      */
-    recoveryListener: (UpdateResult) -> Unit = { },
+    private val recoveryListener: (UpdateResult) -> Unit = { },
     /** The device identity key behind a CSR-enrolled certificate, per label. Tests pass a software key. */
     private val identityKeyFactory: (label: String) -> ClientIdentityKeyProvider = { ClientIdentityKeyProvider.androidKeystore(it) },
     /**
@@ -239,7 +239,9 @@ internal class ConfigApiClient(
             onRefusedOverMtls = { leaf -> if (revocation.refusedOnConnection(leaf)) onIdentityRevoked() }
         )
 
-        attestation = if (!block.attestationEnabled) {
+        // A block its configuration refuses never attests: the config an
+        // attestation answer carries would reach the updater past the refusal.
+        attestation = if (!block.attestationEnabled || configurationError != null) {
             null
         } else {
             val probe = io.github.umutcansu.pinvault.integrity.DeviceIntegrityProbe(
@@ -267,22 +269,42 @@ internal class ConfigApiClient(
         }
 
         // Pin mismatch recovery hooks into this block's updater only.
-        clientProvider.recoveryUpdater = suspend {
-            val before = clientProvider.currentConfig
-            val wasExpired = before != null && before.expiresAt > 0L &&
-                trustedClock.now() >= io.github.umutcansu.pinvault.ssl.ConfigExpiry.deadline(before.expiresAt, expiredConfigGraceMs)
-            val result = updateNow()
-            recoveryListener(result)
-            // An expired config refreshed in place (same pins, newer expiresAt)
-            // is AlreadyCurrent, yet the retry now succeeds: try it too. Only
-            // then: every fetch writes a fresher issuedAt back in place, so
-            // "the config object changed" alone would call a real mismatch
-            // repaired and retry it for ever.
-            result is UpdateResult.Updated ||
-                (result is UpdateResult.AlreadyCurrent && wasExpired && clientProvider.currentConfig !== before)
-        }
+        clientProvider.recoveryUpdater = suspend { recoveryUpdate() }
 
         Timber.d("ConfigApiClient[%s] ready → %s", block.id, block.configUrl)
+    }
+
+    /**
+     * Set by `PinVault.reset()` and by an init that failed: the block's
+     * clients stay fail-closed until the next init builds new ones — their
+     * pin recovery fetches nothing (iOS `retire()`).
+     */
+    @Volatile
+    private var retired = false
+
+    /** See [retired]. */
+    fun retire() {
+        retired = true
+    }
+
+    /** The refetch pin recovery runs: true when the retry may now succeed. */
+    private suspend fun recoveryUpdate(): Boolean {
+        if (retired) {
+            Timber.w("ConfigApiClient[%s]: PinVault was reset or its init failed — no config refetch until it is initialized again", block.id)
+            return false
+        }
+        val before = clientProvider.currentConfig
+        val wasExpired = before != null && before.expiresAt > 0L &&
+            trustedClock.now() >= io.github.umutcansu.pinvault.ssl.ConfigExpiry.deadline(before.expiresAt, expiredConfigGraceMs)
+        val result = updateNow()
+        recoveryListener(result)
+        // An expired config refreshed in place (same pins, newer expiresAt)
+        // is AlreadyCurrent, yet the retry now succeeds: try it too. Only
+        // then: every fetch writes a fresher issuedAt back in place, so
+        // "the config object changed" alone would call a real mismatch
+        // repaired and retry it for ever.
+        return result is UpdateResult.Updated ||
+            (result is UpdateResult.AlreadyCurrent && wasExpired && clientProvider.currentConfig !== before)
     }
 
     /** The identity key behind this block's client certificate. */
