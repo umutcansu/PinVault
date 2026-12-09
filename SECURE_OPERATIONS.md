@@ -279,6 +279,21 @@ What every released library accepts, so nothing below waits for a library upgrad
 
 **What this does not buy.** P-384 is not post-quantum. It is the curve the current guidance for long-lived systems names, and going through the move once shows that the compiled-in keys of your app can be changed at all — which a post-quantum signature will need in the same way.
 
+### Secrets in recorded traffic
+
+Someone who records TLS traffic today and keeps it may read it once a quantum computer can break the key exchange (X25519, the P-curves). Signatures are a different matter: a key broken later forges from then on, it does not open what was sent before ("Leaving P-256" above). Whether a connection is already protected depends on the TLS stacks at both ends — the phone's OkHttp / Conscrypt or URLSession and your server or proxy offering a hybrid group such as `X25519MLKEM768` — not on PinVault. Until both ends do, treat a secret that crosses the network as readable by that recorder later, and ask how long it stays useful.
+
+| What crosses the network | Stays useful | What to do |
+|---|---|---|
+| Management API key (`API_KEY`, `ADMIN_KEYS`), on every admin request | until you change it | Keep the management listener off the internet (the compose file binds it to `127.0.0.1`; reach it through an SSH tunnel). Change keys on a schedule, and after any period in which admin traffic crossed a network you do not control: new value in `API_KEY` / `ADMIN_KEYS`, restart. |
+| Vault file token (`X-Vault-Token`), on every download of a `token` / `token_mtls` file | until revoked: tokens do not expire | Issue tokens again on a schedule (`POST …/vault/{key}/tokens` for the device, then `DELETE …/vault/tokens/{id}` for the old one). Prefer `mtls` / `token_mtls` files: a recorded certificate is no use without the device's private key, which never leaves the Keystore / Keychain. |
+| Enrollment token or code | until spent or expired (`ENROLLMENT_TOKEN_TTL_SECONDS`, default 24 h) | Nothing after it is spent. Keep codes short-lived; stop a policy whose devices have all enrolled. |
+| A server-made device key (P12 answer with `X-P12-Password`) | as long as the certificate | Use CSR enrollment (the default): the private key is made on the phone and never travels. A block with `allowServerGeneratedKey()` gives the recorder the key itself. |
+| Vault file contents | as long as the content matters | `end_to_end` and `user_auth` files are encrypted to a device key before TLS; that key is RSA, which a quantum computer breaks as well, so it is a second lock, not a quantum-safe one. Do not put long-lived secrets in a vault file whose `encryption` is `none` or `at_rest`. |
+| `PinVault-Token`, signed configs, pins | minutes / public | Nothing: short-lived or not secret. |
+
+**After the ends speak a hybrid group,** what was recorded before stays as exposed as it was: change the long-lived values above once more, after the switch.
+
 ### Wrong pins were published
 
 With `PIN_LIVE_CHECK=enforce` this is refused unless someone overrode it, and every override is audited and notified. If it happens anyway:

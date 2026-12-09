@@ -869,7 +869,8 @@ Object.assign(i18n.tr, {
   setupCertsMtlsOff: 'mTLS Config API yok; bu bölüm yalnızca mTLS dinleyici açılınca anlamlıdır.',
   setupCertsLoadError: 'Sertifika bilgisi alınamadı',
   setupCertsOpen: 'Aç', setupCertsOpenBootstrap: 'Bootstrap sekmesi', setupCertsOpenMtls: 'mTLS sekmesi', setupCertsOpenHost: 'Host sayfası', setupCertsOpenVault: 'Vault sekmesi',
-  setupCertsColWhat: 'Ne', setupCertsColNow: 'Şu an', setupCertsColGo: 'Nerede değişir',
+  setupCertsColWhat: 'Ne', setupCertsColNow: 'Şu an', setupCertsColKey: 'Anahtar', setupCertsColGo: 'Nerede değişir',
+  setupCertsKeyKind: 'Anahtar türü', setupCertsBackupKind: 'saklanan yedek anahtar', setupCertsServerCaKind: 'kurtarma kapısının CA\'sı',
   setupCertsSubject: 'Sertifika', setupCertsNames: 'Adlar (SAN)', setupCertsPins: 'Pin\'ler', setupCertsListeners: 'Dinleyiciler',
   setupCertsClientCaPin: 'Client CA pin\'i (clientCaPins)', setupCertsDevices: 'Kayıtlı cihaz', setupCertsSource: 'Kaynak', setupCertsScope: 'Config API',
   setupCertsSource_generated: 'sunucu üretti', setupCertsSource_uploaded: 'yüklendi', setupCertsSource_fetched: 'URL\'den alındı', setupCertsSource_manual: 'elle girildi',
@@ -923,7 +924,8 @@ Object.assign(i18n.en, {
   setupCertsMtlsOff: 'No mTLS Config API; this part matters once an mTLS listener exists.',
   setupCertsLoadError: 'Certificate facts could not be loaded',
   setupCertsOpen: 'Open', setupCertsOpenBootstrap: 'Bootstrap tab', setupCertsOpenMtls: 'mTLS tab', setupCertsOpenHost: 'Host page', setupCertsOpenVault: 'Vault tab',
-  setupCertsColWhat: 'What', setupCertsColNow: 'Now', setupCertsColGo: 'Where it changes',
+  setupCertsColWhat: 'What', setupCertsColNow: 'Now', setupCertsColKey: 'Key', setupCertsColGo: 'Where it changes',
+  setupCertsKeyKind: 'Key kind', setupCertsBackupKind: 'stored backup key', setupCertsServerCaKind: 'recovery door CA',
   setupCertsSubject: 'Certificate', setupCertsNames: 'Names (SAN)', setupCertsPins: 'Pins', setupCertsListeners: 'Listeners',
   setupCertsClientCaPin: 'Client CA pin (clientCaPins)', setupCertsDevices: 'Enrolled devices', setupCertsSource: 'Source', setupCertsScope: 'Config API',
   setupCertsSource_generated: 'server-made', setupCertsSource_uploaded: 'uploaded', setupCertsSource_fetched: 'from URL', setupCertsSource_manual: 'entered by hand',
@@ -963,6 +965,7 @@ function setupCertRow(c) {
       <td>${setupLevelBadge(c.level)}</td>
       <td><b>${esc(t('setupc_' + c.id))}</b><div class="muted small">${esc(t('setupc_' + c.id + '_why'))}</div>${setupHowtoButton(key, c)}</td>
       <td class="mono small">${esc(c.current)}</td>
+      <td class="small" data-setup-key-kind>${c.keyKind ? esc(c.keyKind) : '<span class="muted">—</span>'}</td>
       <td>${go}</td>
     </tr>${setupHowtoRow(key, c, c.configApiId)}`;
 }
@@ -996,7 +999,7 @@ function setupCertVaultRows(rows) {
 
 function setupCertTable(rows) {
   return `<table class="data-table">
-      <thead><tr><th></th><th>${t('setupCertsColWhat')}</th><th>${t('setupCertsColNow')}</th><th>${t('setupCertsColGo')}</th></tr></thead>
+      <thead><tr><th></th><th>${t('setupCertsColWhat')}</th><th>${t('setupCertsColNow')}</th><th>${t('setupCertsColKey')}</th><th>${t('setupCertsColGo')}</th></tr></thead>
       <tbody>${rows.map(setupCertRow).join('')}</tbody>
     </table>`;
 }
@@ -1024,6 +1027,7 @@ function setupCertsStep() {
       ${cert ? `<div class="muted small" style="margin-bottom:8px">
         <div><b>${t('setupCertsSubject')}:</b> <span class="mono">${esc(cert.subject)}</span> · ${esc(t('certValidUntil'))} ${esc(when(cert.notAfter))}</div>
         <div><b>${t('setupCertsNames')}:</b> <span class="mono">${esc((cert.subjectAltNames || []).join(', ') || '—')}</span></div>
+        ${cert.keyKind ? `<div><b>${t('setupCertsKeyKind')}:</b> <span id="setup-certs-config-api-kind">${esc(cert.keyKind)}</span>${cert.backupKeyKind ? ` · ${esc(t('setupCertsBackupKind'))}: ${esc(cert.backupKeyKind)}` : ''}</div>` : ''}
         <div><b>${t('setupCertsPins')}:</b> <span class="mono">${(cert.pins || []).map(p => esc(p.slice(0, 16)) + '…').join(', ')}</span></div>
         <div><b>${t('setupCertsListeners')}:</b> ${(d.listeners || []).map(l => `<span class="mono">${esc(l.id)} :${esc(l.port)} ${esc(l.mode.toUpperCase())}</span>`).join(', ') || '—'}</div>
       </div>` : ''}
@@ -1038,6 +1042,7 @@ function setupCertsStep() {
       ${d.clientCa ? `<div class="muted small" style="margin-bottom:8px">
         <div><b>${t('setupCertsSubject')}:</b> <span class="mono">${esc(d.clientCa.subject)}</span> · ${esc(t('certValidUntil'))} ${esc(when(d.clientCa.notAfter))}</div>
         <div><b>${t('setupCertsClientCaPin')}:</b> <span class="mono" id="setup-certs-client-ca-pin">${esc(d.clientCa.pin)}</span></div>
+        ${d.clientCa.keyKind ? `<div><b>${t('setupCertsKeyKind')}:</b> <span id="setup-certs-client-ca-kind">${esc(d.clientCa.keyKind)}</span>${d.serverCa && d.serverCa.keyKind ? ` · ${esc(t('setupCertsServerCaKind'))}: <span id="setup-certs-server-ca-kind">${esc(d.serverCa.keyKind)}</span>` : ''}</div>` : ''}
       </div>` : ''}
       ${mtlsRows.length ? setupCertTable(mtlsRows) : `<div class="muted">${esc(t('setupCertsMtlsOff'))}</div>`}
     </div>`;

@@ -75,6 +75,12 @@ test('Kurulum: sihirbazın "Sertifikalar" adımı her sertifikayı rozetle liste
       await expect(check('config_api_cert_source')).toContainText('self-signed, pinned');
       await expect(check('config_api_backup_key')).toHaveAttribute('data-setup-level', 'ok');
       await expect(check('config_api_cert_name')).toHaveAttribute('data-setup-level', 'ok');
+      // "Anahtar" sütunu: sertifikanın ve saklanan yedeğin anahtar türü (RSA 2048 /
+      // RSA 3072); kaynağın satırında anahtar yok, tire görünür. Client CA EC P-256 / P-384.
+      await expect(check('config_api_cert').locator('[data-setup-key-kind]')).toHaveText(/^RSA (2048|3072)$/);
+      await expect(check('config_api_backup_key').locator('[data-setup-key-kind]')).toHaveText(/^RSA (2048|3072)$/);
+      await expect(check('config_api_cert_source').locator('[data-setup-key-kind]')).toHaveText('—');
+      await expect(page.locator('#setup-certs-client-ca-kind')).toHaveText(/^EC P-(256|384)$/);
       await dashboard.snapCard('#setup-certs-config-api', 'Config API sertifikası kartı');
     });
 

@@ -2,6 +2,14 @@
 
 ## Unreleased — P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
+- **Dashboard: the setup wizard's Certificates step names each key's kind,**
+  in a new "Key" column and on the Config API and mTLS cards (RSA 2048 /
+  RSA 3072 for the Config API certificate and its stored backup, EC P-256 /
+  P-384 for the client CA and the recovery door's CA). **SECURE_OPERATIONS:
+  "Secrets in recorded traffic"** lists what crosses the network, how long it
+  stays useful to someone who records TLS today and decrypts it later, and
+  what to change (management key, vault tokens that never expire, server-made
+  device keys, vault files without end-to-end encryption).
 - **Server: the keys it makes for itself can be P-384 or RSA 3072, and a CA
   is never made while the server runs.** Nothing changes for a server that
   sets none of this. `CLIENT_CA_CURVE` and `SERVER_CA_CURVE` (`P-256`,
