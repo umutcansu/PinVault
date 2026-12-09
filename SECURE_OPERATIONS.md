@@ -292,6 +292,15 @@ Someone who records TLS traffic today and keeps it may read it once a quantum co
 | Vault file contents | as long as the content matters | `end_to_end` and `user_auth` files are encrypted to a device key before TLS; that key is RSA, which a quantum computer breaks as well, so it is a second lock, not a quantum-safe one. Do not put long-lived secrets in a vault file whose `encryption` is `none` or `at_rest`. |
 | `PinVault-Token`, signed configs, pins | minutes / public | Nothing: short-lived or not secret. |
 
+**Where the ends stand (measured 2026-12-09, CRYPTO_INVENTORY "Key exchange, measured").** iOS 26 offers `X25519MLKEM768` and PinVault's pinned client takes it; no Android version measured (7.0 to 16) offers it to apps. The reference server runs on JDK 17, which does not know the group: every listener answers x25519. JDK 27 adds it and turns it on by default; nginx with OpenSSL 3.5 and Caddy 2.11 do it today with their defaults. What a proxy in front costs, listener by listener:
+
+- **Management HTTPS:** nothing new — the compose file already expects a TLS reverse proxy for remote access.
+- **Config API (TLS):** the app pins this listener's key (the bootstrap pins), so the proxy must serve the same certificate and hold its private key, and a renewal of that certificate (`ConfigApiCertAutoRenew`) has to reach the proxy too. Set `TRUSTED_PROXIES` so per-address limits see the device, not the proxy.
+- **mTLS Config API:** cannot go behind a proxy that ends TLS: the server reads the device's certificate from its own TLS session (`RevocationGate`, `DeviceIdBinding`).
+- **Recovery door:** pinned to the server CA; a proxy needs a certificate from that CA. Renewal proves itself with the CSR signature, not TLS, so it works through a proxy.
+
+The secrets in the table above travel mostly over the management listener and the Config API listeners, so the proxy buys the most on management first. Moving the server to a newer JDK is a separate decision.
+
 **After the ends speak a hybrid group,** what was recorded before stays as exposed as it was: change the long-lived values above once more, after the switch.
 
 ### Wrong pins were published

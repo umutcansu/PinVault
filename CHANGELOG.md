@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased — P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
+## Unreleased — TLS key exchange measured; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
+- **Measured: which TLS key exchange the phones and the server agree on.**
+  E2E T01 (a pinned request to a site that accepts the post-quantum hybrid
+  group `X25519MLKEM768`, through a recorder that reads the ClientHello and
+  ServerHello) and T02 (every server listener, no device). iOS 26 offers the
+  hybrid group and the pinned client takes it; Android 7 to 16 do not offer it;
+  the server (JDK 17) answers x25519 on every listener, nginx and Caddy in
+  front would answer with the hybrid group. Table in CRYPTO_INVENTORY "Key
+  exchange, measured"; what a proxy costs per listener in SECURE_OPERATIONS
+  "Secrets in recorded traffic". Nothing in the libraries or the server
+  changed.
 - **Dashboard: the setup wizard's Certificates step names each key's kind,**
   in a new "Key" column and on the Config API and mTLS cards (RSA 2048 /
   RSA 3072 for the Config API certificate and its stored backup, EC P-256 /

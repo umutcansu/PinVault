@@ -58,10 +58,14 @@ function createChain(label, names, caCurve = 'P-256', { leafKeyFrom } = {}) {
 
 /**
  * [chain]'i yaprak + otorite olarak sunan bir https sunucusu açar (tüm
- * arayüzlerde; [port] verilmezse boş bir port).
+ * arayüzlerde; [port] verilmezse boş bir port). [groups]: sunucunun kabul ettiği
+ * anahtar değişimi grupları, OpenSSL adlarıyla ve tercih sırasıyla (ör.
+ * "X25519MLKEM768:X25519:P-256"); verilmezse Node'un varsayılanı.
  */
-async function serve(chain, { port = 0 } = {}) {
-  const server = https.createServer({ key: chain.leafKey, cert: chain.leafPem + chain.caPem }, (req, res) => {
+async function serve(chain, { port = 0, groups } = {}) {
+  const options = { key: chain.leafKey, cert: chain.leafPem + chain.caPem };
+  if (groups) options.ecdhCurve = groups;
+  const server = https.createServer(options, (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('ok');
   });

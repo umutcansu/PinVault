@@ -204,6 +204,36 @@ refreshed this way.
   signature schemes (`TlsHardening`). A scheme that is not on the list is
   not offered.
 
+### Key exchange, measured (2026-12-09)
+
+E2E T01 puts a recorder (`sample-e2e/lib/tlsGroupRecorder.js`) in front of a
+site that accepts the hybrid group `X25519MLKEM768` and has the sample app
+make a pinned request to it; T02 asks each server listener with a client that
+offers the hybrid group and x25519 together (as iOS 26 and Chrome do).
+Emulator and simulator images; a phone's Conscrypt module is updated through
+Google Play, so a real device may differ from its emulator.
+
+| Client | Offers | With a site that accepts the hybrid group |
+|---|---|---|
+| Android 7.0 (API 24) | TLS 1.2; secp256r1 only | TLS 1.2, secp256r1 |
+| Android 9 (API 28) | TLS 1.2; x25519, secp256r1, secp384r1 | TLS 1.2, x25519 |
+| Android 13 (API 33) | TLS 1.3 (x25519 share) | TLS 1.3, x25519 |
+| Android 16 (API 36 and 36.1; Conscrypt module 360527520 / 361153320) | TLS 1.3 (x25519 share) | TLS 1.3, x25519 |
+| iOS 18.0 simulator | TLS 1.3 (x25519 share) | TLS 1.3, x25519 |
+| iOS 26.5 simulator | TLS 1.3 (X25519MLKEM768 + x25519 shares) | **TLS 1.3, X25519MLKEM768** — with a classical site x25519, no retry |
+
+| Server | Answers the hybrid offer with |
+|---|---|
+| demo-server, every listener (JDK 17) | x25519 |
+| A plain JSSE server on JDK 17 and on JDK 21 | x25519 (neither knows the hybrid group; JDK 27 adds it, on by default — JEP 527) |
+| nginx 1.31 (OpenSSL 3.5.9), defaults | X25519MLKEM768 |
+| Caddy 2.11.2, defaults | X25519MLKEM768 |
+
+So today the pinned client takes whatever the platform offers: iOS 26 gets
+the hybrid group from any server that speaks it, no Android version measured
+offers it to apps. A hybrid connection needs both ends; for the server side
+see SECURE_OPERATIONS "Secrets in recorded traffic".
+
 ## The server's own certificates
 
 | Certificate | Key | Signed with |

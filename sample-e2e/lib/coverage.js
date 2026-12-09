@@ -29,6 +29,7 @@ const GROUPS = {
   U: 'Sürüm yükseltme',
   I: "iOS'a özgü",
   X: 'Çapraz etkileşimler (bileşik)',
+  T: 'TLS anahtar değişimi (ölçüm)',
 };
 
 const FEATURES = [
@@ -213,6 +214,9 @@ const FEATURES = [
   { id: 'X-canli-iptal-yeniden-dogus', group: 'X', feature: 'Canlı iptal zinciri ve yeniden doğuş: sıcak mTLS bağlantısı ve Vault oturumu varken kimlik iptali → anında mTLS + Vault (403 reenroll_required / 401) reddi; "Kimliği unut" sonrası eski sertifika reddedilmeye devam eder, cihaz yeni token ile sıfırdan kayıt olup mTLS ve Vault\'u yeniden açar', scenarios: ['X03'] },
   { id: 'X-onay-kayit-politikasi', group: 'X', feature: 'İki kişi onayı + kayıt politikası etkileşimi: politika oluşturma onay kapısından geçer (202 → bob onayı → alice claim ile tek seferlik kod); kodu oluşturan alice ve paylaşılan anahtar cihazı onaylayamaz (409); bob onaylayınca telefon kaydı tamamlayıp mTLS ile bağlanır', scenarios: ['X04'] },
   { id: 'X-cift-platform-ortak-sunucu', group: 'X', feature: 'Çift platform ortak canlı sunucu: gerçek cihaz (Android/iOS) + karşı OAEP MGF1 algoritmalı kriptografik eş cihaz aynı Config API ve end_to_end vault dosyasını eşzamanlı kullanır, her ikisi dashboard\'da çakışmasız görünür, eş cihazın iptali gerçek cihazın oturumunu bozmaz', scenarios: ['X05'] },
+  // ── T (TLS anahtar değişimi; ölçüm) ──
+  { id: 'T-telefon-grubu', group: 'T', feature: 'Telefonun TLS el sıkışmasında önerdiği ve anlaştığı anahtar değişimi grubu: kuantum sonrası hibrit grubu (X25519MLKEM768) sunabilen bir siteyle ve yalnız klasik grupları kabul eden bir siteyle pin\'li bağlantı kuruluyor, ClientHello / ServerHello kaydediliyor (geçme koşulu grup değil; sonuç .local/tls-groups-*.json)', scenarios: ['T01'] },
+  { id: 'T-sunucu-grubu', group: 'T', feature: 'Sunucunun dört TLS dinleyicisi (Config API TLS ve mTLS, kurtarma kapısı, yönetim HTTPS) hibrit + x25519 payı gönderen istemciye hangi grupla cevap veriyor (JDK 17: x25519); cihaz gerekmez', scenarios: ['T02'] },
 ];
 
 module.exports = { GROUPS, FEATURES };
