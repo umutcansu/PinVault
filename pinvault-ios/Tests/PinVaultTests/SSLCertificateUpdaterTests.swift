@@ -537,6 +537,69 @@ final class SSLCertificateUpdaterTests: XCTestCase {
         XCTAssertEqual(api.healthChecks, checks, "no second health check for a config already accepted")
     }
 
+    // Phase 3.2: the storage fails while the health check's rollback writes.
+    func testARollbackTheStorageCannotWriteDoesNotLeaveTheUnhealthyConfigToStartWith() async throws {
+        try stored(config(4, pins: [host(4)], issuedAt: 1_000))
+        let unhealthy = config(5, pins: [host(5, pins: [pin1, pin3])], issuedAt: 2_000)
+        api.returns(unhealthy)
+        api.healthy = { false }
+        store.failSaveOfVersion.set(4)   // putting v4 back fails
+
+        let result = try await updater().initializeAndUpdate()
+        guard case .failed(_, let exception) = result, case .storeUnreadable? = exception as? PinVaultError else {
+            return XCTFail("\(result)")
+        }
+        XCTAssertEqual(provider.currentConfig?.version, 4, "rolled back in memory first")
+        XCTAssertEqual(try store.base.load()?.version, 5, "the store still holds the refused config…")
+        XCTAssertTrue(try store.base.isRolledBack(unhealthy), "…marked before the check")
+
+        // Next start: storage works again, backend unreachable — not Ready with v5.
+        store.failSaveOfVersion.set(nil)
+        api.fails("offline")
+        let offline = try await updater().initializeAndUpdate()
+        guard case .failed(let reason, let error) = offline, case .noConfigAvailable? = error as? PinVaultError else {
+            return XCTFail("the refused config came up: \(offline)")
+        }
+        XCTAssertTrue(reason.contains("health check"), reason)
+
+        // Online again with the same config: applied again and checked again.
+        api.returns(unhealthy)
+        api.healthy = { true }
+        let checks = api.healthChecks
+        let online = try await updater().initializeAndUpdate()
+        XCTAssertEqual(online, .ready(version: 5))
+        XCTAssertEqual(api.healthChecks, checks + 1)
+        XCTAssertFalse(try store.base.isRolledBack(unhealthy), "verified: the mark is gone")
+        api.fails("offline")
+        let later = try await updater().initializeAndUpdate()
+        XCTAssertEqual(later, .ready(version: 5), "a verified config starts offline")
+    }
+
+    func testAMarkThatCannotBeWrittenBeforeTheCheckDoesNotFailAHealthyStart() async throws {
+        try stored(config(4, pins: [host(4)], issuedAt: 1_000))
+        api.returns(config(5, pins: [host(5, pins: [pin1, pin3])], issuedAt: 2_000))
+        store.failMarkRolledBack.set(true)
+        let result = try await updater().initializeAndUpdate()
+        XCTAssertEqual(result, .ready(version: 5))
+    }
+
+    // Phase 3.4: a cancelled start stops retrying (Kotlin: delay() throws on cancellation).
+    func testACancelledStartStopsRetrying() async throws {
+        api.fails("offline")
+        let api = self.api!
+        let updater = SSLCertificateUpdater(
+            configApi: api, configStore: store, httpClientProvider: provider, maxRetryCount: 5,
+            sleep: { ms in try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000) }
+        )
+        let start = Task { try await updater.initializeAndUpdate() }
+        let fetched = await eventually { api.fetches >= 1 }
+        XCTAssertTrue(fetched)
+        start.cancel()
+        let result = try await start.value
+        guard case .failed = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(api.fetches, 1, "no attempts back to back after the cancel")
+    }
+
     func testAStoredConfigStartsOfflineWithItsVersion() async throws {
         try stored(config(9, pins: [host(9)]))
         api.fails()

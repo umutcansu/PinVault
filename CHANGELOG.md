@@ -1,73 +1,7 @@
 # Changelog
 
-## Unreleased — vault files: edit text in the dashboard, save as, stored versions, aliases; one rule for what a signing key is; revoking an identity cuts off the device its enrollment proved; warnings for P-256 CA pins
+## Unreleased — one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
-- **Server and dashboard: a text vault file can be edited in the dashboard.**
-  An administrator could upload a file but never read it back; that stays the
-  default. A file switched to "editable in the dashboard" (`panel_editable`, on
-  the policy request or `?editable=` on upload; named on the approval card) can
-  be opened as text (`GET …/vault/{key}/content`: UTF-8, up to 256 KiB, each
-  read audited as `vault_file_viewed`). **Save** writes the next version of the
-  same file and names the version it edited (`?ifVersion=`): when someone saved
-  in between it is refused (`409 version_conflict`) and nothing is overwritten.
-  **Save as** writes the text as a new file under another name (`ifVersion=0`,
-  never over an existing one) with the same policy and encryption; the original
-  stays as it is. Files also get a display name and a description for
-  administrators (`label`, `description`); devices never see them.
-- **Dashboard: the text editor is CodeMirror, with JSON and XML help.** The
-  editor and the stored-version view colour JSON and XML and number the lines
-  (CodeMirror 5.65.21, MIT, vendored under `static/vendor/codemirror`; the CSP
-  is unchanged, nothing is loaded from elsewhere). A line under the editor says
-  whether the JSON / XML is well-formed and where it is not; saving text that
-  is not asks first. **Format** re-indents JSON token by token, so a long
-  number or a repeated name is written back as typed. The text no longer passes
-  through a `<textarea>`: a file with CRLF line ends keeps them when saved.
-- **Dashboard: "New token" asks for the device id in a window.** The box next
-  to the button read as a search field. The window lists the devices that
-  already fetched the file (a click fills the id) and says where an app reads
-  its id on Android (`ANDROID_ID`) and on iOS (`identifierForVendor`).
-- **Server: review of the above before release.** Found by a security read of
-  this change, none of it released. An alias request's approval card is written
-  for the Config API in its path (it was written for `default-tls`, or for a
-  `?configApiId=` beside the path, while the request ran on the path's).
-  Deleting a file revokes the tokens issued for its aliases too, so they do not
-  open a later file of that name; `DELETE …/vault/{name}` refuses an alias's
-  name (`409 name_is_alias`). A policy card states the end state of `label`,
-  `description` and `panel_editable` whenever the request sets them, also when
-  the file already had that value. An upload that switches a file to an
-  encrypted mode encrypts its stored versions in the same transaction. Cards
-  say more: a restore names the access rule and encryption the version was
-  stored under, a token for an alias says which file it opens, pointing an
-  alias elsewhere counts the tokens that follow, deleting a file names the
-  aliases left empty. A label or description takes no invisible formatting
-  characters. Listings read sizes without loading content.
-- **Server and dashboard: stored versions and "go back to this version".**
-  The server kept only a file's latest content. It now keeps the last 20
-  versions of every file (within 32 MiB per file; migration `V35`, seeded with
-  the version each file has today), listed in the file's page with size, date
-  and SHA-256 (`GET …/vault/{key}/versions`). **Go back to this version**
-  (`POST …/vault/{key}/versions/{n}/restore`, gated as `vault_restore`, audited
-  as `vault_file_restored`) writes that content as the file's NEXT version —
-  the version never goes back, devices take the content at their next fetch —
-  under the access policy, encryption and expiry the file has now. It works for
-  any file and never shows the content; an earlier version's text can be viewed
-  only for a file that is editable in the dashboard. Versions of a file that is
-  kept encrypted are kept encrypted (also those from before it was), are
-  re-encrypted with the files when `VAULT_AT_REST_PASSWORD` changes, and are
-  deleted with the file.
-- **Server and dashboard: aliases.** An alias is a second name devices fetch a
-  file under: the app asks for `current-model`, the administrator decides which
-  file answers and can change it without an app update (`GET` / `PUT` / `DELETE
-  /api/v1/config-apis/{id}/vault-aliases[/{alias}]`, gated as `vault_alias`,
-  audited as `vault_alias_set` / `vault_alias_deleted`). The access policy and
-  the encryption are the file's. The alias has a version of its own that rises
-  when it is pointed at another file and with every new version of that file,
-  and never goes back, also when it is removed and made again; the signature
-  names the alias and that version, so no library changes. Tokens can be
-  issued for an alias; behind it the device's token for the file is accepted
-  too. Files and aliases share one namespace per Config API, an alias points
-  only at a file, and an alias whose file was deleted answers like a name
-  nobody has. Migration `V34`.
 - **One rule for what a signing key is, on the server and in both
   libraries.** Until now each platform asked its own provider what a public
   key is, and they disagreed (a compressed point, a curve written as explicit
@@ -167,6 +101,91 @@
   scan): a stored pin of a served certificate that is not a CA the leaf
   chains to used to count as a match and no longer does.
 
+## 2.17.1 — 2026-12-09 — 2.17.0 on every channel; server vault file migrations renumbered
+
+- **The 2.17.0 libraries on every channel.** 2.17.0 reached Maven Central
+  only (no Swift package tag, npm or pub.dev). 2.17.1 carries the same Android
+  and iOS libraries and bridges, released to Maven Central, as tag `v2.17.1`
+  for Swift Package Manager / CocoaPods, on npm and on pub.dev. Apps on
+  Android 2.17.0 change nothing by moving to 2.17.1.
+- **Server: the vault file migrations are V36 and V37.** They were added as
+  V34 and V35, numbers PinVault Cloud already uses for its own tables: a
+  server that has both would not start. A database that applied them from a
+  build of `main` between 2026-12-08 and this release (or from the 2.17.0
+  commit) needs their two rows taken out of `flyway_schema_history` and the
+  columns and tables they made dropped (or start from a fresh database).
+- Checked before the release: the full E2E suite on Android (PinVault_API28,
+  with D05 R01 R07 R08 on PinVault_API33_Release) and on the iOS simulator.
+
+## 2.17.0 — 2026-12-09 — Android and iOS the same at start, reset and recovery; vault files: edit text in the dashboard, save as, stored versions, aliases; revoking an identity cuts off the device its enrollment proved
+
+- **Server and dashboard: a text vault file can be edited in the dashboard.**
+  An administrator could upload a file but never read it back; that stays the
+  default. A file switched to "editable in the dashboard" (`panel_editable`, on
+  the policy request or `?editable=` on upload; named on the approval card) can
+  be opened as text (`GET …/vault/{key}/content`: UTF-8, up to 256 KiB, each
+  read audited as `vault_file_viewed`). **Save** writes the next version of the
+  same file and names the version it edited (`?ifVersion=`): when someone saved
+  in between it is refused (`409 version_conflict`) and nothing is overwritten.
+  **Save as** writes the text as a new file under another name (`ifVersion=0`,
+  never over an existing one) with the same policy and encryption; the original
+  stays as it is. Files also get a display name and a description for
+  administrators (`label`, `description`); devices never see them.
+- **Dashboard: the text editor is CodeMirror, with JSON and XML help.** The
+  editor and the stored-version view colour JSON and XML and number the lines
+  (CodeMirror 5.65.21, MIT, vendored under `static/vendor/codemirror`; the CSP
+  is unchanged, nothing is loaded from elsewhere). A line under the editor says
+  whether the JSON / XML is well-formed and where it is not; saving text that
+  is not asks first. **Format** re-indents JSON token by token, so a long
+  number or a repeated name is written back as typed. The text no longer passes
+  through a `<textarea>`: a file with CRLF line ends keeps them when saved.
+- **Dashboard: "New token" asks for the device id in a window.** The box next
+  to the button read as a search field. The window lists the devices that
+  already fetched the file (a click fills the id) and says where an app reads
+  its id on Android (`ANDROID_ID`) and on iOS (`identifierForVendor`).
+- **Server: review of the above before release.** Found by a security read of
+  this change, none of it released. An alias request's approval card is written
+  for the Config API in its path (it was written for `default-tls`, or for a
+  `?configApiId=` beside the path, while the request ran on the path's).
+  Deleting a file revokes the tokens issued for its aliases too, so they do not
+  open a later file of that name; `DELETE …/vault/{name}` refuses an alias's
+  name (`409 name_is_alias`). A policy card states the end state of `label`,
+  `description` and `panel_editable` whenever the request sets them, also when
+  the file already had that value. An upload that switches a file to an
+  encrypted mode encrypts its stored versions in the same transaction. Cards
+  say more: a restore names the access rule and encryption the version was
+  stored under, a token for an alias says which file it opens, pointing an
+  alias elsewhere counts the tokens that follow, deleting a file names the
+  aliases left empty. A label or description takes no invisible formatting
+  characters. Listings read sizes without loading content.
+- **Server and dashboard: stored versions and "go back to this version".**
+  The server kept only a file's latest content. It now keeps the last 20
+  versions of every file (within 32 MiB per file; migration `V37`, seeded with
+  the version each file has today), listed in the file's page with size, date
+  and SHA-256 (`GET …/vault/{key}/versions`). **Go back to this version**
+  (`POST …/vault/{key}/versions/{n}/restore`, gated as `vault_restore`, audited
+  as `vault_file_restored`) writes that content as the file's NEXT version —
+  the version never goes back, devices take the content at their next fetch —
+  under the access policy, encryption and expiry the file has now. It works for
+  any file and never shows the content; an earlier version's text can be viewed
+  only for a file that is editable in the dashboard. Versions of a file that is
+  kept encrypted are kept encrypted (also those from before it was), are
+  re-encrypted with the files when `VAULT_AT_REST_PASSWORD` changes, and are
+  deleted with the file.
+- **Server and dashboard: aliases.** An alias is a second name devices fetch a
+  file under: the app asks for `current-model`, the administrator decides which
+  file answers and can change it without an app update (`GET` / `PUT` / `DELETE
+  /api/v1/config-apis/{id}/vault-aliases[/{alias}]`, gated as `vault_alias`,
+  audited as `vault_alias_set` / `vault_alias_deleted`). The access policy and
+  the encryption are the file's. The alias has a version of its own that rises
+  when it is pointed at another file and with every new version of that file,
+  and never goes back, also when it is removed and made again; the signature
+  names the alias and that version, so no library changes. Tokens can be
+  issued for an alias; behind it the device's token for the file is accepted
+  too. Files and aliases share one namespace per Config API, an alias points
+  only at a file, and an alias whose file was deleted answers like a name
+  nobody has. Migration `V36`.
+
 - **Server: revoke and forget now reach a device whose id the enrollment
   proved.** An identity enrolled with a token an administrator bound to the
   device id (`deviceUid` on token generate), or with a passing attestation, has
@@ -219,9 +238,42 @@
   runs a WebSocket upgrade without network interceptors, so over a pooled
   connection a socket opened after the config had expired or after `reset()`.
   `applyTo` clients now refuse such an upgrade (`SSLHandshakeException`, as a
-  failed handshake), and so does React Native's WebSocket client. Still open:
-  the certificates of a reused connection or resumed TLS session are not
-  compared with the pins again for an upgrade.
+  failed handshake), and so does React Native's WebSocket client. The check
+  runs inside the pin recovery, so a socket refused for an expired config is
+  recovered by a refetch, as a request is. An upgrade never rides a pooled
+  connection made under pins (or an identity) changed since — an
+  HTTP/1.1-only client shares its pool with upgrades: those idle connections
+  are closed first, and the new one is a full handshake.
+- **WebSockets and pin recovery, the same on both platforms.** iOS: a socket
+  refused for its pins asks the session's pin recovery for a config refetch,
+  within the same budget as a request; `makeWebSocketTask` (async) waits for
+  it and opens the socket once more when it was refused before opening (an
+  expired config), the synchronous form starts it for the next socket, and a
+  socket refused in its handshake gets it for the app's next attempt. Android
+  retries the upgrade itself, as OkHttp lets it.
+- **Android: a request whose body can be sent once only is not sent again
+  after a pin recovery.** The pins are repaired and the request fails as it
+  did — as on iOS, where a stream body was never re-sent.
+- **Libraries: a config the health check refused is never the one a later
+  start comes up with.** The config a start just applied is marked as not yet
+  verified before the post-update health check, and the mark goes when the
+  check passes. A rollback is done in memory first, then written; should the
+  storage fail while writing it (or the process end mid-check), the start
+  fails and the next one does not use the marked config offline — online it
+  is applied and checked again. It used to stay live and stored, and the next
+  offline start came up with it. Both platforms.
+- **iOS: the first signing-key sets after an app update with other recovery
+  keys reset the replay watermarks.** At such an update iOS kept the key-set
+  version remembered from the old recovery keys, so the new keys' sets v1,
+  v2, … were "not newer" and never reset the watermarks a key they revoke had
+  pushed up: a valid config signed by the new key was refused as a replay.
+  Now the version in force is recorded, as on Android.
+- **Android: a trusted-clock reference lowered by a newer config is written
+  even when the first write fails.** It was tried once; after a restart the
+  reference that ran ahead was read again and the stored config looked
+  expired (iOS already retried).
+- **iOS: a cancelled start stops retrying.** The wait between attempts
+  returned at once when cancelled and the remaining attempts ran back to back.
 - **Libraries: `maxRetryCount` reaches the Config API blocks.** Every block
   made 3 start attempts whatever `PinVaultConfig.maxRetryCount` said (Android
   hard-coded 3, iOS did not pass the value); now the value is used, kept within

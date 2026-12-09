@@ -549,9 +549,6 @@ internal class DynamicSSLManager(
                 requireCaTrustFor(chain, "UNKNOWN", host, port)
             }
         )
-        // A WebSocket upgrade skips the network interceptor above: the live
-        // config is asked before the upgrade goes out (expiry, host covered).
-        builder.addInterceptor(WebSocketConfigCheck(configProvider, ::requireUsableConfig, ::requireCovered))
         // No cleartext (see above; below TLS 1.2 the socket factory enables
         // nothing whatever a connection spec says, see harden). A redirect to
         // another origin does not take the app's headers (or a 307 body)
@@ -566,6 +563,36 @@ internal class DynamicSSLManager(
             initial?.version ?: -1, initial?.pins?.size ?: 0,
             mtlsHosts, clientKeyManagers != null, hostKeyManagers.size
         )
+    }
+
+    /**
+     * The config check of a WebSocket upgrade ([WebSocketConfigCheck]), which
+     * skips the network interceptor [applyTo] adds. Added AFTER the pin
+     * recovery interceptor, so it runs inside it: an upgrade refused for an
+     * expired config is recovered by a refetch, as a request is. Callers of
+     * [applyTo] add it once their own interceptors are in.
+     */
+    fun addWebSocketCheck(builder: OkHttpClient.Builder, configProvider: () -> CertificateConfig?) {
+        builder.addInterceptor(WebSocketConfigCheck(configProvider, ::requireUsableConfig, ::requireCovered, ::retireStaleConnections))
+    }
+
+    /** The [keyGeneration] each pool was last brought in line with, held weakly. */
+    private val poolGenerations = java.util.WeakHashMap<ConnectionPool, Long>()
+
+    /**
+     * Closes the idle connections of [call]'s pool when the pins or the
+     * identity changed since it was last looked at (or it never was): a
+     * WebSocket upgrade must not ride a connection made under them. The pools
+     * of [applyTo] clients are the app's, so [onPinsChanged] does not empty
+     * them; an HTTP request on such a connection is refused by
+     * [PinnedConnectionInterceptor], an upgrade — which skips network
+     * interceptors — is kept off it here.
+     */
+    internal fun retireStaleConnections(call: okhttp3.Call) {
+        val pool = (call as? okhttp3.internal.connection.RealCall)?.client?.connectionPool ?: return
+        val generation = keyGeneration.get()
+        val seen = synchronized(poolGenerations) { poolGenerations.put(pool, generation) }
+        if (seen != generation) pool.evictAll()
     }
 
     /**
@@ -632,6 +659,7 @@ internal class DynamicSSLManager(
             if (it is io.github.umutcansu.pinvault.api.AttestationTokenInterceptor) builder.addNetworkInterceptor(it.networkSide)
         }
         recoveryInterceptor?.let { builder.addInterceptor(it) }
+        addWebSocketCheck(builder, configProvider)
         return builder.build()
     }
 
@@ -660,6 +688,7 @@ internal class DynamicSSLManager(
         if (bootstrapPins.isNotEmpty()) {
             val config = CertificateConfig(version = 0, pins = bootstrapPins)
             applyTo(builder) { config }
+            addWebSocketCheck(builder) { config }
             Timber.d("Bootstrap client pinned — %d hosts", bootstrapPins.size)
         } else if (allowUnpinned) {
             Timber.w("Bootstrap client — no pins, using system defaults (allowUnpinnedConfigApi)")

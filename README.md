@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.16.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.17.1-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,20 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.16.0** — the iOS library supports iOS 14 and later (was
+> **Latest release: 2.17.1** — the 2.17.0 libraries on every channel (2.17.0
+> reached Maven Central only): Swift package tag, npm and pub.dev too. The
+> server's vault file migrations are now V36 and V37 (see MIGRATION.md).
+>
+> **2.17.0** — Android and iOS behave the same at start,
+> reset and recovery: a config refused at start, a reset or a failed start no
+> longer leaves a client that pins; `maxRetryCount` reaches the Config API
+> blocks; a config the health check refused never comes up again; WebSocket
+> upgrades are checked against the live config and recovered as requests are.
+> Server: revoking an identity cuts off the device its enrollment proved;
+> vault text files can be edited, versioned and aliased in the dashboard. See
+> MIGRATION.md for the behaviour changes.
+>
+> **2.16.0** — the iOS library supports iOS 14 and later (was
 > 16; React Native apps need iOS 15.1, Flutter apps iOS 15, their frameworks'
 > own minimums), and a clock set back no longer stalls the iOS periodic update
 > (2.15.1 only). iOS 14 and 15 are compiled for, not run on a device.
@@ -123,7 +136,7 @@ PinVault moves the pins to your server and keeps the safety:
 |---|---|
 | 📌 **Dynamic pinning** | Signed remote pin config, per-host versions, backup pins, issuer pins that survive leaf renewals (and say so: a CA pin trusts that CA's key), automatic recovery after a pin mismatch, periodic background refresh. |
 | 🪪 **mTLS identity** | The device makes its own key in the Keystore / Secure Enclave and gets a certificate from a CSR. One-time tokens, one code for a whole fleet, or admin approval with a verification code. Renews itself. |
-| 🗂️ **Vault files** | Remote, versioned files (ML models, feature flags, secrets): signed, encrypted at rest, optionally encrypted for one device, or locked behind the screen lock. |
+| 🗂️ **Vault files** | Remote, versioned files (ML models, feature flags, secrets): signed, encrypted at rest, optionally encrypted for one device, or locked behind the screen lock. The dashboard keeps the last 20 versions with "go back to this version", can edit a text file in place (JSON / XML checked as you type), and gives files aliases, display names and descriptions. |
 | ✅ **Attestation** | Approov-style: the app reports on itself and the device, your server decides, and only a passing app gets pins and a short-lived `PinVault-Token`. Play Integrity and App Attest as optional second opinions. |
 | 🧱 **Hardening** | Hardware-backed keys only, keys that work only while the phone is unlocked, pin **and** CA for public hosts, a hook for your root / jailbreak detection. On iOS the library notices when a trust-bypass hook answered the TLS challenge before its own check, refuses that connection and reports it. |
 | 🖥️ **Reference server** | Ktor + Docker with a web dashboard: pins, certificates, enrollment, vault files, audit log, two-person approval, a setup wizard that writes your app's config. |
@@ -143,6 +156,15 @@ API call, documented at `/docs`.
 ![The audit log: an append-only, hash-chained list of every admin action](docs/screenshots/audit-log.jpg)
 
 **Audit log.** Every admin action, append-only and hash-chained; *Verify Chain* recomputes it.
+
+**Vault files.** Upload a file, see which devices fetched which version, issue
+per-device tokens. A file switched to "editable in the dashboard" opens as text
+(up to 256 KiB, every read audited): **Save** writes the next version and is
+refused if someone saved in between, **Save as** makes a new file with the same
+policy. Every file keeps its last 20 versions (within 32 MiB), each with size,
+date and SHA-256, and **Go back to this version** publishes an old one as a new
+version (an approval card when two-person approval is on). An alias lets
+devices reach a file under a second name.
 
 ## How it works
 
@@ -192,7 +214,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.16.0")
+    implementation("io.github.umutcansu:pinvault:2.17.1")
 }
 ```
 
@@ -205,7 +227,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.16.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.17.1")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background
@@ -405,7 +427,9 @@ Libraries that take an `OkHttpClient` get `PinVault.getClient()` (or your own
 builder after `PinVault.applyTo(builder)`). Build them after `PinVault.init`
 returned `InitResult.Ready`: `getClient()` throws before init. A client taken
 after that keeps working when the pins change (it reads the live config), so a
-singleton is fine. From
+singleton is fine — until `PinVault.reset()`: a client built before a reset (or
+by an `init` that failed) stays closed for good, also after the next `init`, so
+build it again then (iOS sessions behave the same). From
 [`ReadyLibraries.kt`](demo-app/src/main/kotlin/com/example/pinvault/demo/networklibraries/ReadyLibraries.kt):
 
 ```kotlin

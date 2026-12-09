@@ -4,37 +4,7 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from 2.16.0 to the next release (unreleased)
-
-**Android: clients obtained before `reset()` stay closed.** `getClient()` and
-`applyTo` clients built before `PinVault.reset()` (or by an `init` that
-failed) refuse every handshake for good, also after the next `init`; their pin
-recovery no longer fetches a config. (An `applyTo` client used to follow
-whichever init ran last.) A client kept across a reset — a DI singleton, say —
-has to be built again after the next `init`. iOS has behaved like this since 2.2.0.
-
-**A start that arrives while another runs waits for it.** Two `init` / `start`
-calls at once return the same result, the first one's; the second no longer
-answers Ready before a config is loaded.
-
-**iOS: a second `start(config:)` keeps the running config.** Call `reset()`
-first to start with another one (the React Native and Flutter bridges do).
-
-**`maxRetryCount` is applied now.** It used to reach only static-pin mode:
-every Config API block made 3 attempts at start whatever the config said. It
-is kept within 1–10 on both platforms (0 or less is one attempt; the bridges'
-0 now means one, not none on Android). An app that set it now gets what it
-asked for — check the value if your offline start time matters.
-
-**Android: `attestationStatus()` before init returns a FAILED status** instead
-of throwing (iOS has always done so); the React Native and Flutter wrappers
-resolve with that status instead of rejecting.
-
-**`cancelPeriodicUpdates()` works when PinVault is not initialized** (after
-`reset()` or a failed init); Android adds `cancelPeriodicUpdates(context)` for a
-process that has never called `init`, and `getScheduledWorkInfo` answers too.
-A periodic run while PinVault is not initialized does nothing and asks for no
-retry; it no longer reports "not initialized" to the update listener (iOS).
+## Upgrading from 2.17.1 to the next release (unreleased)
 
 **A signing or recovery key that is not in the standard form stops being a
 key.** One rule now reads public keys on the server and in both libraries
@@ -92,6 +62,50 @@ rotation.
 file carry the feature `keykinds` in `X-PinVault-Features`: the client skips
 a signing key of a kind it does not know in a signing-key set instead of
 refusing the set. Nothing has to be done with it today.
+
+## Upgrading from 2.17.0 to 2.17.1
+
+Nothing to change in apps: the libraries and bridges are those of 2.17.0,
+which was released to Maven Central only. iOS, React Native and Flutter apps
+coming from 2.16.0 follow the 2.16.0 → 2.17.0 notes below.
+
+**Server:** the vault file migrations are `V36` and `V37` (they were `V34` and
+`V35` on `main` since 2026-12-08 and in the 2.17.0 commit). A database that
+applied the old numbers needs their two `flyway_schema_history` rows removed
+and the columns and tables they made dropped, or a fresh database; one coming
+from 2.16.0 or older needs nothing.
+
+## Upgrading from 2.16.0 to 2.17.0
+
+**Android: clients obtained before `reset()` stay closed.** `getClient()` and
+`applyTo` clients built before `PinVault.reset()` (or by an `init` that
+failed) refuse every handshake for good, also after the next `init`; their pin
+recovery no longer fetches a config. (An `applyTo` client used to follow
+whichever init ran last.) A client kept across a reset — a DI singleton, say —
+has to be built again after the next `init`. iOS has behaved like this since 2.2.0.
+
+**A start that arrives while another runs waits for it.** Two `init` / `start`
+calls at once return the same result, the first one's; the second no longer
+answers Ready before a config is loaded.
+
+**iOS: a second `start(config:)` keeps the running config.** Call `reset()`
+first to start with another one (the React Native and Flutter bridges do).
+
+**`maxRetryCount` is applied now.** It used to reach only static-pin mode:
+every Config API block made 3 attempts at start whatever the config said. It
+is kept within 1–10 on both platforms (0 or less is one attempt; the bridges'
+0 now means one, not none on Android). An app that set it now gets what it
+asked for — check the value if your offline start time matters.
+
+**Android: `attestationStatus()` before init returns a FAILED status** instead
+of throwing (iOS has always done so); the React Native and Flutter wrappers
+resolve with that status instead of rejecting.
+
+**`cancelPeriodicUpdates()` works when PinVault is not initialized** (after
+`reset()` or a failed init); Android adds `cancelPeriodicUpdates(context)` for a
+process that has never called `init`, and `getScheduledWorkInfo` answers too.
+A periodic run while PinVault is not initialized does nothing and asks for no
+retry; it no longer reports "not initialized" to the update listener (iOS).
 
 ## Upgrading from 2.14.0 to 2.15.0
 
@@ -1248,7 +1262,7 @@ Top-level setters (on the outer `Builder`):
 
 | Setter | Purpose |
 |---|---|
-| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since the release after 2.16.0) |
+| `maxRetryCount(n)` | Default: 3; kept within 1–10 (applied to Config API blocks since 2.17.0) |
 | `updateIntervalHours(n)` / `updateIntervalMinutes(n)` | Periodic refresh cadence |
 | `deviceAlias(name)` | Human-readable device label |
 | `vaultFile(key) { … }` | Register a vault file |

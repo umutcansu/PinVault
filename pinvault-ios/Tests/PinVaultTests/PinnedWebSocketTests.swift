@@ -59,6 +59,53 @@ final class PinnedWebSocketTests: XCTestCase {
         XCTAssertNoThrow(try session.webSocketTask(with: URL(string: "wss://other.example.com/socket")!).cancel())
     }
 
+    // MARK: Pin recovery (Kotlin: the upgrade runs inside the recovery interceptor)
+
+    func testTheAsyncFormRecoversASocketRefusedForAnExpiredConfig() async throws {
+        let now = LibraryClock.wallMillis()
+        let manager = DynamicSSLManager()
+        let live = Locked(CertificateConfig(version: 1, pins: [
+            HostPin(hostname: "api.example.com", sha256: [TLSFixture.pin("leaf"), TLSFixture.backupPin], version: 1)
+        ], issuedAt: now - 7_200_000, expiresAt: now - 3_600_000))
+        let refetches = Locked(0)
+        let recovery = PinRecoveryInterceptor(updater: {
+            refetches.withLock { $0 += 1 }
+            live.withLock { $0.expiresAt = now + 3_600_000 }
+            return true
+        })
+        let session = manager.buildDynamicClient(configProvider: { live.get() }, recovery: recovery)
+
+        // The synchronous form cannot wait for a refetch: refused, but it starts one.
+        XCTAssertThrowsError(try session.webSocketTask(with: url))
+        let started = await eventually { refetches.get() == 1 }
+        XCTAssertTrue(started, "the refused synchronous socket starts a refetch for the next one")
+        XCTAssertNoThrow(try session.webSocketTask(with: url).cancel())
+        live.withLock { $0.expiresAt = now - 3_600_000 }
+        refetches.set(0)
+
+        let task = try await session.makeWebSocketTask(with: url)
+        task.cancel()
+        XCTAssertEqual(refetches.get(), 1, "one refetch, then the socket")
+    }
+
+    func testASocketRefusedInItsHandshakeForItsPinsAsksForARefetch() async throws {
+        let rogue = try TestServer(p12: "selfsigned", chain: [])
+        try await rogue.start()
+        defer { rogue.stop() }
+        let config = pinConfig("localhost", [TLSFixture.pin("leaf")])
+        let refetches = Locked(0)
+        let recovery = PinRecoveryInterceptor(updater: { refetches.withLock { $0 += 1 }; return false })
+        let session = DynamicSSLManager().buildDynamicClient(configProvider: { config }, recovery: recovery)
+        var components = URLComponents(url: rogue.url("/socket"), resolvingAgainstBaseURL: false)!
+        components.scheme = "wss"
+
+        let task = try session.webSocketTask(with: components.url!)
+        task.resume()
+        let asked = await eventually { refetches.get() == 1 }
+        task.cancel()
+        XCTAssertTrue(asked, "the pin refusal of a socket's handshake reaches the pin recovery")
+    }
+
     func testInterceptedTransportDelegatesWebSocketToBase() throws {
         let base = RecordingBase()
         let session = PinnedSession(transport: InterceptedTransport(interceptors: [], base: base))

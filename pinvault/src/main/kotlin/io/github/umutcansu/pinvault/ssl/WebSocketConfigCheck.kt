@@ -22,10 +22,13 @@ import javax.net.ssl.SSLHandshakeException
  * failed handshake fails a request: an [SSLHandshakeException] whose cause is
  * the [CertificateException]; a WebSocket listener gets it in `onFailure`.
  *
- * What it does not do: compare the connection's certificates with the pins.
- * An application interceptor never sees the connection; a fresh handshake
- * is checked by the pinning trust manager, a reused connection or a resumed
- * TLS session is not re-checked (known gap, see CHANGELOG).
+ * An application interceptor never sees the connection, so it cannot compare
+ * the connection's certificates with the pins as [PinnedConnectionInterceptor]
+ * does. Instead the upgrade never rides a connection made under other pins:
+ * those are closed first ([beforeUpgrade]; OkHttp shares pooled connections
+ * with an upgrade only on an HTTP/1.1-only client), and a new one is a full
+ * handshake — a pin change gives the socket factory a fresh SSLContext, so
+ * no TLS session made under the old pins is resumed.
  *
  * One per pinning setup (`DynamicSSLManager.applyTo`), over that setup's config.
  */
@@ -34,12 +37,20 @@ internal class WebSocketConfigCheck(
     /** The config when it may be used now (present, not expired), else a [CertificateException]. */
     private val requireUsable: (config: CertificateConfig?, hostname: String) -> CertificateConfig,
     /** Nothing when [CertificateConfig] covers the host (pins or managed roots), else a [CertificateException]. */
-    private val requireCovered: (config: CertificateConfig, hostname: String, port: Int) -> Unit
+    private val requireCovered: (config: CertificateConfig, hostname: String, port: Int) -> Unit,
+    /**
+     * Before an upgrade goes out: closes the idle connections of the call's
+     * pool made under pins (or an identity) changed since — the upgrade must
+     * not take one of them ([DynamicSSLManager.retireStaleConnections]).
+     */
+    private val beforeUpgrade: (okhttp3.Call) -> Unit = { }
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        check(chain.request())
-        return chain.proceed(chain.request())
+        val request = chain.request()
+        check(request)
+        if (request.isHttps && isUpgrade(request)) beforeUpgrade(chain.call())
+        return chain.proceed(request)
     }
 
     /** Throws [SSLHandshakeException] when [request] is a `wss://` upgrade the live config does not allow. */

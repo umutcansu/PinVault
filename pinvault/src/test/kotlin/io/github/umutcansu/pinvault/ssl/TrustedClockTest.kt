@@ -120,4 +120,37 @@ class TrustedClockTest {
         pass(minute)
         assertEquals("picked up once the store reads again", stored, clock.now())
     }
+
+    // iOS `lowerPending`: a lowered reference that could not be written is
+    // written again — the normal "every 5 minutes, only forward" rule never
+    // would, since the time is now below what is on disk.
+    @Test
+    fun `a lowered reference that could not be written is written later`() {
+        var failWrites = false
+        val clock = TrustedClock(
+            wall = { wall },
+            elapsed = { elapsed },
+            load = { stored },
+            persist = { if (failWrites) throw IllegalStateException("Keystore unavailable (test)"); stored = it }
+        )
+        // The wall clock ran a day ahead once; the reference followed it.
+        wall += 24 * 60 * minute
+        clock.checkpoint()
+        val ahead = stored
+        wall -= 24 * 60 * minute
+
+        // A newer config shows the reference was ahead; writing the lowered one fails.
+        failWrites = true
+        clock.resetTo(wall)
+        assertEquals("lowered in memory", wall, clock.now())
+        assertEquals(ahead, stored)
+
+        // Storage works again: the lowered reference reaches it (after the retry wait).
+        failWrites = false
+        pass(minute)
+        clock.now()
+        assertEquals("written once the storage works", wall, stored)
+        // A restart reads the lowered reference, not the day-ahead one.
+        assertEquals(wall, clock().now())
+    }
 }

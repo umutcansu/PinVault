@@ -982,6 +982,10 @@ final class PinnedSessionDelegate: NSObject, URLSessionDataDelegate, URLSessionW
     /// been answered before reaching it.
     var testOnlyForgetChallenges = false
 
+    /// Told when a WebSocket task is refused in its handshake for its pins
+    /// (the transport forwards it to the session's pin recovery).
+    var onWebSocketPinFailure: (@Sendable (String, any Error) -> Void)?
+
     /// Server-trust challenges this delegate has answered.
     var serverTrustChallengeCount: Int { serverTrustChallenges.withLock { $0 } }
 
@@ -1171,6 +1175,9 @@ final class PinnedSessionDelegate: NSObject, URLSessionDataDelegate, URLSessionW
     ) {
         failures.withLock { $0[task.taskIdentifier] = failure }
         completionHandler(.cancelAuthenticationChallenge, nil)
+        // A data task's refusal reaches the recovery interceptor through its
+        // error; a WebSocket task's goes to the app's task only.
+        if task is URLSessionWebSocketTask { onWebSocketPinFailure?(context.logicalHost, failure.thrown) }
     }
 
     private func isConnectAddress(_ space: URLProtectionSpace) -> Bool {

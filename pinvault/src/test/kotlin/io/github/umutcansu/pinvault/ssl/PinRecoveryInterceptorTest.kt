@@ -157,6 +157,30 @@ class PinRecoveryInterceptorTest {
         }
     }
 
+    // iOS: a stream body was read by the first attempt — the pins are repaired,
+    // the request is not sent again (the body cannot be). Android the same now.
+    @Test
+    fun `a request whose body can be sent once only is not retried, but the pins are repaired`() {
+        var refetches = 0
+        val interceptor = PinRecoveryInterceptor(updater = { refetches++; true })
+        val oneShot = object : okhttp3.RequestBody() {
+            override fun contentType() = null
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8("once") }
+        }
+        val request = Request.Builder().url("https://example.com/upload").post(oneShot).build()
+        val chain = mockk<Interceptor.Chain>()
+        every { chain.request() } returns request
+        val mismatch = javax.net.ssl.SSLHandshakeException("pin mismatch").apply { initCause(java.security.cert.CertificateException("pin")) }
+        every { chain.proceed(any()) } throws mismatch
+
+        val thrown = runCatching { interceptor.intercept(chain) }.exceptionOrNull()
+
+        assertTrue("the original failure: $thrown", thrown === mismatch)
+        assertEquals("the pins were repaired", 1, refetches)
+        io.mockk.verify(exactly = 1) { chain.proceed(any()) }
+    }
+
     @Test
     fun `SSLHandshakeException with CertificateException cause triggers recovery`() {
         var updaterCalled = false

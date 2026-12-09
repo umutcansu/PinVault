@@ -296,6 +296,10 @@ The public surface of `Sources/PinVault`, meant to stay as listed here.
 - Before `start`, synchronous getters return empty values (nil / 0 / false / `[:]`) where Kotlin throws
   `IllegalStateException`; async operations return their failure result
   (`"PinVault not initialized. Call PinVault.start() first."`); sessions fail closed.
+  A known difference, kept on purpose: making Kotlin return empty values (or Swift throw) would
+  break apps written against either; it waits for a major release. The calls that are the same on
+  both since 2.17.0: `attestationStatus` (a FAILED status), `cancelPeriodicUpdates`
+  and the scheduled-work query (they work while not started).
 - Listeners are closures. `OnUpdateListener` / `OnFileUpdateListener` run on the main actor;
   `PinVaultConnectionListener` runs on a background task.
 

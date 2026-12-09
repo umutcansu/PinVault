@@ -119,6 +119,26 @@ class SSLCertificateUpdaterApplySignedTest {
         return SignedKeySet(payload, listOf(SignatureEntry(recovery.id(), recovery.sign(payload))))
     }
 
+    // iOS recorded the version remembered from the old recovery keys at an
+    // anchor change; the new epoch's first sets then never reset the
+    // watermarks a key they revoke pushed up (StartDecision review 2026-12-08).
+    @Test
+    fun `after the recovery keys change the new epoch's first set resets the watermarks`() = runTest {
+        val recovery2 = ecKeyPair()
+        fun trust(recoveryKey: KeyPair) = SignatureTrust("default", listOf(keyA.pub()), 1, listOf(recoveryKey.pub()), 1, keyStore)
+        // Old build: set v3 under the old recovery key.
+        assertEquals(UpdateResult.Updated(4), updater(trust(recovery)).applySigned(signed(payload(4, issuedAt = now), keySet = keySet(3, listOf(keyA)))))
+
+        // App update: other recovery keys. Key A is then stolen and pushes the watermark up.
+        val updated = updater(trust(recovery2))
+        assertEquals(UpdateResult.Updated(5), updated.applySigned(signed(payload(5, issuedAt = now + 50 * 60_000L))))
+
+        // The new epoch's first set revokes key A; its config, signed by key B, is older than the forged watermark.
+        val setPayload = gson.toJson(linkedMapOf("type" to SignatureTrust.KEY_SET_TYPE, "version" to 1, "keys" to listOf(keyB.pub())))
+        val set = SignedKeySet(setPayload, listOf(SignatureEntry(recovery2.id(), recovery2.sign(setPayload))))
+        assertEquals(UpdateResult.Updated(6), updated.applySigned(signed(payload(6, issuedAt = now + 1), signer = keyB, keySet = set)))
+    }
+
     @Test
     fun `a valid envelope is applied, stored with its envelope and pins the client — without a fetch`() = runTest {
         val response = signed(payload(4, issuedAt = now))
