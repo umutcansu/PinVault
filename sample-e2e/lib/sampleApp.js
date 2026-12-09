@@ -107,8 +107,13 @@ class SampleApp {
     const deadline = Date.now() + timeout;
     let last = null;
     // Görünmeyen (ekran dışı, klavyenin altında kalan) düğümler UI dökümüne
-    // girmez. Bulunamazsa önce klaviyeyi kapat, sonra ekranı kaydırarak ara.
-    const recover = [() => this.dismissIme(), () => this.device.swipeVertical('down'), () => this.device.swipeVertical('up')];
+    // girmez. Bulunamazsa önce klaviyeyi kapat, sonra ekranı kaydırarak ara: bir kez
+    // aşağı, sonra dört kez yukarı (en üste), sonra dört kez aşağı. Tek bir aşağı +
+    // yukarı birbirini götürür: ekran bir ekrandan fazla kaymışsa üstteki düğmeye
+    // (ör. ayarlardaki mod seçenekleri, "Uygula" beklenirken aşağı kaymış ekran)
+    // hiç varılmıyordu.
+    const swipe = (direction) => () => this.device.swipeVertical(direction);
+    const recover = [() => this.dismissIme(), swipe('down'), ...Array(4).fill(swipe('up')), ...Array(4).fill(swipe('down'))];
     let recovery = 0;
     while (Date.now() < deadline) {
       last = this.node(name);

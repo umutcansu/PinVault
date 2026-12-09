@@ -152,12 +152,21 @@ test('Sunucu+Mobil: P-256\'dan çıkış yolu — P-384 ikinci imza anahtarı, a
         display: `./scripts/env-override.sh set … RECOVERY_GENERATIONS="${GENERATION}:$(cat ${lab.REL_KEYS}/${NEW_RECOVERY}.pub):1"`,
         note: 'Biçim: <ad>:<anahtar>|<anahtar>:<kurtarma eşiği>[:<uygulamanın imza eşiği>]. RECOVERY_PUBLIC_KEYS "default" kuşağı olarak kalır.',
       });
-      const generations = (await lab.signingStatus()).keySet.generations;
+      const keySet = (await lab.signingStatus()).keySet;
+      const generations = keySet.generations;
       await attachText(testInfo, 'GET /api/v1/signing/status → keySet.generations', JSON.stringify(generations, null, 2));
       expect(generations.map((g) => g.name)).toEqual(['default', GENERATION]);
       expect(generations[1].recoveryKeyIds).toEqual([newRecovery.keyId]);
-      // Yayında set yok: denenecek bir şey yok.
-      expect(generations.map((g) => g.satisfiedByCurrentSet ?? null)).toEqual([null, null]);
+      if (keySet.version > 0) {
+        // Bu geçici sunucuda daha önce bir set yayımlanmış (aynı koşudaki S02 gibi): o
+        // set yalnızca eski kurtarma anahtarıyla imzalı. Eski kuşak onu kabul eder, yeni
+        // kuşak etmez — panel ve açılış günlüğü bunu "reddeder" diye gösterir.
+        expect(generations.map((g) => g.satisfiedByCurrentSet)).toEqual([true, false]);
+        expect(generations[1].problem).toBeTruthy();
+      } else {
+        // Yayında set yok: denenecek bir şey yok.
+        expect(generations.map((g) => g.satisfiedByCurrentSet ?? null)).toEqual([null, null]);
+      }
     });
 
     let setFile;
