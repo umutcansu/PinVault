@@ -216,7 +216,7 @@ class ConfigSigningService(
          *    `PKCS11_KEY_CURVE`, `PKCS11_DIGEST`.
          *  - `command` — `SIGNER_COMMAND`, `SIGNER_PUBLIC_KEY` or
          *    `SIGNER_PUBLIC_KEY_FILE`, `SIGNER_TIMEOUT_MS` (10000),
-         *    `SIGNER_INPUT` (`payload` or `digest`), `SIGNER_DIGEST`,
+         *    `SIGNER_INPUT` (`payload`, `digest` or `digest-padded`), `SIGNER_DIGEST`,
          *    `SIGNER_PASS_ENV` (more variables the command may see; see
          *    [CommandSigner]).
          *
@@ -328,7 +328,7 @@ class ConfigSigningService(
                     passEnv = value("SIGNER_PASS_ENV").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
                     digestSetting = setting("SIGNER_DIGEST", DigestSetting::parse),
                     input = (value("SIGNER_INPUT") ?: "payload").lowercase().also {
-                        require(it == "payload" || it == "digest") { "SIGNER_INPUT$suffix must be payload or digest" }
+                        require(it in CommandSigner.INPUTS) { "SIGNER_INPUT$suffix must be payload, digest or digest-padded" }
                     }
                 )
                 else -> error("Unknown signer type '$type' in CONFIG_SIGNERS (use local, pkcs11 or command)")

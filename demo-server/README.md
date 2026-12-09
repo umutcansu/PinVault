@@ -15,6 +15,10 @@ API_KEY=your-secret SIGNING_KEY_PASSWORD=second-secret KEYSTORE_PASSWORD=third-s
   VAULT_AT_REST_PASSWORD=fourth-secret docker compose up
 ```
 
+The image runs on JDK 17. `PINVAULT_RUNTIME_IMAGE=eclipse-temurin:27-jre@sha256:… docker compose up --build`
+runs the same server on JDK 27, whose TLS 1.3 offers the post-quantum hybrid key
+exchange `X25519MLKEM768` by default (JEP 527; SECURE_OPERATIONS "Secrets in recorded traffic").
+
 Dashboard: `http://localhost:8080`
 API docs (Swagger): `http://localhost:8080/docs`
 Config API (TLS): `https://localhost:8081`
@@ -118,7 +122,7 @@ its configs.
 | `INTEGRITY_VERIFICATION` | `off` | *(2.3)* `off` \| `warn` \| `enforce`: the `integrityToken` of an enrollment (see [Bypass protection](../GUIDE.md#10-bypass-protection-23)). `enforce`: `403 integrity_required` / `integrity_invalid` before anything is spent, and no server-made keys. Needs `INTEGRITY_VERIFIER_COMMAND`. |
 | `INTEGRITY_VERIFIER_COMMAND` | unset | *(2.3)* Decodes the token: stdin `{"token","requestHash","deviceId"}`, stdout `{"passed","reason","summary"}`. For Play Integrity: `scripts/play-integrity-verify.sh` with `INTEGRITY_PLAY_PACKAGE` and `INTEGRITY_PLAY_SERVICE_ACCOUNT_FILE`. Gets `PATH`, `HOME`, `LANG`, `TZ`, `INTEGRITY_*` and `INTEGRITY_PASS_ENV`, never a server secret. `INTEGRITY_VERIFIER_TIMEOUT_MS` (default 10000). |
 | `SIGNER_PUBLIC_KEY_FILE` | unset | `CONFIG_SIGNERS=command`: a file holding the signer's public key, in place of `SIGNER_PUBLIC_KEY` (one of the two is required). Like every `SIGNER_*` variable, a named signer reads it with a `_<NAME>` suffix. |
-| `SIGNER_INPUT` | `payload` | `CONFIG_SIGNERS=command`: what `SIGNER_COMMAND` gets on stdin — `payload` (the bytes to sign) or `digest` (their digest as raw bytes: SHA-256, or the one `SIGNER_DIGEST` names; for a KMS that signs a pre-computed digest, such as AWS KMS with `--message-type DIGEST`). |
+| `SIGNER_INPUT` | `payload` | `CONFIG_SIGNERS=command`: what `SIGNER_COMMAND` gets on stdin — `payload` (the bytes to sign) or `digest` (their digest as raw bytes: SHA-256, or the one `SIGNER_DIGEST` names; for a KMS that signs a pre-computed digest, such as AWS KMS with `--message-type DIGEST`) or `digest-padded` (P-384 / P-521 key with `SIGNER_DIGEST=sha256`: the SHA-256 digest with zero bytes in front to 48 / 64 bytes, for a KMS that takes only its curve's digest length — the result is a SHA-256 signature every released library verifies). |
 | `SIGNER_DIGEST` / `SIGNING_KEY_DIGEST` / `PKCS11_DIGEST` | `sha256` | The digest a signer signs with: `sha256` (every released library verifies it, on every curve) or `curve`, the digest of the key's curve (SHA-384 with P-384, SHA-512 with P-521). Apps built with a library up to 2.16.0 refuse `curve` signatures: it is for a key whose holder signs with nothing else (a cloud KMS binds a P-384 key to SHA-384). An external signer is asked for one signature at start; an answer that does not verify with its key and digest stops the start. |
 | `SIGNING_KEY_CURVE` / `PKCS11_KEY_CURVE` | `P-256` | The curve of a signing key GENERATED here (`P-256` or `P-384`): when the key file or the HSM label is missing, and by "regenerate". A key that exists is never replaced because of it. A named signer reads its own variable (`local:next` → `SIGNING_KEY_CURVE_NEXT`) and does not fall back to the unsuffixed one. |
 | `CLIENT_CA_CURVE` / `SERVER_CA_CURVE` | `P-256` | The curve of a CA the server GENERATES (`P-256` or `P-384`): the client CA when the server starts without one, the server CA pair when it starts with neither file. Never applied to a CA that exists. A P-384 CA signs with SHA-384; the recovery door's leaf stays P-256. See SECURE_OPERATIONS "The server's own keys on P-384 or RSA 3072". |

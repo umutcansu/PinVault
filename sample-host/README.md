@@ -64,6 +64,19 @@ Image, `demo-server` kaynağını `pinvault-server` adlı build context'inden al
 
 `./scripts/setup.sh --server-src ../demo-server` ya da `--server-ref <dal, etiket ya da commit>` bunları her profilde `.env`'e yazar (dizin denetlenir). Üretim profili ayrıca dal ve etiket adını reddeder (40 haneli commit SHA'sı ister). Upstream'e dönmek için `.env`'deki `PINVAULT_SERVER_SRC` satırını sil.
 
+### Sunucunun JDK'sı
+
+Sunucu varsayılan olarak Dockerfile'daki sabitlenmiş JDK 17 imajında çalışır. `.env`'deki `PINVAULT_RUNTIME_IMAGE` başka bir JRE imajı seçer; sunucu JDK 17 hedefiyle derlendiği için daha yeni bir JRE onu değiştirmeden çalıştırır. **JDK 27, TLS 1.3'te kuantum sonrası hibrit anahtar değişimini (`X25519MLKEM768`) varsayılan olarak açar:** bugün kaydedilen trafiğin ileride çözülmesine karşı (SECURE_OPERATIONS "Secrets in recorded traffic"). iOS 26 bu grubu sunar; Android henüz sunmaz, klasik grupla devam eder.
+
+```bash
+docker pull eclipse-temurin:27-jre
+docker image inspect --format '{{index .RepoDigests 0}}' eclipse-temurin:27-jre
+# .env: PINVAULT_RUNTIME_IMAGE=eclipse-temurin:27-jre@sha256:<yukarıdaki özet>
+docker compose up -d --build
+```
+
+2026-12-09'da `eclipse-temurin:27-jre` (27.0.1.1) ile denendi: dört TLS dinleyicisi de hibrit grupla cevap veriyor, uçtan uca senaryolar geçiyor. Açılışta iki JDK uyarısı görünür (SQLite sürücüsünün yerel kod yüklemesi, Netty'nin `sun.misc.Unsafe` kullanımı); bugün hiçbir şeyi durdurmazlar. Geri dönmek için satırı boşalt ve yeniden derle.
+
 Kaynak değiştikten sonra `docker compose up -d --build` yeterli. Yerel dizindeki çalışma verisi (`pinvault.db`, `certs/`, `signing-key.pem`, `build/`) image'a girmez; yalnızca `settings.gradle.kts`, `build.gradle.kts` ve `src/` kopyalanır.
 
 ## Portlar
@@ -356,7 +369,7 @@ Uygulamanın yeni sürümü başka kurtarma anahtarı taşıyacaksa o sürüm su
 
 Adımların tamamı ve sırası: SECURE_OPERATIONS.md, "Leaving P-256: signing and recovery keys on P-384".
 
-**HSM'de imzalama.** SoftHSM gerçek bir HSM değildir: PKCS#11 arayüzünü taklit eden bir yazılımdır, anahtarı yine sunucunun diskinde tutar ve yalnızca bu yolu donanımsız denemek içindir (üretim profilinde çalışmaz ve sayılmaz). `./scripts/softhsm-init.sh` imajdaki SoftHSM'de bir token hazırlar (128 bit rastgele PIN), `./scripts/softhsm-init.sh enable` sunucuyu `CONFIG_SIGNERS=pkcs11` ile açar: anahtar token'ın içinde üretilir, dışarı çıkarılamaz ve yalnızca imza için kullanılabilir (şifre çözme, anahtar sarma yok; `./scripts/softhsm-init.sh show` öznitelikleri gösterir: "Usage: sign", "never extractable"). Gerçek bir HSM'de yalnızca `PKCS11_LIBRARY` değişir. Bulut KMS ya da ayrı bir imza servisi için `CONFIG_SIGNERS=command` + `SIGNER_COMMAND` (stdin'den gelen baytları imzalayıp stdout'a imza basan komut) + `SIGNER_PUBLIC_KEY`; özet imzalayan KMS'ler için `SIGNER_INPUT=digest`. `CONFIG_SIGNATURE_CACHE=true` aynı içeriği bir kez, yayın anında imzalar; HSM/KMS'e her cihaz isteğinde gidilmez.
+**HSM'de imzalama.** SoftHSM gerçek bir HSM değildir: PKCS#11 arayüzünü taklit eden bir yazılımdır, anahtarı yine sunucunun diskinde tutar ve yalnızca bu yolu donanımsız denemek içindir (üretim profilinde çalışmaz ve sayılmaz). `./scripts/softhsm-init.sh` imajdaki SoftHSM'de bir token hazırlar (128 bit rastgele PIN), `./scripts/softhsm-init.sh enable` sunucuyu `CONFIG_SIGNERS=pkcs11` ile açar: anahtar token'ın içinde üretilir, dışarı çıkarılamaz ve yalnızca imza için kullanılabilir (şifre çözme, anahtar sarma yok; `./scripts/softhsm-init.sh show` öznitelikleri gösterir: "Usage: sign", "never extractable"). Gerçek bir HSM'de yalnızca `PKCS11_LIBRARY` değişir. Bulut KMS ya da ayrı bir imza servisi için `CONFIG_SIGNERS=command` + `SIGNER_COMMAND` (stdin'den gelen baytları imzalayıp stdout'a imza basan komut) + `SIGNER_PUBLIC_KEY`; özet imzalayan KMS'ler için `SIGNER_INPUT=digest`. KMS'teki bir P-384 anahtar yalnız 48 baytlık özet alıyorsa `SIGNER_INPUT=digest-padded`: SHA-256 özetinin önüne sıfır eklenip 48 bayta tamamlanır, çıkan imza yayınlanmış her kütüphanenin doğruladığı SHA-256 imzasıdır. `CONFIG_SIGNATURE_CACHE=true` aynı içeriği bir kez, yayın anında imzalar; HSM/KMS'e her cihaz isteğinde gidilmez.
 
 **m-of-n imza.** `CONFIG_SIGNERS=local,command` gibi iki imzalayıcı her config'e iki imza koyar; uygulama `requiredSignatures(2)` ile ikisini birden ister. Anahtarlar farklı kişilerde ya da sistemlerde durdukça ne tek bir yönetici ne de bu sunucunun kendisi tek başına pin yayımlayabilir.
 

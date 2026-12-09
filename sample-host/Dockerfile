@@ -25,6 +25,13 @@
 #   docker pull eclipse-temurin:17-jre-noble && docker image inspect --format '{{index .RepoDigests 0}}' eclipse-temurin:17-jre-noble
 # ve aşağıdaki iki satırdaki sha256 değerlerini değiştir.
 
+# Çalışma imajı (JDK) seçilebilir: PINVAULT_RUNTIME_IMAGE (.env) → RUNTIME_IMAGE.
+# Boşsa aşağıdaki sabitlenmiş JDK 17 imajı. JDK 27 TLS 1.3'te kuantum sonrası hibrit
+# anahtar değişimini (X25519MLKEM768) varsayılan olarak açar (JEP 527); örnek:
+#   PINVAULT_RUNTIME_IMAGE=eclipse-temurin:27-jre@sha256:…   (README → "Sunucunun JDK'sı")
+# Sunucu JDK 17 hedefiyle derlenir; daha yeni bir JRE onu değiştirmeden çalıştırır.
+ARG RUNTIME_IMAGE=
+
 # ---- Stage 1: build ----
 FROM gradle:8.7-jdk17@sha256:4ad3845d9ee2843537747bd5f067cc6c7a18e737d0079a880a5a074feda392a4 AS build
 WORKDIR /build/demo-server
@@ -35,7 +42,7 @@ COPY --from=pinvault-server src ./src
 RUN gradle installDist --no-daemon
 
 # ---- Stage 2: runtime ----
-FROM eclipse-temurin:17-jre-noble@sha256:39d618b8fda3408cfe792db2b666c0e3db8ea4ae263ab4d0c3805933e5355f45
+FROM ${RUNTIME_IMAGE:-eclipse-temurin:17-jre-noble@sha256:39d618b8fda3408cfe792db2b666c0e3db8ea4ae263ab4d0c3805933e5355f45}
 
 # - curl: healthcheck
 # - netcat-openbsd + openssl: /api/v1/hosts/{host}/ping-remote bunları

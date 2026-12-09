@@ -303,6 +303,55 @@ class SignerCurveAndDigestTest {
     }
 
     @Test
+    fun `digest-padded gives a KMS that takes only its curve's digest length a SHA-256 signature`() {
+        // The "KMS" signs whatever bytes it gets as a pre-computed digest
+        // (openssl pkeyutl, as AWS KMS with MessageType=DIGEST and ECDSA_SHA_384).
+        for ((curve, length) in listOf("secp384r1" to 48, "secp521r1" to 64)) {
+            val pair = keyPair(curve)
+            val key = pemFile(pair, "kms-$curve.pem")
+            val seen = File(dir, "stdin-$curve.bin")
+            val signer = CommandSigner(
+                "command:kms", "cat > ${seen.absolutePath}; openssl pkeyutl -sign -inkey ${key.absolutePath} -in ${seen.absolutePath}",
+                pair.public, input = "digest-padded"
+            )
+            assertEquals(SignatureDigest.SHA256, signer.digest)
+            val signature = signer.sign(message)
+            val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(message)
+            assertEquals(length, seen.length().toInt(), curve)
+            assertContentEquals(ByteArray(length - 32) + sha256, seen.readBytes(), curve)
+            // What every released library checks: SHA256withECDSA over the payload.
+            val verifier = Signature.getInstance("SHA256withECDSA").apply { initVerify(pair.public); update(message) }
+            assertTrue(verifier.verify(signature), curve)
+        }
+    }
+
+    @Test
+    fun `digest-padded is refused where it would not give a SHA-256 signature`() {
+        val p256 = keyPair("secp256r1")
+        val p384 = keyPair("secp384r1")
+        val onP256 = assertFailsWith<IllegalArgumentException> {
+            CommandSigner("command:kms", "true", p256.public, input = "digest-padded")
+        }
+        assertTrue(onP256.message!!.contains("P-384 or P-521"), onP256.message)
+        val withCurve = assertFailsWith<IllegalArgumentException> {
+            CommandSigner("command:kms", "true", p384.public, input = "digest-padded", digestSetting = DigestSetting.CURVE)
+        }
+        assertTrue(withCurve.message!!.contains("SIGNER_DIGEST=curve"), withCurve.message)
+        val unknown = assertFailsWith<IllegalArgumentException> {
+            ConfigSigningService.fromEnv(
+                File(dir, "signing-key.pem"),
+                mapOf(
+                    "CONFIG_SIGNERS" to "local,command",
+                    "SIGNER_COMMAND" to "true",
+                    "SIGNER_PUBLIC_KEY" to Base64.getEncoder().encodeToString(p384.public.encoded),
+                    "SIGNER_INPUT" to "padded",
+                )
+            )
+        }
+        assertTrue(unknown.message!!.contains("digest-padded"), unknown.message)
+    }
+
+    @Test
     fun `a command signer's raw P-384 output is 96 bytes`() {
         val pair = keyPair("secp384r1")
         val raw = File(dir, "raw.sig").apply { writeBytes(sign(pair, "SHA256withECDSAinP1363Format")) }

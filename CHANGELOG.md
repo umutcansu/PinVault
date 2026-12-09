@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased — TLS key exchange measured; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
+## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
+- **Server: the runtime JDK can be chosen; on JDK 27 every listener speaks the
+  post-quantum hybrid key exchange.** `PINVAULT_RUNTIME_IMAGE` (sample-host
+  `.env`; demo-server compose build arg `RUNTIME_IMAGE`) picks the JRE image;
+  empty keeps the pinned JDK 17 one. On `eclipse-temurin:27-jre` the Config API
+  (TLS and mTLS), recovery door and management HTTPS listeners answer a client
+  that offers `X25519MLKEM768` with it, without a code change; iOS 26's pinned
+  client agrees on it with the server (E2E T01 has a third round against the
+  server itself). Android and older clients keep x25519. **Command signer:**
+  `SIGNER_INPUT=digest-padded` (see the P-384 entry below).
 - **Measured: which TLS key exchange the phones and the server agree on.**
   E2E T01 (a pinned request to a site that accepts the post-quantum hybrid
   group `X25519MLKEM768`, through a recorder that reads the ClientHello and
@@ -61,7 +70,10 @@
   every released library on every curve) or `curve`, the digest of the key's
   curve, for a key whose holder signs with nothing else (AWS and Google KMS
   bind a P-384 key to SHA-384); `SIGNER_INPUT=digest` then sends that digest.
-  Apps on a library up to 2.16.0 refuse such signatures. **External
+  Apps on a library up to 2.16.0 refuse such signatures; for them
+  `SIGNER_INPUT=digest-padded` (P-384 / P-521 key, `SIGNER_DIGEST=sha256`)
+  sends the SHA-256 digest zero-padded to the curve's digest length, which a
+  KMS signs into a SHA-256 signature every released library verifies. **External
   signers:** the output is read by the key's curve (strict DER, or r||s of
   exactly 64 / 96 / 132 bytes) and written again as minimal DER; one r||s
   signature in 256 begins with the byte that also starts DER, and used to

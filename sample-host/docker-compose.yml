@@ -20,6 +20,9 @@ services:
         # Yerel checkout (yayınlanmamış değişiklikler dahil) için .env'de:
         #   PINVAULT_SERVER_SRC=../demo-server
         pinvault-server: "${PINVAULT_SERVER_SRC:-${PINVAULT_REPO:-https://github.com/umutcansu/PinVault.git}#${PINVAULT_REF:-main}:demo-server}"
+      args:
+        # Çalışma imajı (JDK); boş = Dockerfile'daki sabitlenmiş JDK 17. Bkz. Dockerfile.
+        RUNTIME_IMAGE: ${PINVAULT_RUNTIME_IMAGE:-}
     # Aynı makinede ikinci bir örnek (ör. iOS uçtan uca testlerinin host'u)
     # için .env'de HOST_CONTAINER_NAME (ve COMPOSE_PROJECT_NAME) değiştirilir.
     container_name: ${HOST_CONTAINER_NAME:-pinvault-host}

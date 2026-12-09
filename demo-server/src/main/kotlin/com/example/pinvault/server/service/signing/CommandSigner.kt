@@ -47,7 +47,12 @@ class CommandSigner(
      * `payload` (default): the signer receives the bytes to sign. `digest`:
      * it receives their [digest] as raw bytes (32 for SHA-256, 48 for SHA-384,
      * 64 for SHA-512) — for signers that sign a pre-computed digest, such as
-     * AWS KMS with `--message-type DIGEST`.
+     * AWS KMS with `--message-type DIGEST`. `digest-padded` (P-384 / P-521 key,
+     * SHA-256 digest only): the SHA-256 digest with zero bytes in front, as long
+     * as the curve's own digest (48 / 64 bytes) — for a KMS that takes only
+     * that length. ECDSA reads the digest as a number, and leading zeros do not
+     * change it: the signature is the SHA-256 signature every released library
+     * verifies ([paddedDigest]).
      */
     private val input: String = "payload",
     /** More environment variables the command may see (`SIGNER_PASS_ENV`). */
@@ -67,6 +72,18 @@ class CommandSigner(
     override val keyClass: KeyClass = SigningKeys.keyClassOf(publicKeyBase64)
     override val digest: SignatureDigest = digestSetting.of(keyClass)
 
+    init {
+        require(input in INPUTS) { "SIGNER_INPUT must be one of ${INPUTS.joinToString()}" }
+        if (input == "digest-padded") {
+            require(keyClass == KeyClass.EC_P384 || keyClass == KeyClass.EC_P521) {
+                "SIGNER_INPUT=digest-padded is for a P-384 or P-521 key; this key is ${keyClass.label} (use digest)"
+            }
+            require(digest == SignatureDigest.SHA256) {
+                "SIGNER_INPUT=digest-padded sends a SHA-256 digest: it cannot go with SIGNER_DIGEST=curve"
+            }
+        }
+    }
+
     // Only the program name: arguments may carry key ids or tokens.
     override val description: String =
         "External command ${command.trim().substringBefore(' ').substringAfterLast('/')}"
@@ -75,7 +92,11 @@ class CommandSigner(
         val builder = ProcessBuilder("/bin/sh", "-c", command)
         builder.environment().keys.retainAll { passesToSigner(it, passEnv) }
         val process = builder.start()
-        val toSign = if (input == "digest") java.security.MessageDigest.getInstance(digest.hash).digest(data) else data
+        val toSign = when (input) {
+            "digest" -> java.security.MessageDigest.getInstance(digest.hash).digest(data)
+            "digest-padded" -> paddedDigest(data, keyClass)
+            else -> data
+        }
 
         // stdin, stdout and stderr each on their own thread: a signer that
         // ignores stdin, or writes more than a pipe buffer before exiting,
@@ -133,6 +154,27 @@ class CommandSigner(
 
     companion object {
         private const val MAX_OUTPUT = 64 * 1024
+
+        /** What `SIGNER_INPUT` may say. */
+        val INPUTS = listOf("payload", "digest", "digest-padded")
+
+        /**
+         * SHA-256 of [data], zero bytes in front up to the length of the digest of
+         * [keyClass]'s curve (48 bytes for P-384, 64 for P-521). ECDSA turns the
+         * digest into a number taken from its leftmost bits, as many as the curve
+         * order has (384 / 521): the whole padded value here, and the leading zeros
+         * leave the number the SHA-256 digest is. A signer that believes it signs a
+         * SHA-384 (SHA-512) digest therefore makes a SHA256withECDSA signature.
+         */
+        fun paddedDigest(data: ByteArray, keyClass: KeyClass): ByteArray {
+            val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(data)
+            val length = when (keyClass) {
+                KeyClass.EC_P384 -> 48
+                KeyClass.EC_P521 -> 64
+                else -> error("digest-padded is for a P-384 or P-521 key, not ${keyClass.label}")
+            }
+            return ByteArray(length - sha256.size) + sha256
+        }
 
         /** What every signer command is given besides `SIGNER_*`. */
         private val PASSED_ENV = setOf("PATH", "HOME", "LANG", "TZ")

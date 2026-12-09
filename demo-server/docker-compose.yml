@@ -10,7 +10,11 @@
 #      (or run it as yourself: PINVAULT_UID=$(id -u) PINVAULT_GID=$(id -g)).
 services:
   pinvault-server:
-    build: .
+    build:
+      context: .
+      args:
+        # Runtime image (JDK); empty = eclipse-temurin:17-jre-jammy. See Dockerfile.
+        RUNTIME_IMAGE: ${PINVAULT_RUNTIME_IMAGE:-}
     # Never root: the image creates this user and gives it /data.
     user: "${PINVAULT_UID:-10001}:${PINVAULT_GID:-10001}"
     ports:

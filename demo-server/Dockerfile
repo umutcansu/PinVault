@@ -1,3 +1,9 @@
+# The runtime image (JDK) can be chosen: RUNTIME_IMAGE (compose: PINVAULT_RUNTIME_IMAGE).
+# Empty = eclipse-temurin:17-jre-jammy. JDK 27 turns on the post-quantum hybrid key
+# exchange X25519MLKEM768 in TLS 1.3 by default (JEP 527); the server is built for
+# JDK 17 and runs unchanged on a newer JRE.
+ARG RUNTIME_IMAGE=
+
 # ── Build stage ──────────────────────────────────────────
 FROM gradle:8.7-jdk17 AS build
 WORKDIR /build
@@ -7,7 +13,7 @@ RUN gradle installDist --no-daemon
 
 # ── Runtime stage ────────────────────────────────────────
 # jammy, not alpine: the alpine JRE tag has no arm64 image (Apple Silicon hosts)
-FROM eclipse-temurin:17-jre-jammy
+FROM ${RUNTIME_IMAGE:-eclipse-temurin:17-jre-jammy}
 # Security updates of the base image's packages (the tag can lag behind them).
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*

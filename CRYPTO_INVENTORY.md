@@ -225,13 +225,16 @@ Google Play, so a real device may differ from its emulator.
 | Server | Answers the hybrid offer with |
 |---|---|
 | demo-server, every listener (JDK 17) | x25519 |
+| demo-server, every listener, on the JDK 27 runtime image (`PINVAULT_RUNTIME_IMAGE`, no code change) | **X25519MLKEM768** — and iOS 26.5's pinned client agrees on it with the server (T01, third round) |
 | A plain JSSE server on JDK 17 and on JDK 21 | x25519 (neither knows the hybrid group; JDK 27 adds it, on by default — JEP 527) |
 | nginx 1.31 (OpenSSL 3.5.9), defaults | X25519MLKEM768 |
 | Caddy 2.11.2, defaults | X25519MLKEM768 |
 
 So today the pinned client takes whatever the platform offers: iOS 26 gets
 the hybrid group from any server that speaks it, no Android version measured
-offers it to apps. A hybrid connection needs both ends; for the server side
+offers it to apps. The reference server speaks it once it runs on JDK 27
+(sample-host `PINVAULT_RUNTIME_IMAGE`, demo-server compose build arg
+`RUNTIME_IMAGE`; the default image stays JDK 17). A hybrid connection needs both ends; for the server side
 see SECURE_OPERATIONS "Secrets in recorded traffic".
 
 ## The server's own certificates
