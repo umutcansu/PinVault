@@ -154,6 +154,15 @@ token is held. A socket the library does not open (SocketRocket,
 throws, and a `resolve(host:to:)` entry for the host refuses the socket: a
 WebSocket task connects to its URL's own host and cannot be pointed elsewhere.
 
+The upgrade is checked against the live config, as a request is: an expired
+config or a `reset()` refuses it. A socket refused for its pins asks for a
+config refetch within the same budget as a request (2.17): `try await
+makeWebSocketTask(for:)` waits for it and opens the socket once more when it
+was refused before opening, the synchronous `webSocketTask(for:)` starts the
+refetch for the next socket, and a socket refused in its handshake leaves the
+fresh config for the app's next attempt. Android retries the upgrade itself,
+as OkHttp lets it.
+
 ### Hosts that resolve elsewhere
 
 The counterpart of OkHttp's `Dns`: the request goes to the given address,

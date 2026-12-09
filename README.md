@@ -136,7 +136,7 @@ PinVault moves the pins to your server and keeps the safety:
 |---|---|
 | 📌 **Dynamic pinning** | Signed remote pin config, per-host versions, backup pins, issuer pins that survive leaf renewals (and say so: a CA pin trusts that CA's key), automatic recovery after a pin mismatch, periodic background refresh. |
 | 🪪 **mTLS identity** | The device makes its own key in the Keystore / Secure Enclave and gets a certificate from a CSR. One-time tokens, one code for a whole fleet, or admin approval with a verification code. Renews itself. |
-| 🗂️ **Vault files** | Remote, versioned files (ML models, feature flags, secrets): signed, encrypted at rest, optionally encrypted for one device, or locked behind the screen lock. |
+| 🗂️ **Vault files** | Remote, versioned files (ML models, feature flags, secrets): signed, encrypted at rest, optionally encrypted for one device, or locked behind the screen lock. The dashboard keeps the last 20 versions with "go back to this version", can edit a text file in place (JSON / XML checked as you type), and gives files aliases, display names and descriptions. |
 | ✅ **Attestation** | Approov-style: the app reports on itself and the device, your server decides, and only a passing app gets pins and a short-lived `PinVault-Token`. Play Integrity and App Attest as optional second opinions. |
 | 🧱 **Hardening** | Hardware-backed keys only, keys that work only while the phone is unlocked, pin **and** CA for public hosts, a hook for your root / jailbreak detection. On iOS the library notices when a trust-bypass hook answered the TLS challenge before its own check, refuses that connection and reports it. |
 | 🖥️ **Reference server** | Ktor + Docker with a web dashboard: pins, certificates, enrollment, vault files, audit log, two-person approval, a setup wizard that writes your app's config. |
@@ -156,6 +156,15 @@ API call, documented at `/docs`.
 ![The audit log: an append-only, hash-chained list of every admin action](docs/screenshots/audit-log.jpg)
 
 **Audit log.** Every admin action, append-only and hash-chained; *Verify Chain* recomputes it.
+
+**Vault files.** Upload a file, see which devices fetched which version, issue
+per-device tokens. A file switched to "editable in the dashboard" opens as text
+(up to 256 KiB, every read audited): **Save** writes the next version and is
+refused if someone saved in between, **Save as** makes a new file with the same
+policy. Every file keeps its last 20 versions (within 32 MiB), each with size,
+date and SHA-256, and **Go back to this version** publishes an old one as a new
+version (an approval card when two-person approval is on). An alias lets
+devices reach a file under a second name.
 
 ## How it works
 
@@ -418,7 +427,9 @@ Libraries that take an `OkHttpClient` get `PinVault.getClient()` (or your own
 builder after `PinVault.applyTo(builder)`). Build them after `PinVault.init`
 returned `InitResult.Ready`: `getClient()` throws before init. A client taken
 after that keeps working when the pins change (it reads the live config), so a
-singleton is fine. From
+singleton is fine — until `PinVault.reset()`: a client built before a reset (or
+by an `init` that failed) stays closed for good, also after the next `init`, so
+build it again then (iOS sessions behave the same). From
 [`ReadyLibraries.kt`](demo-app/src/main/kotlin/com/example/pinvault/demo/networklibraries/ReadyLibraries.kt):
 
 ```kotlin
