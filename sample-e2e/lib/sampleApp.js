@@ -215,6 +215,14 @@ class SampleApp {
     this.device.tapNode(node);
   }
 
+  /** [name] görünmüyorsa ekranı hızlı fiskelerle en üste kaydırır (en çok beş fiske). */
+  async scrollToTopUnless(name) {
+    for (let i = 0; i < 5 && !this.node(name); i++) {
+      this.device.swipeVertical('up', 0.6, 80);
+      await sleep(600);
+    }
+  }
+
   /** Alanı boşaltır (imleç sona, mevcut metin kadar silme). */
   async clearText(name) {
     const node = await this.waitFor(name, (n) => n.enabled, { what: `${name} etkin` });
@@ -362,6 +370,10 @@ class SampleApp {
 
   /** Modu seçer, "Uygula" ile PinVault'u yeniden kurar; sonuç metnini döndürür. */
   async applyMode(mode) {
+    // Mod seçenekleri ayarlar ekranının en üstünde; bir önceki "Uygula" ekranı en alta
+    // (sonuç kutusuna) kaydırmış olabilir. Ayarlar ekranı uzadıkça yavaş kaydırmalar
+    // oraya yetişmiyordu (B01, B02, C03): görünmüyorsa önce hızlı fiskelerle en üste çık.
+    await this.scrollToTopUnless(MODE_RADIOS[mode]);
     await this.tapButton(MODE_RADIOS[mode]);
     return this.press('applyButton', RESULT.settings, `mod ${mode} uygulandı`, 90_000);
   }
