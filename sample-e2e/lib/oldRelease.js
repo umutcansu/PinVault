@@ -46,12 +46,19 @@ function gradle(args) {
   });
 }
 
-/** Önceki sürümün kaynağı: dal, commit ve kullandığı PinVault sürümü. */
-function info() {
-  const commit = git(['rev-parse', '--short', REF]);
-  const version = (git(['show', `${commit}:${prefix()}gradle.properties`]).match(/^pinvault\.version=(\S+)$/m) || [])[1];
-  if (!version) throw new Error(`${REF}:gradle.properties içinde pinvault.version yok`);
-  return { ref: REF, commit, version };
+/**
+ * Önceki sürümün kaynağı: dal, commit ve kullandığı PinVault sürümü. [ref] verilmezse
+ * E2E_OLD_CLIENT_REF / sample-client-2.0.9. [libraryFromRoot]: kütüphane sürümü o
+ * commit'teki deponun kök gradle.properties'indeki VERSION_NAME (bir PinVault sürüm
+ * etiketi: örnek uygulamanın kendi pinvault.version'ı orada eskimiş olabilir).
+ */
+function info({ ref = REF, libraryFromRoot = false } = {}) {
+  const commit = git(['rev-parse', '--short', ref]);
+  const version = libraryFromRoot
+    ? (git(['show', `${commit}:gradle.properties`], path.resolve(env.CLIENT_DIR, '..')).match(/^VERSION_NAME=(\S+)$/m) || [])[1]
+    : (git(['show', `${commit}:${prefix()}gradle.properties`]).match(/^pinvault\.version=(\S+)$/m) || [])[1];
+  if (!version) throw new Error(`${ref}: kütüphane sürümü bulunamadı`);
+  return { ref, commit, version };
 }
 
 /**
@@ -59,8 +66,8 @@ function info() {
  * Central'daki kütüphane, verilen host değerleri. Önbellek anahtarı commit +
  * sürüm + host değerleri. { file, built, log, dependency, ref, commit, version }
  */
-function buildApk(propsFile) {
-  const src = info();
+function buildApk(propsFile, options = {}) {
+  const src = info(options);
   const stamp = crypto
     .createHash('sha256')
     .update(`${src.commit}\n${src.version}\n${fs.readFileSync(propsFile, 'utf8')}`)
@@ -77,8 +84,9 @@ function buildApk(propsFile) {
   const localProps = path.join(env.CLIENT_DIR, 'local.properties');
   if (fs.existsSync(localProps)) fs.copyFileSync(localProps, path.join(appDir(), 'local.properties'));
   // pinvault.localPath boş: settings.gradle.kts yerel kaynağı değil Maven Central'ı kullanır.
-  const log = gradle(['assembleDebug', '-Ppinvault.localPath=', `-PsampleHostProps=${propsFile}`]);
-  const dependency = gradle(['-q', 'app:dependencies', '--configuration', 'debugRuntimeClasspath', '-Ppinvault.localPath=', `-PsampleHostProps=${propsFile}`])
+  const props = ['-Ppinvault.localPath=', `-Ppinvault.version=${src.version}`, `-PsampleHostProps=${propsFile}`];
+  const log = gradle(['assembleDebug', ...props]);
+  const dependency = gradle(['-q', 'app:dependencies', '--configuration', 'debugRuntimeClasspath', ...props])
     .split('\n')
     .filter((line) => line.includes('io.github.umutcansu:pinvault'))
     .slice(0, 1)

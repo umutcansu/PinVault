@@ -9,9 +9,11 @@
 // mu; yanlış bir P-384 anahtarıyla derlenmiş uygulama reddediyor mu.
 //
 // "Yayınlanmış kütüphane": bu çalışma kopyasının kütüphanesi v2.16.0
-// etiketiyle aynı olduğu sürece senaryo onu sınar ve bunu kendisi denetler.
-// Kütüphane değiştiğinde senaryo atlanır: o zaman uygulama etiketten
-// derlenmeli (lib/oldRelease.js, `-Ppinvault.version=`).
+// etiketiyle aynıysa uygulama buradan derlenir. Değilse (Android) uygulama
+// etiketten derlenir: etiketteki örnek uygulama + Maven Central'daki o sürüm
+// (lib/oldRelease.js; sürüm etiketin kök gradle.properties'indeki VERSION_NAME).
+// Eski sürüm yenisinin üzerine kurulamadığından her kurulumdan önce uygulama
+// kaldırılır. iOS'ta etiketten derleme yok: kütüphane farklıysa senaryo atlanır.
 //
 // Geçici test sunucusunda çalışır. Sunucunun imza anahtarı dosyası senaryo
 // boyunca P-384 bir anahtarla değiştirilir ve sonunda eski haline döner;
@@ -24,6 +26,7 @@ const { test, expect } = require('../lib/fixtures');
 const { attachText, redact } = require('../lib/evidence');
 const { SampleApp } = require('../lib/sampleApp');
 const clientBuild = require('../lib/clientBuild');
+const oldRelease = require('../lib/oldRelease');
 const fresh = require('../lib/freshHost');
 const hostApi = require('../lib/hostApi');
 const env = require('../lib/env');
@@ -78,7 +81,32 @@ test('Web+Mobil: imza anahtarı P-384 olan sunucunun config\'ini, güncellemesin
   browser,
 }, testInfo) => {
   const drift = libraryDrift();
-  test.skip(drift !== '', `Kütüphane ${RELEASE_TAG} ile aynı değil; bu senaryo yayınlanmış sürümü sınar (etiketten derleme gerekir):\n${drift}`);
+  const fromTag = drift !== '';
+  test.skip(fromTag && env.PLATFORM === 'ios', `Kütüphane ${RELEASE_TAG} ile aynı değil ve iOS'ta etiketten derleme yok:\n${drift}`);
+  /** Uygulamayı [propsFile] ile kurar: kütüphane etiketle aynıysa buradan, değilse etiketten. */
+  const install = async (propsFile, label) => {
+    if (!fromTag) return clientBuild.buildAndInstall(device, propsFile);
+    const old = oldRelease.buildApk(propsFile, { ref: RELEASE_TAG, libraryFromRoot: true });
+    device.uninstallApp();
+    const out = device.installApp(old.file);
+    await attachText(
+      testInfo,
+      `${label}: sample-client ${old.ref} (${old.commit}) + PinVault ${old.version} (Maven Central)`,
+      [
+        `Kütüphane bu çalışma kopyasında ${RELEASE_TAG}'den farklı:`,
+        drift,
+        '',
+        `$ ./gradlew assembleDebug -Ppinvault.localPath= -Ppinvault.version=${old.version} -PsampleHostProps=${path.basename(propsFile)}`,
+        old.built ? old.log.trim().split('\n').slice(-2).join('\n') : '(daha önce derlenmişti)',
+        old.dependency,
+        '',
+        `$ adb uninstall ${env.APP_ID}; adb install -r -t ${path.basename(old.file)}`,
+        String(out).trim(),
+      ].join('\n'),
+    );
+    expect(old.dependency).toContain(`io.github.umutcansu:pinvault:${old.version}`);
+    return out;
+  };
   test.setTimeout(40 * 60 * 1000);
   await fresh.ensure();
 
@@ -124,7 +152,7 @@ test('Web+Mobil: imza anahtarı P-384 olan sunucunun config\'ini, güncellemesin
       props = fresh.run('./scripts/client-config.sh', env.CLIENT_CONFIG_ARGS);
       expect(propLine(props, 'host.signingPublicKey')).toBe(key.publicKey);
       fs.writeFileSync(FRESH_PROPS, props);
-      clientBuild.buildAndInstall(device, FRESH_PROPS);
+      await install(FRESH_PROPS, 'P-384 anahtarla derlenen uygulama');
     });
 
     await test.step('Mobil: P-384 ile imzalı config kabul edilir', async () => {
@@ -163,7 +191,7 @@ test('Web+Mobil: imza anahtarı P-384 olan sunucunun config\'ini, güncellemesin
         .replace(/^host\.signingPublicKeys=.*$/m, `host.signingPublicKeys=${otherKey.publicKey}`);
       expect(propLine(wrong, 'host.signingPublicKey')).toBe(otherKey.publicKey);
       fs.writeFileSync(WRONG_PROPS, wrong);
-      clientBuild.buildAndInstall(device, WRONG_PROPS);
+      await install(WRONG_PROPS, 'Başka bir P-384 anahtarla derlenen uygulama');
       app.launchFresh();
       const status = await app.waitInitFailed();
       await app.snap('yanlış P-384 anahtarı: başlatılamadı');
@@ -176,6 +204,7 @@ test('Web+Mobil: imza anahtarı P-384 olan sunucunun config\'ini, güncellemesin
       await dashboard.deleteHost(EXTRA_HOST).catch(() => {});
     }
     await dashboard.page.close().catch(() => {});
+    if (fromTag) device.uninstallApp();
     const restore = clientBuild.buildAndInstall(device, env.PROPS_FILE);
     await attachText(testInfo, 'Ana host değerleriyle yeniden derleme ve kurulum', restore);
     app.launchFresh();
