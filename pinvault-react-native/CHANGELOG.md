@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.17.1 — 2026-12-09
+
+Needs the 2.17.1 core (the same libraries as 2.17.0, which reached Maven
+Central only). The first release of the 2.17 changes on this channel: see
+2.17.0 below.
+
 ## 2.17.0 — 2026-12-09
 
 Needs the 2.17.0 core. Android: React Native's WebSocket client gets the

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.17.1 — 2026-12-09 — 2.17.0 on every channel; server vault file migrations renumbered
+
+- **The 2.17.0 libraries on every channel.** 2.17.0 reached Maven Central
+  only (no Swift package tag, npm or pub.dev). 2.17.1 carries the same Android
+  and iOS libraries and bridges, released to Maven Central, as tag `v2.17.1`
+  for Swift Package Manager / CocoaPods, on npm and on pub.dev. Apps on
+  Android 2.17.0 change nothing by moving to 2.17.1.
+- **Server: the vault file migrations are V36 and V37.** They were added as
+  V34 and V35, numbers PinVault Cloud already uses for its own tables: a
+  server that has both would not start. A database that applied them from a
+  build of `main` between 2026-12-08 and this release (or from the 2.17.0
+  commit) needs their two rows taken out of `flyway_schema_history` and the
+  columns and tables they made dropped (or start from a fresh database).
+- Checked before the release: the full E2E suite on Android (PinVault_API28,
+  with D05 R01 R07 R08 on PinVault_API33_Release) and on the iOS simulator.
+
 ## 2.17.0 — 2026-12-09 — Android and iOS the same at start, reset and recovery; vault files: edit text in the dashboard, save as, stored versions, aliases; revoking an identity cuts off the device its enrollment proved
 
 - **Server and dashboard: a text vault file can be edited in the dashboard.**
@@ -87,13 +103,6 @@
   alone. Identities revoked before this change keep what they kept: repeat the
   revocation (`DELETE /api/v1/client-certs/{id}` on a revoked id is allowed) to
   cut their device off.
-- **Server: the vault file migrations are V36 and V37.** They were added as
-  V34 and V35, numbers PinVault Cloud already uses for its own tables: a
-  server that has both would not start. Nothing released carried the old
-  numbers. A database that applied them from a build of `main` between
-  2026-12-08 and this release needs their two rows taken out of
-  `flyway_schema_history` and the columns and tables they made dropped
-  (or start from a fresh database).
 - **Libraries: a refused config stays out of the clients on iOS too.** A start
   that ends "Force update required but backend unreachable" (or, on a device
   without its client certificate, with a stored config that demands an

@@ -4,6 +4,18 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.17.0 to 2.17.1
+
+Nothing to change in apps: the libraries and bridges are those of 2.17.0,
+which was released to Maven Central only. iOS, React Native and Flutter apps
+coming from 2.16.0 follow the 2.16.0 → 2.17.0 notes below.
+
+**Server:** the vault file migrations are `V36` and `V37` (they were `V34` and
+`V35` on `main` since 2026-12-08 and in the 2.17.0 commit). A database that
+applied the old numbers needs their two `flyway_schema_history` rows removed
+and the columns and tables they made dropped, or a fresh database; one coming
+from 2.16.0 or older needs nothing.
+
 ## Upgrading from 2.16.0 to 2.17.0
 
 **Android: clients obtained before `reset()` stay closed.** `getClient()` and
