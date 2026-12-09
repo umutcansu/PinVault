@@ -444,6 +444,16 @@ paths:
         (`ok`, `warn`, `fail`), `current` and the panel page that changes it
         (`action`: `bootstrap`, `mtls`, `host`, `vault`). Public facts only; read-only.
 
+        Where a row or an object is about one key it carries `keyKind`
+        (`RSA 2048`, `RSA 3072`, `EC P-256`, `EC P-384`, …): the Config API
+        certificate's serving key (`configApiCert.keyKind`, check
+        `config_api_cert`), its stored backup key separately
+        (`configApiCert.backupKeyKind`, check `config_api_backup_key` — after a
+        rotation under another `SERVER_CERT_KEY` the two differ), the client CA
+        and the server CA. Read it before copying a pin into an app: the kind of
+        a generated key is decided by `CLIENT_CA_CURVE`, `SERVER_CA_CURVE` and
+        `SERVER_CERT_KEY` at the moment it is made.
+
         Registered on: **management** only.
       security:
         - ApiKeyAuth: []
@@ -1441,10 +1451,12 @@ paths:
           signers give every config and vault file one signature each.
         * `canRegenerate` — true only when the primary signer is a local key file.
         * `cache` — `CONFIG_SIGNATURE_CACHE` state and counters.
-        * `keySet` — the signing-key set feature: off without `RECOVERY_PUBLIC_KEYS`;
-          otherwise the current set (version 0 = none uploaded) and
-          `activeSignersMissing`, the active signers the set does NOT list (devices
-          that applied the set reject configs signed only by them).
+        * `keySet` — the signing-key set feature: off without recovery keys
+          (`RECOVERY_PUBLIC_KEYS` or `RECOVERY_GENERATIONS`); otherwise the current
+          set (version 0 = none uploaded), `activeSignersMissing`, the active
+          signers the set does NOT list (devices that applied the set reject
+          configs signed only by them), and `generations`: each family of app
+          releases and whether it would accept the published set.
 
         Registered on: **management** only.
       security:
@@ -9136,6 +9148,20 @@ components:
         keyId: { type: string }
         publicKey: { type: string }
         description: { type: string, description: One line, never secret., example: 'Key file signing-key.pem (plaintext on disk)' }
+        keyClass:
+          type: string
+          enum: [ec-p256, ec-p384, ec-p521]
+          description: >
+            What the device libraries' key reader makes of the key. A key generated
+            here is `ec-p256` unless `SIGNING_KEY_CURVE` / `PKCS11_KEY_CURVE` says
+            `P-384`.
+        digest:
+          type: string
+          enum: [sha256, sha384, sha512]
+          description: >
+            The digest this signer signs with: `sha256` unless its digest setting
+            (`SIGNING_KEY_DIGEST`, `PKCS11_DIGEST`, `SIGNER_DIGEST`) is `curve`.
+            Apps built with a library up to 2.16.0 verify `sha256` only.
 
     SignatureCacheStats:
       type: object
@@ -9163,6 +9189,30 @@ components:
           items: { type: string }
         uploadedBy: { type: string, nullable: true }
         uploadedAt: { type: string, format: date-time, nullable: true }
+        generations:
+          type: array
+          description: >
+            Every family of app releases the server answers to: `default`
+            (`RECOVERY_PUBLIC_KEYS` / `RECOVERY_REQUIRED_SIGNATURES`, described by
+            `recoveryKeyIds` / `recoveryRequiredSignatures` above too) and the ones
+            `RECOVERY_GENERATIONS` names. An uploaded set must be acceptable to each.
+          items: { $ref: '#/components/schemas/RecoveryGenerationStatus' }
+
+    RecoveryGenerationStatus:
+      type: object
+      properties:
+        name: { type: string, example: default }
+        recoveryKeyIds: { type: array, items: { type: string } }
+        recoveryRequiredSignatures: { type: integer, description: How many of this generation's recovery keys must sign a set. }
+        requiredSignatures: { type: integer, description: 'The number of signatures compiled into this generation''s apps (`requiredSignatures`); 1 unless declared.' }
+        satisfiedByCurrentSet:
+          type: boolean
+          nullable: true
+          description: >
+            False when this generation's apps would refuse the published set, and
+            with it every config response that carries it (a generation added
+            after the set was signed). Null when no set is published.
+        problem: { type: string, nullable: true, description: Why not, when `satisfiedByCurrentSet` is false. }
 
     SigningStatus:
       type: object
@@ -9173,6 +9223,11 @@ components:
         canRegenerate:
           type: boolean
           description: The primary signer is a local key file.
+        regenerateCurve:
+          type: string
+          nullable: true
+          enum: [P-256, P-384]
+          description: The curve "regenerate" would make the new key on (`SIGNING_KEY_CURVE`); null when the key cannot be regenerated here.
         cache: { $ref: '#/components/schemas/SignatureCacheStats' }
         keySet: { $ref: '#/components/schemas/SigningKeySetStatus' }
 

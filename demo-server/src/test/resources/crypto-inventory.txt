@@ -3,22 +3,26 @@ Main.kt: null, "", "ES256" -> com.example.pinvault.server.service.attestation.Pi
 route/HostRoutes.kt: val sslContext = javax.net.ssl.SSLContext.getInstance("TLS")
 route/VaultRoutes.kt: java.security.KeyFactory.getInstance("RSA")
 service/AndroidKeyAttestation.kt: const val KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17"
-service/CertificateService.kt: KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-service/CertificateService.kt: builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caKey))  ×3
-service/CertificateService.kt: builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private))  ×2
+service/CertificateService.kt: .apply { initialize(java.security.spec.ECGenParameterSpec(keyOptions.clientCaCurve.jdkName)) }.generateKeyPair()
+service/CertificateService.kt: 256 -> "SHA256withECDSA"
+service/CertificateService.kt: 384 -> "SHA384withECDSA"
+service/CertificateService.kt: 521 -> "SHA512withECDSA"
+service/CertificateService.kt: KeyPairGenerator.getInstance("RSA").apply { initialize(keyOptions.serverCertKey.bits) }.generateKeyPair()
+service/CertificateService.kt: builder.build(JcaContentSignerBuilder(signatureAlgorithm(caKey)).build(caKey))  ×3
+service/CertificateService.kt: builder.build(JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private))  ×3
+service/CertificateService.kt: is java.security.interfaces.RSAKey -> if (key.modulus.bitLength() >= 3072) "SHA384withRSA" else "SHA256withRSA"
 service/CertificateService.kt: java.security.KeyFactory.getInstance("RSA")
 service/CertificateService.kt: java.security.Signature.getInstance(algorithm).apply { initVerify(publicKey); update(probe) }.verify(signature)
 service/CertificateService.kt: keyPairGen.initialize(2048)
 service/CertificateService.kt: org.bouncycastle.asn1.sec.SECObjectIdentifiers.secp256r1,
 service/CertificateService.kt: org.bouncycastle.asn1.sec.SECObjectIdentifiers.secp384r1
 service/CertificateService.kt: private const val CLIENT_AUTH_EKU = "1.3.6.1.5.5.7.3.2"
-service/CertificateService.kt: val algorithm = if (key.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
-service/CertificateService.kt: val algorithm = if (keyPair.private.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
-service/CertificateService.kt: val cert = JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder(algorithm).build(keyPair.private)))
-service/CertificateService.kt: val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()  ×3
+service/CertificateService.kt: val keyPair = KeyPairGenerator.getInstance("EC")
+service/CertificateService.kt: val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+service/CertificateService.kt: val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec(curve.jdkName)) }.generateKeyPair()
 service/CertificateService.kt: val keyPairGen = KeyPairGenerator.getInstance("RSA")
 service/CertificateService.kt: val signature = java.security.Signature.getInstance(algorithm).apply { initSign(key); update(probe) }.sign()
-service/CertificateService.kt: val signer = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+service/CertificateService.kt: val signer = JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private)
 service/CertificateService.kt: val sslContext = SSLContext.getInstance("TLS")
 service/KeyKind.kt: "1.2.840.10045.3.1.7" to (P256 to 256),
 service/KeyKind.kt: "1.3.132.0.10" to ("secp256k1" to 256)
@@ -58,16 +62,21 @@ service/attestation/PlayIntegrityVerifier.kt: KeyFactory.getInstance("EC").gener
 service/attestation/PlayIntegrityVerifier.kt: Signature.getInstance("SHA256withECDSA").run {
 service/attestation/PlayIntegrityVerifier.kt: if (jwsHeader.string("alg") != "ES256") return Opened.Failed("unsupported_alg")
 service/attestation/PlayIntegrityVerifier.kt: val cek = Cipher.getInstance("AESWrap").run {
-service/signing/ConfigSigner.kt: Signature.getInstance("SHA256withECDSA").run {
+service/signing/ConfigSigner.kt: P256("P-256", "secp256r1", KeyClass.EC_P256),
+service/signing/ConfigSigner.kt: P384("P-384", "secp384r1", KeyClass.EC_P384);
+service/signing/ConfigSigner.kt: SHA256("sha256", "SHA256withECDSA", "SHA-256"),
+service/signing/ConfigSigner.kt: SHA384("sha384", "SHA384withECDSA", "SHA-384"),
+service/signing/ConfigSigner.kt: SHA512("sha512", "SHA512withECDSA", "SHA-512");
+service/signing/ConfigSigner.kt: Signature.getInstance(digest.jca).run {
 service/signing/ConfigSigner.kt: return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(key.canonical)))
-service/signing/LocalFileSigner.kt: gen.initialize(ECGenParameterSpec("secp256r1"))
+service/signing/LocalFileSigner.kt: gen.initialize(ECGenParameterSpec(curve.jdkName))
 service/signing/LocalFileSigner.kt: val cipher = Cipher.getInstance("AES/GCM/NoPadding")  ×2
 service/signing/LocalFileSigner.kt: val gen = KeyPairGenerator.getInstance("EC")
 service/signing/LocalFileSigner.kt: val kf = KeyFactory.getInstance("EC")
-service/signing/LocalFileSigner.kt: val sig = Signature.getInstance("SHA256withECDSA")
-service/signing/Pkcs11Signer.kt: ).build(JcaContentSignerBuilder("SHA256withECDSA").setProvider(provider).build(pair.private))
-service/signing/Pkcs11Signer.kt: generator.initialize(ECGenParameterSpec("secp256r1"))
-service/signing/Pkcs11Signer.kt: override fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA", provider).run {
+service/signing/LocalFileSigner.kt: val sig = Signature.getInstance(digest.jca)
+service/signing/Pkcs11Signer.kt: ).build(JcaContentSignerBuilder(digestSetting.of(curve.keyClass).jca).setProvider(provider).build(pair.private))
+service/signing/Pkcs11Signer.kt: generator.initialize(ECGenParameterSpec(curve.jdkName))
+service/signing/Pkcs11Signer.kt: override fun sign(data: ByteArray): ByteArray = Signature.getInstance(digest.jca, provider).run {
 service/signing/Pkcs11Signer.kt: val generator = KeyPairGenerator.getInstance("EC", provider)
 store/AttestationTokenSecretStore.kt: if (alg == PinVaultToken.ALG_ES256) PinVaultToken.SigningKey.Es256(kid, KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(secret)) as ECPrivateKey)
 store/AttestationTokenSecretStore.kt: publicKey?.let { KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(it)) as ECPublicKey }

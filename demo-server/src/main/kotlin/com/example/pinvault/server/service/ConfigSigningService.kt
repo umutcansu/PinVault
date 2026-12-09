@@ -4,7 +4,10 @@ import com.example.pinvault.server.model.SignatureEntry
 import com.example.pinvault.server.service.signing.CommandSigner
 import com.example.pinvault.server.service.signing.ConfigSigner
 import com.example.pinvault.server.service.signing.LocalFileSigner
+import com.example.pinvault.server.service.signing.DigestSetting
 import com.example.pinvault.server.service.signing.Pkcs11Signer
+import com.example.pinvault.server.service.signing.SignatureDigest
+import com.example.pinvault.server.service.signing.SigningCurve
 import com.example.pinvault.server.service.signing.SigningKeys
 import java.io.File
 import java.security.MessageDigest
@@ -110,6 +113,9 @@ class ConfigSigningService(
     /** True when the primary key can be replaced from the dashboard (local key file only). */
     val canRegenerate: Boolean get() = primary is LocalFileSigner
 
+    /** The curve [regenerate] makes the new key on (`P-256` or `P-384`); null when the primary is not a key file. */
+    val regenerateCurve: String? get() = (primary as? LocalFileSigner)?.curve?.setting
+
     /**
      * Replaces the primary key file with a fresh key, effective immediately.
      * Only for the local signer: an HSM or KMS key is rotated where it lives.
@@ -152,7 +158,7 @@ class ConfigSigningService(
     fun verify(payload: String, signature: String): Boolean {
         val der = try { Base64.getDecoder().decode(signature) } catch (_: IllegalArgumentException) { return false }
         val bytes = payload.toByteArray(Charsets.UTF_8)
-        return signers.any { SigningKeys.verify(SigningKeys.decodePublicKey(it.publicKeyBase64), bytes, der) }
+        return signers.any { SigningKeys.verify(SigningKeys.decodePublicKey(it.publicKeyBase64), bytes, der, it.digest) }
     }
 
     /**
@@ -202,13 +208,31 @@ class ConfigSigningService(
          * that signer its own env vars with the suffix `_<NAME>`:
          *
          *  - `local` — `SIGNING_KEY_PATH[_NAME]` (default [defaultKeyFile], or
-         *    `signing-key-<name>.pem` next to it), `SIGNING_KEY_PASSWORD[_NAME]`.
+         *    `signing-key-<name>.pem` next to it), `SIGNING_KEY_PASSWORD[_NAME]`,
+         *    `SIGNING_KEY_CURVE[_NAME]` (`P-256` or `P-384`: the curve of a key
+         *    generated here), `SIGNING_KEY_DIGEST[_NAME]`.
          *  - `pkcs11` — `PKCS11_LIBRARY`, `PKCS11_PIN`, `PKCS11_SLOT_INDEX` (0),
-         *    `PKCS11_KEY_LABEL` (pinvault-config-signing), `PKCS11_GENERATE_KEY` (false).
+         *    `PKCS11_KEY_LABEL` (pinvault-config-signing), `PKCS11_GENERATE_KEY` (false),
+         *    `PKCS11_KEY_CURVE`, `PKCS11_DIGEST`.
          *  - `command` — `SIGNER_COMMAND`, `SIGNER_PUBLIC_KEY` or
          *    `SIGNER_PUBLIC_KEY_FILE`, `SIGNER_TIMEOUT_MS` (10000),
-         *    `SIGNER_INPUT` (`payload` or `digest`), `SIGNER_PASS_ENV` (more
-         *    variables the command may see; see [CommandSigner]).
+         *    `SIGNER_INPUT` (`payload` or `digest`), `SIGNER_DIGEST`,
+         *    `SIGNER_PASS_ENV` (more variables the command may see; see
+         *    [CommandSigner]).
+         *
+         * A digest setting is `sha256` (the default: every released library
+         * verifies it, on every curve) or `curve`, the digest of the key's
+         * curve (SHA-384 with P-384, SHA-512 with P-521). Apps built with a
+         * library up to 2.16.0 refuse anything but SHA-256, so `curve` is for a
+         * key whose holder signs with nothing else (a cloud KMS binds a P-384
+         * key to SHA-384), once no such app is left. A curve setting never
+         * touches a key that exists. A named signer's curve and digest do not
+         * fall back to the unsuffixed variable.
+         *
+         * A `pkcs11` or `command` signer is asked for one signature here: an
+         * answer that does not verify with its key and digest stops the start
+         * (a wrong `SIGNER_DIGEST` or public key), a signer that cannot be
+         * reached only logs a warning.
          *
          * With any `pkcs11` or `command` signer, at most
          * `SIGNER_MAX_CONCURRENT` (2) documents are being signed at once and
@@ -233,6 +257,17 @@ class ConfigSigningService(
                     error("CONFIG_SIGNERS entry '${signer.name}': its key is ${e.message}. Devices would not verify its signatures.")
                 }
             }
+            signers.forEachIndexed { index, signer ->
+                if (signer.digest != SignatureDigest.SHA256) {
+                    println(
+                        "ConfigSigningService: WARNING — signer '${signer.name}' signs with ${signer.digest.hash}. Apps built with a PinVault " +
+                            "library up to 2.16.0 refuse these signatures" +
+                            (if (index == 0) ", and it is the primary: the single-signature fields older clients read carry them" else "") +
+                            ". Keep sha256 unless the key's holder cannot sign with it."
+                    )
+                }
+                if (signer !is LocalFileSigner) trySigner(signer)
+            }
             require(signers.map { it.keyId }.distinct().size == signers.size) {
                 "CONFIG_SIGNERS lists the same key twice — every signer must hold a different key"
             }
@@ -251,22 +286,36 @@ class ConfigSigningService(
             fun required(key: String): String = value(key)
                 ?: error("CONFIG_SIGNERS entry '$spec' needs $key$suffix")
 
+            /** A setting that names a curve or a digest; a value that is neither stops the start. */
+            fun <T> setting(key: String, parse: (String?, String) -> T): T = try {
+                parse(value(key), "$key$suffix")
+            } catch (e: IllegalArgumentException) {
+                error("CONFIG_SIGNERS entry '$spec': ${e.message}")
+            }
+
             return when (type) {
-                "local" -> LocalFileSigner(
-                    keyFile = value("SIGNING_KEY_PATH")?.let(::File)
-                        ?: if (name == null) defaultKeyFile
-                        else File(defaultKeyFile.absoluteFile.parentFile, "signing-key-$name.pem"),
-                    password = value("SIGNING_KEY_PASSWORD") ?: env["SIGNING_KEY_PASSWORD"]?.takeIf { it.isNotBlank() },
-                    name = spec
-                )
+                "local" -> {
+                    val curve = setting("SIGNING_KEY_CURVE", SigningCurve::parse)
+                    LocalFileSigner(
+                        keyFile = value("SIGNING_KEY_PATH")?.let(::File)
+                            ?: if (name == null) defaultKeyFile
+                            else File(defaultKeyFile.absoluteFile.parentFile, "signing-key-$name.pem"),
+                        password = value("SIGNING_KEY_PASSWORD") ?: env["SIGNING_KEY_PASSWORD"]?.takeIf { it.isNotBlank() },
+                        name = spec,
+                        curve = curve,
+                        digestSetting = setting("SIGNING_KEY_DIGEST", DigestSetting::parse)
+                    ).also { warnOfAnotherCurve(it, curve, "SIGNING_KEY_CURVE$suffix") }
+                }
                 "pkcs11" -> Pkcs11Signer(
                     name = spec,
                     library = required("PKCS11_LIBRARY"),
                     slotListIndex = value("PKCS11_SLOT_INDEX")?.toIntOrNull() ?: 0,
                     pin = required("PKCS11_PIN"),
                     keyLabel = value("PKCS11_KEY_LABEL") ?: "pinvault-config-signing",
-                    generateIfMissing = value("PKCS11_GENERATE_KEY") == "true"
-                )
+                    generateIfMissing = value("PKCS11_GENERATE_KEY") == "true",
+                    curve = setting("PKCS11_KEY_CURVE", SigningCurve::parse),
+                    digestSetting = setting("PKCS11_DIGEST", DigestSetting::parse)
+                ).also { warnOfAnotherCurve(it, setting("PKCS11_KEY_CURVE", SigningCurve::parse), "PKCS11_KEY_CURVE$suffix") }
                 "command" -> CommandSigner(
                     name = spec,
                     command = required("SIGNER_COMMAND"),
@@ -277,11 +326,42 @@ class ConfigSigningService(
                     ),
                     timeoutMs = value("SIGNER_TIMEOUT_MS")?.toLongOrNull() ?: 10_000,
                     passEnv = value("SIGNER_PASS_ENV").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+                    digestSetting = setting("SIGNER_DIGEST", DigestSetting::parse),
                     input = (value("SIGNER_INPUT") ?: "payload").lowercase().also {
                         require(it == "payload" || it == "digest") { "SIGNER_INPUT$suffix must be payload or digest" }
                     }
                 )
                 else -> error("Unknown signer type '$type' in CONFIG_SIGNERS (use local, pkcs11 or command)")
+            }
+        }
+
+        /**
+         * One signature from an external signer, checked with its key and
+         * digest: a signer that answers with something devices would refuse
+         * must not be found out by the first request.
+         */
+        private fun trySigner(signer: ConfigSigner) {
+            val probe = "pinvault-signer-check".toByteArray()
+            val signature = try {
+                signer.sign(probe)
+            } catch (e: CommandSigner.SignatureMismatch) {
+                error("CONFIG_SIGNERS entry '${signer.name}': ${e.message}")
+            } catch (e: Exception) {
+                println("ConfigSigningService: WARNING — signer '${signer.name}' could not be tried at start: ${e.message}")
+                return
+            }
+            check(SigningKeys.verify(SigningKeys.decodePublicKey(signer.publicKeyBase64), probe, signature, signer.digest)) {
+                "CONFIG_SIGNERS entry '${signer.name}': its signature does not verify with its own public key and ${signer.digest.hash}"
+            }
+        }
+
+        /** The curve setting is for the next key made; say so when the key in use is on another curve. */
+        private fun warnOfAnotherCurve(signer: ConfigSigner, curve: SigningCurve, variable: String) {
+            if (signer.keyClass != curve.keyClass) {
+                println(
+                    "ConfigSigningService: signer '${signer.name}' holds an ${signer.keyClass.label} key; $variable=${curve.setting} " +
+                        "applies to the next key generated here and leaves this one as it is."
+                )
             }
         }
     }

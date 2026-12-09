@@ -335,6 +335,27 @@ Demo profilinde hiçbiri açık değildir ve host eskisi gibi çalışır; her b
 
 Sunucu, etkin imzalayıcılarından yeterince anahtar içermeyen bir seti reddeder (aksi hâlde onu uygulayan her cihaz sonraki bütün config'leri reddederdi). Anahtar seti etkinken dashboard'daki "anahtarı yenile" kapanır; döndürme set üzerinden yapılır.
 
+**P-384 anahtarlar ve uygulama kuşakları.** Hiçbir şey ayarlamazsan anahtarlar P-256 kalır. İstersen sunucu yeni anahtarı P-384 üretir ve betikler P-384 anahtar yapar; imza özeti SHA-256 olarak kalır, sahadaki her uygulama bunu doğrular:
+
+```bash
+./scripts/signing-keys.sh gen recovery-p384-1 --curve P-384       # çevrimdışı anahtar (üretimde: offline-keygen.sh keys … --curve P-384)
+./scripts/env-override.sh set CONFIG_SIGNERS=local,local:next SIGNING_KEY_CURVE_NEXT=P-384   # sunucu ikinci anahtarı P-384 üretir
+curl -s -H "X-API-Key: $API_KEY" localhost:6650/api/v1/signing/status | jq '.signers[] | {name, keyClass, digest}'
+```
+
+`SIGNING_KEY_CURVE` yalnızca anahtar **üretilirken** okunur (dosya yokken ve panelden "yeniden üret"te); var olan anahtara dokunmaz. Adlı imzalayıcı kendi değişkenini okur (`local:next` → `SIGNING_KEY_CURVE_NEXT`).
+
+Uygulamanın yeni sürümü başka kurtarma anahtarı taşıyacaksa o sürüm sunucu için ayrı bir **kuşaktır**. Sunucu bir anahtar setini ancak sahadaki her kuşak kabul edecekse yayınlar; yalnızca eski kurtarma anahtarının imzaladığı seti yeni uygulamalar, onu taşıyan her config yanıtıyla birlikte reddederdi:
+
+```bash
+./scripts/env-override.sh set … RECOVERY_GENERATIONS="p384:$(cat offline-keys/recovery-p384-1.pub):1"
+./scripts/signing-keys.sh keyset -v 2 -k server -s recovery-1 -a default-tls -o keyset-v2.json
+./scripts/signing-keys.sh sign keyset-v2.json -s recovery-p384-1   # aynı sete ikinci kuşağın imzası eklenir
+./scripts/signing-keys.sh upload keyset-v2.json
+```
+
+Adımların tamamı ve sırası: SECURE_OPERATIONS.md, "Leaving P-256: signing and recovery keys on P-384".
+
 **HSM'de imzalama.** SoftHSM gerçek bir HSM değildir: PKCS#11 arayüzünü taklit eden bir yazılımdır, anahtarı yine sunucunun diskinde tutar ve yalnızca bu yolu donanımsız denemek içindir (üretim profilinde çalışmaz ve sayılmaz). `./scripts/softhsm-init.sh` imajdaki SoftHSM'de bir token hazırlar (128 bit rastgele PIN), `./scripts/softhsm-init.sh enable` sunucuyu `CONFIG_SIGNERS=pkcs11` ile açar: anahtar token'ın içinde üretilir, dışarı çıkarılamaz ve yalnızca imza için kullanılabilir (şifre çözme, anahtar sarma yok; `./scripts/softhsm-init.sh show` öznitelikleri gösterir: "Usage: sign", "never extractable"). Gerçek bir HSM'de yalnızca `PKCS11_LIBRARY` değişir. Bulut KMS ya da ayrı bir imza servisi için `CONFIG_SIGNERS=command` + `SIGNER_COMMAND` (stdin'den gelen baytları imzalayıp stdout'a imza basan komut) + `SIGNER_PUBLIC_KEY`; özet imzalayan KMS'ler için `SIGNER_INPUT=digest`. `CONFIG_SIGNATURE_CACHE=true` aynı içeriği bir kez, yayın anında imzalar; HSM/KMS'e her cihaz isteğinde gidilmez.
 
 **m-of-n imza.** `CONFIG_SIGNERS=local,command` gibi iki imzalayıcı her config'e iki imza koyar; uygulama `requiredSignatures(2)` ile ikisini birden ister. Anahtarlar farklı kişilerde ya da sistemlerde durdukça ne tek bir yönetici ne de bu sunucunun kendisi tek başına pin yayımlayabilir.

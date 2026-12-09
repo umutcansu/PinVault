@@ -12,8 +12,9 @@ import java.util.concurrent.TimeUnit
  *
  * Contract: [command] runs through `/bin/sh -c`; the bytes to sign arrive on
  * stdin; stdout carries the signature as Base64 or raw bytes, DER or r||s
- * (see [SigningKeys.normalizeSignature]); exit code 0 means success. Every
- * signature is checked against [publicKey] before use, so a misconfigured or
+ * (see [SigningKeys.signatureCandidates]: read by the key's curve); exit code
+ * 0 means success. Every
+ * signature is checked against [publicKey] with [digest] before use, so a misconfigured or
  * compromised signer can never make this server hand devices a signature
  * they will reject — or one from a different key.
  *
@@ -44,17 +45,27 @@ class CommandSigner(
     private val timeoutMs: Long = 10_000,
     /**
      * `payload` (default): the signer receives the bytes to sign. `digest`:
-     * it receives their SHA-256 (32 raw bytes) — for signers that sign a
-     * pre-computed digest, such as AWS KMS with `--message-type DIGEST`.
+     * it receives their [digest] as raw bytes (32 for SHA-256, 48 for SHA-384,
+     * 64 for SHA-512) — for signers that sign a pre-computed digest, such as
+     * AWS KMS with `--message-type DIGEST`.
      */
     private val input: String = "payload",
     /** More environment variables the command may see (`SIGNER_PASS_ENV`). */
-    private val passEnv: Set<String> = emptySet()
+    private val passEnv: Set<String> = emptySet(),
+    /**
+     * The digest the external signer signs with (`SIGNER_DIGEST`: SHA-256, or
+     * the digest of the key's curve). The server cannot choose it for the
+     * signer: it must be told, to check the result and, with
+     * `SIGNER_INPUT=digest`, to send the right bytes.
+     */
+    digestSetting: DigestSetting = DigestSetting.SHA256
 ) : ConfigSigner {
 
     override val type: String = "command"
 
     override val publicKeyBase64: String = SigningKeys.base64Of(publicKey)
+    override val keyClass: KeyClass = SigningKeys.keyClassOf(publicKeyBase64)
+    override val digest: SignatureDigest = digestSetting.of(keyClass)
 
     // Only the program name: arguments may carry key ids or tokens.
     override val description: String =
@@ -64,7 +75,7 @@ class CommandSigner(
         val builder = ProcessBuilder("/bin/sh", "-c", command)
         builder.environment().keys.retainAll { passesToSigner(it, passEnv) }
         val process = builder.start()
-        val toSign = if (input == "digest") java.security.MessageDigest.getInstance("SHA-256").digest(data) else data
+        val toSign = if (input == "digest") java.security.MessageDigest.getInstance(digest.hash).digest(data) else data
 
         // stdin, stdout and stderr each on their own thread: a signer that
         // ignores stdin, or writes more than a pipe buffer before exiting,
@@ -91,16 +102,22 @@ class CommandSigner(
             // Logged by the caller; never returned to HTTP clients.
             error("Signer '$name' exited with ${process.exitValue()}: ${String(stderr).trim().take(200)}")
         }
-        val signature = try {
-            SigningKeys.normalizeSignature(stdout)
-        } catch (e: IllegalArgumentException) {
-            error("Signer '$name' printed no usable signature: ${e.message}")
+        val candidates = SigningKeys.signatureCandidates(stdout, keyClass)
+        if (candidates.isEmpty()) {
+            error(
+                "Signer '$name' printed no usable signature: neither a DER nor a " +
+                    "${2 * SigningKeys.fieldBytes(keyClass)}-byte r||s ECDSA signature (${keyClass.label})"
+            )
         }
-        check(SigningKeys.verify(publicKey, data, signature)) {
-            "Signer '$name' returned a signature that does not verify with its configured public key"
-        }
-        return signature
+        return candidates.firstOrNull { SigningKeys.verify(publicKey, data, it, digest) }
+            ?: throw SignatureMismatch(
+                "Signer '$name' returned a signature that does not verify with its configured public key" +
+                    " and ${digest.hash} (SIGNER_DIGEST says which digest the signer uses: sha256 or curve)"
+            )
     }
+
+    /** The signer answered, with a signature of another key or another digest: a setting is wrong, not the network. */
+    class SignatureMismatch(message: String) : IllegalStateException(message)
 
     /** At most [MAX_OUTPUT] bytes; the rest is drained and dropped. */
     private fun readBounded(stream: InputStream): ByteArray {

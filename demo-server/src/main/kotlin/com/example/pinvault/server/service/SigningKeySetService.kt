@@ -24,20 +24,72 @@ import java.util.Base64
  * (`RECOVERY_PUBLIC_KEYS`, `RECOVERY_REQUIRED_SIGNATURES`), type, a version
  * above the current one, parseable keys, no recovery key doubling as a
  * signing key — so a broken set is refused here instead of failing every
- * config fetch on every device. Without `RECOVERY_PUBLIC_KEYS` the feature is
- * off and uploads are refused.
+ * config fetch on every device. Without recovery keys the feature is off and
+ * uploads are refused.
+ *
+ * ## Generations
+ *
+ * "A device" is not one thing: an app release that carries other recovery
+ * keys (new keys on another curve, say) checks a set with those, and with the
+ * signature threshold compiled into it. Each such family of releases still in
+ * the field is a [Generation] (`RECOVERY_GENERATIONS`); a set is relayed only
+ * when EVERY generation would accept it, because one that would not refuses
+ * the set and every config response that carries it. With no generations
+ * named there is one, `default`, and the service behaves as it always has.
  */
 class SigningKeySetService(
     private val store: SigningKeySetStore,
     private val signing: ConfigSigningService,
     recoveryKeys: List<String>,
-    private val recoveryThreshold: Int = 1
+    private val recoveryThreshold: Int = 1,
+    /** The generations `RECOVERY_GENERATIONS` names, after `default` ([recoveryKeys], when it has any). */
+    moreGenerations: List<Generation> = emptyList()
 ) {
-    private val recoveryPublicKeys: List<Pair<String, PublicKey>> =
-        recoveryKeys.map { it.trim() }.filter { it.isNotEmpty() }
-            .map { SigningKeys.canonical(it) }.distinct().map { it to SigningKeys.decodePublicKey(it) }
+    /**
+     * The recovery keys and thresholds compiled into one family of app
+     * releases. [keys] are canonical Base64 (X.509), without repeats.
+     */
+    class Generation(
+        val name: String,
+        keys: List<String>,
+        /** How many of [keys] must sign a set (`requiredRecoverySignatures` in the app). */
+        val recoveryThreshold: Int,
+        /** `requiredSignatures` compiled into the app: a set cannot ask for fewer, and must list that many keys. */
+        val signatureThreshold: Int = 1
+    ) {
+        val keys: List<Pair<String, PublicKey>> =
+            keys.map { it.trim() }.filter { it.isNotEmpty() }
+                .map { SigningKeys.canonical(it) }.distinct().map { it to SigningKeys.decodePublicKey(it) }
 
-    val enabled: Boolean get() = recoveryPublicKeys.isNotEmpty()
+        init {
+            require(this.keys.isNotEmpty()) { "recovery generation '$name' has no keys" }
+            require(recoveryThreshold in 1..this.keys.size) {
+                "recovery generation '$name': ${this.keys.size} key(s) cannot give $recoveryThreshold signature(s)"
+            }
+            require(signatureThreshold in 1..MAX_SET_KEYS) { "recovery generation '$name': a signature threshold of $signatureThreshold" }
+        }
+    }
+
+    /** `default` first when it has keys, then the named ones in the order given. */
+    val generations: List<Generation> =
+        (recoveryKeys.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
+            ?.let { listOf(Generation(DEFAULT_GENERATION, it, recoveryThreshold)) } ?: emptyList()) + moreGenerations
+
+    init {
+        val names = generations.map { it.name.lowercase() }
+        require(names.distinct().size == names.size) { "two recovery generations share a name: ${names.joinToString()}" }
+    }
+
+    /** Every generation's recovery keys: none of them may also sign configs. */
+    private val recoveryPublicKeys: List<Pair<String, PublicKey>> = generations.flatMap { it.keys }.distinctBy { it.first }
+
+    /** The `default` generation, for the fields that have always described "the" recovery keys. */
+    private val defaultGeneration: Generation? = generations.firstOrNull { it.name == DEFAULT_GENERATION }
+
+    /** The recovery keys a build made today should carry: the last generation's (canonical Base64). */
+    val newestRecoveryKeys: List<String> get() = generations.lastOrNull()?.keys?.map { it.first }.orEmpty()
+
+    val enabled: Boolean get() = generations.isNotEmpty()
 
     init {
         // A set published by an earlier version of the server may list a key
@@ -54,6 +106,70 @@ class SigningKeySetService(
                         "form (EC P-256 / P-384 / P-521, named curve, uncompressed point).",
                     stored!!.version, refused.size, refused.first().take(16), stored.version + 1
                 )
+            }
+            // The set in force was checked against the generations of its day. A
+            // generation added since (a release with new recovery keys) may refuse
+            // it, and with it every config response: say so before that release ships.
+            stored?.let { set ->
+                verdicts(set.payload, set.signatures).filter { it.problem != null }.forEach { verdict ->
+                    org.slf4j.LoggerFactory.getLogger(SigningKeySetService::class.java).error(
+                        "The published signing-key set v{} is not acceptable to recovery generation '{}': {} Apps of that generation " +
+                            "refuse the set and every config that carries it. Publish version {} signed for every generation.",
+                        set.version, verdict.generation, verdict.problem, set.version + 1
+                    )
+                }
+            }
+        }
+    }
+
+    /** What one generation of apps makes of a set. [problem] null = accepted. */
+    @Serializable
+    data class Verdict(
+        val generation: String,
+        /** How many of this generation's recovery keys signed (among the entries a device reads). */
+        val recoverySignatures: Int,
+        val recoveryRequired: Int,
+        /** The signatures a config needs once the set is applied: the larger of the app's own number and the set's. */
+        val signaturesRequired: Int,
+        val problem: String? = null
+    )
+
+    /**
+     * Every generation's answer to the set in [payload] with [signatures] —
+     * the ONE place this is decided, for an upload, for the approval card and
+     * for the set already published. Empty when [payload] is not a set at all.
+     */
+    fun verdicts(payload: String, signatures: List<SignatureEntry>): List<Verdict> {
+        val parsed = parse(payload) ?: return emptyList()
+        val listed = parsed.keys.mapNotNull { runCatching { SigningKeys.keyIdOf(it) }.getOrNull() }.toSet()
+        val activeListed = signing.signers.count { it.keyId in listed }
+        return generations.map { generation ->
+            val signed = validRecoverySigners(payload, signatures, generation.keys)
+            val required = maxOf(generation.signatureThreshold, parsed.requiredSignatures, 1)
+            val problem = when {
+                signed < generation.recoveryThreshold ->
+                    "$signed of ${generation.recoveryThreshold} required recovery signature(s) are valid" +
+                        (if (digestHint(payload, signatures, generation.keys)) " (a signature made with another digest than SHA-256 does not count)" else "") + "."
+                required > parsed.keys.size ->
+                    "its apps need $required signature(s) on every config, but the set lists ${parsed.keys.size} key(s)."
+                activeListed < required ->
+                    "only $activeListed of this server's signers are in the set, but devices would need $required. Add the new key as a " +
+                        "signer first (CONFIG_SIGNERS=local,local:next), publish the set, then retire the old signer."
+                else -> null
+            }
+            Verdict(generation.name, signed, generation.recoveryThreshold, required, problem)
+        }
+    }
+
+    /** True when an entry verifies with one of [keys] and its curve's own digest, but not with SHA-256. */
+    private fun digestHint(payload: String, entries: List<SignatureEntry>, keys: List<Pair<String, PublicKey>>): Boolean {
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        return entries.take(MAX_SIGNATURE_ENTRIES).any { entry ->
+            val der = try { Base64.getDecoder().decode(entry.signature) } catch (_: IllegalArgumentException) { return@any false }
+            keys.any { (b64, key) ->
+                val own = com.example.pinvault.server.service.signing.SignatureDigest.ofCurve(SigningKeys.keyClassOf(b64))
+                own != com.example.pinvault.server.service.signing.SignatureDigest.SHA256 &&
+                    !SigningKeys.verify(key, bytes, der) && SigningKeys.verify(key, bytes, der, own)
             }
         }
     }
@@ -89,7 +205,22 @@ class SigningKeySetService(
         /** Active signers whose key the current set does NOT list — devices that applied it reject their signatures. */
         val activeSignersMissing: List<String>,
         val uploadedBy: String? = null,
-        val uploadedAt: String? = null
+        val uploadedAt: String? = null,
+        /** Every generation of apps this server answers to; [recoveryKeyIds] and [recoveryRequiredSignatures] are `default`'s. */
+        val generations: List<GenerationStatus> = emptyList()
+    )
+
+    @Serializable
+    data class GenerationStatus(
+        val name: String,
+        val recoveryKeyIds: List<String>,
+        val recoveryRequiredSignatures: Int,
+        /** `requiredSignatures` compiled into this generation's apps. */
+        val requiredSignatures: Int,
+        /** False when the set in force would be refused by this generation's apps; null when no set is published. */
+        val satisfiedByCurrentSet: Boolean? = null,
+        /** Why not, when [satisfiedByCurrentSet] is false. */
+        val problem: String? = null
     )
 
     @Serializable
@@ -99,17 +230,29 @@ class SigningKeySetService(
         val latest = if (enabled) store.latest() else null
         val parsed = latest?.let { parse(it.payload) }
         val keyIds = parsed?.keys?.map(SigningKeys::keyIdOf).orEmpty()
+        val current = latest?.let { set -> verdicts(set.payload, set.signatures).associateBy { it.generation } }
         return Status(
             enabled = enabled,
-            recoveryKeyIds = recoveryPublicKeys.map { SigningKeys.keyIdOf(it.first) },
-            recoveryRequiredSignatures = recoveryThreshold,
+            recoveryKeyIds = defaultGeneration?.keys?.map { SigningKeys.keyIdOf(it.first) }.orEmpty(),
+            recoveryRequiredSignatures = defaultGeneration?.recoveryThreshold ?: recoveryThreshold,
             version = latest?.version ?: 0,
             keyIds = keyIds,
             requiredSignatures = parsed?.requiredSignatures ?: 1,
             activeSignersMissing = if (latest == null) emptyList()
                 else signing.signers.map { it.keyId }.filter { it !in keyIds },
             uploadedBy = latest?.uploadedBy,
-            uploadedAt = latest?.uploadedAt
+            uploadedAt = latest?.uploadedAt,
+            generations = generations.map { generation ->
+                val verdict = current?.get(generation.name)
+                GenerationStatus(
+                    name = generation.name,
+                    recoveryKeyIds = generation.keys.map { SigningKeys.keyIdOf(it.first) },
+                    recoveryRequiredSignatures = generation.recoveryThreshold,
+                    requiredSignatures = generation.signatureThreshold,
+                    satisfiedByCurrentSet = verdict?.let { it.problem == null },
+                    problem = verdict?.problem
+                )
+            }
         )
     }
 
@@ -121,10 +264,9 @@ class SigningKeySetService(
                     "compiled into your app, so the server can check a set before relaying it."
             )
         }
-        val validSigners = validRecoverySigners(wire.payload, wire.signatures)
-        if (validSigners < recoveryThreshold) {
-            throw Rejected("$validSigners of $recoveryThreshold required recovery signature(s) are valid.")
-        }
+        // Recovery signatures first, generation by generation: what follows reads a
+        // payload nobody may have vouched for.
+        recoveryProblem(wire.payload, wire.signatures)?.let { throw Rejected(it) }
         val parsed = parse(wire.payload) ?: throw Rejected("The payload is not a signing-key set.")
         if (parsed.type != TYPE) throw Rejected("type must be \"$TYPE\".")
         if (parsed.version <= 0) throw Rejected("version must be positive.")
@@ -184,14 +326,11 @@ class SigningKeySetService(
         }
         // Devices adopt a set the moment they see it. If this server could not
         // then produce enough signatures from keys the set lists, every device
-        // would refuse every config from here on — so that is refused here.
-        val listed = parsed.keys.map(SigningKeys::keyIdOf).toSet()
-        val activeListed = signing.signers.count { it.keyId in listed }
-        if (activeListed < maxOf(1, parsed.requiredSignatures)) {
+        // would refuse every config from here on — so that is refused here. Each
+        // generation of apps counts with its own compiled-in number of signatures.
+        verdicts(wire.payload, wire.signatures).firstOrNull { it.problem != null }?.let { verdict ->
             throw Rejected(
-                "only $activeListed of this server's signers are in the set, but devices would need " +
-                    "${maxOf(1, parsed.requiredSignatures)}. Add the new key as a signer first " +
-                    "(CONFIG_SIGNERS=local,local:next), publish the set, then retire the old signer.",
+                (if (generations.size > 1) "recovery generation '${verdict.generation}': " else "") + verdict.problem,
                 conflict = true
             )
         }
@@ -219,13 +358,37 @@ class SigningKeySetService(
         return UploadResult(parsed.version, keyIds, parsed.requiredSignatures, warnings)
     }
 
-    private fun validRecoverySigners(payload: String, entries: List<SignatureEntry>): Int {
+    /**
+     * Null when every generation's recovery keys signed [payload] often
+     * enough; else the first generation that did not, in words for the
+     * operator. With one generation the wording is the one it has always been.
+     */
+    private fun recoveryProblem(payload: String, signatures: List<SignatureEntry>): String? {
+        for (generation in generations) {
+            val signed = validRecoverySigners(payload, signatures, generation.keys)
+            if (signed >= generation.recoveryThreshold) continue
+            val hint = if (digestHint(payload, signatures, generation.keys)) {
+                " A signature made with another digest than SHA-256 does not count: apps on a library up to 2.16.0 would not count it (signing-keys.sh signs with SHA-256)."
+            } else ""
+            return if (generations.size == 1) {
+                "$signed of ${generation.recoveryThreshold} required recovery signature(s) are valid.$hint"
+            } else {
+                "recovery generation '${generation.name}': $signed of ${generation.recoveryThreshold} required recovery signature(s) are valid. " +
+                    "Apps of that generation would refuse the set and every config that carries it; have its key holder(s) sign too " +
+                    "(signing-keys.sh sign).$hint"
+            }
+        }
+        return null
+    }
+
+    /** How many different keys of [keys] signed [payload], among the entries a device reads. SHA-256 only. */
+    private fun validRecoverySigners(payload: String, entries: List<SignatureEntry>, keys: List<Pair<String, PublicKey>>): Int {
         val bytes = payload.toByteArray(Charsets.UTF_8)
         val verified = mutableSetOf<String>()
         // Devices look at the first MAX_SIGNATURE_ENTRIES only; count the same ones.
         for (entry in entries.take(MAX_SIGNATURE_ENTRIES)) {
             val der = try { Base64.getDecoder().decode(entry.signature) } catch (_: IllegalArgumentException) { continue }
-            recoveryPublicKeys.firstOrNull { (b64, key) -> b64 !in verified && SigningKeys.verify(key, bytes, der) }
+            keys.firstOrNull { (b64, key) -> b64 !in verified && SigningKeys.verify(key, bytes, der) }
                 ?.let { verified += it.first }
         }
         return verified.size
@@ -263,13 +426,61 @@ class SigningKeySetService(
 
         private val SCOPE_ID = Regex("^[A-Za-z0-9._:-]{1,64}$")
 
+        /** The generation `RECOVERY_PUBLIC_KEYS` / `RECOVERY_REQUIRED_SIGNATURES` describe. */
+        const val DEFAULT_GENERATION = "default"
+
+        private val GENERATION_NAME = Regex("^[A-Za-z0-9_-]{1,32}$")
+
         fun fromEnv(store: SigningKeySetStore, signing: ConfigSigningService, env: Map<String, String> = com.example.pinvault.server.service.ServerEnv.all()) =
             SigningKeySetService(
                 store = store,
                 signing = signing,
                 recoveryKeys = env["RECOVERY_PUBLIC_KEYS"]?.split(',').orEmpty(),
-                recoveryThreshold = recoveryThresholdFromEnv(env)
+                recoveryThreshold = recoveryThresholdFromEnv(env),
+                moreGenerations = generationsFromEnv(env)
             )
+
+        /**
+         * `RECOVERY_GENERATIONS`: the families of app releases in the field
+         * that carry OTHER recovery keys or thresholds than
+         * `RECOVERY_PUBLIC_KEYS` / `RECOVERY_REQUIRED_SIGNATURES` (which stay
+         * the generation `default`). One variable, because a compose file
+         * passes variables by name:
+         *
+         * `<name>:<key>|<key>:<recovery threshold>[:<signature threshold>];<name>:…`
+         *
+         * The name is letters, digits, `_` and `-` (at most 32, not
+         * `default`); a key is Base64 X.509; the recovery threshold is the
+         * app's `requiredRecoverySignatures` and must be written; the
+         * signature threshold is its `requiredSignatures` (1 when left out).
+         * Anything that does not read stops the start: a generation that
+         * silently went missing would let a set through that its apps refuse.
+         */
+        fun generationsFromEnv(env: Map<String, String> = com.example.pinvault.server.service.ServerEnv.all()): List<Generation> {
+            val raw = env["RECOVERY_GENERATIONS"]?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyList()
+            fun bad(what: String): Nothing = error(
+                "RECOVERY_GENERATIONS: $what. Expected <name>:<key>|<key>:<recovery threshold>[:<signature threshold>], generations separated by ';'."
+            )
+            val generations = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { entry ->
+                val parts = entry.split(':').map { it.trim() }
+                if (parts.size !in 3..4) bad("'${entry.take(24)}…' has ${parts.size} part(s)")
+                val name = parts[0]
+                if (!GENERATION_NAME.matches(name)) bad("'${name.take(32)}' is not a name (letters, digits, '_' and '-', at most 32)")
+                if (name.equals(DEFAULT_GENERATION, ignoreCase = true)) bad("'default' is the generation RECOVERY_PUBLIC_KEYS describes")
+                val keys = parts[1].split('|').map { it.trim() }.filter { it.isNotEmpty() }
+                val recovery = parts[2].toIntOrNull() ?: bad("generation '$name': the recovery threshold '${parts[2].take(8)}' is not a number")
+                val signatures = parts.getOrNull(3)?.let { it.toIntOrNull() ?: bad("generation '$name': the signature threshold '${it.take(8)}' is not a number") } ?: 1
+                try {
+                    Generation(name, keys, recovery, signatures)
+                } catch (e: IllegalArgumentException) {
+                    bad(e.message ?: "generation '$name' does not read")
+                }
+            }
+            val names = generations.map { it.name.lowercase() }
+            if (names.distinct().size != names.size) bad("a name is used twice")
+            return generations
+        }
 
         /**
          * `RECOVERY_REQUIRED_SIGNATURES`: how many recovery keys must sign a

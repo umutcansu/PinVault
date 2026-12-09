@@ -28,6 +28,7 @@ fun Route.setupCertificatesRoute(facts: () -> SetupCertificateFacts) {
                         c.configApiId?.let { put("configApiId", it) }
                         c.hostname?.let { put("hostname", it) }
                         c.key?.let { put("key", it) }
+                        c.keyKind?.let { put("keyKind", it) }
                     })
                 }
             }
@@ -36,6 +37,8 @@ fun Route.setupCertificatesRoute(facts: () -> SetupCertificateFacts) {
                     put("subject", c.subject); put("issuer", c.issuer); put("selfSigned", c.selfSigned)
                     putJsonArray("subjectAltNames") { c.subjectAltNames.forEach { add(JsonPrimitive(it)) } }
                     put("notAfter", c.notAfter); put("backupKey", c.backupKey)
+                    c.keyKind?.let { put("keyKind", it) }
+                    c.backupKeyKind?.let { put("backupKeyKind", it) }
                     putJsonArray("pins") { c.pins.forEach { add(JsonPrimitive(it)) } }
                 })
             }
@@ -43,12 +46,12 @@ fun Route.setupCertificatesRoute(facts: () -> SetupCertificateFacts) {
                 f.listeners.forEach { l -> add(buildJsonObject { put("id", l.id); put("port", l.port); put("mode", l.mode); put("running", l.running) }) }
             }
             f.publicHost?.let { put("publicHost", it) }
-            f.clientCa?.let { put("clientCa", buildJsonObject { put("subject", it.subject); put("notAfter", it.notAfter); put("pin", it.pin) }) }
+            f.clientCa?.let { ca -> put("clientCa", buildJsonObject { put("subject", ca.subject); put("notAfter", ca.notAfter); put("pin", ca.pin); ca.keyKind?.let { put("keyKind", it) } }) }
             put("clientCertTtlDays", f.clientCertTtlDays)
             put("enrollmentMode", f.enrollmentMode)
             put("activeIdentities", f.activeIdentities)
             put("p12Enrollment", f.p12Enrollment)
-            f.serverCa?.let { put("serverCa", buildJsonObject { put("subject", it.subject); put("notAfter", it.notAfter); put("pin", it.pin) }) }
+            f.serverCa?.let { ca -> put("serverCa", buildJsonObject { put("subject", ca.subject); put("notAfter", ca.notAfter); put("pin", ca.pin); ca.keyKind?.let { put("keyKind", it) } }) }
             f.recoveryPort?.let { put("recoveryPort", it) }
             put("recoveryRunning", f.recoveryRunning)
             putJsonArray("hosts") {

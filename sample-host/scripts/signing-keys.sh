@@ -14,12 +14,16 @@
 #
 #   ./scripts/signing-keys.sh gen recovery-1          # offline-keys/recovery-1.{pem,pub}
 #   ./scripts/signing-keys.sh gen backup-1            # APK'ya gömülecek yedek imza anahtarı
+#   ./scripts/signing-keys.sh gen next-1 --curve P-384  # eğri: P-256 (varsayılan) ya da P-384
 #   ./scripts/signing-keys.sh pub recovery-1          # Base64 X.509 public key
 #   ./scripts/signing-keys.sh server-keys             # sunucunun şu an imzaladığı anahtarlar
 #   ./scripts/signing-keys.sh keyset -v 2 -k server,backup-1 -s recovery-1 -a default-tls,sample-mtls -o keyset-v2.json
 #       -a: setin geçerli olduğu Config API kimlikleri (uygulamadaki serverScope). Sunucunun
 #       HER Config API'si yazılır; yazılırsa başka bir kurulumun seti bu cihazlarca kabul
 #       edilmez. Kurtarma anahtarını kurulumlar arasında ASLA paylaşmayın.
+#   ./scripts/signing-keys.sh sign keyset-v2.json -s recovery-2   # var olan set dosyasına imza ekle
+#       Kurtarma anahtarları ayrı kişilerdeyse (ör. uygulamanın eski ve yeni sürümlerinin
+#       anahtarları) set elden ele imzalanır; içeriği değişmez, yalnızca imza eklenir.
 #   ./scripts/signing-keys.sh upload keyset-v2.json   # PUT /api/v1/signing-keyset
 #   ./scripts/signing-keys.sh install backup-1        # data/signing-key.pem olarak kur (yeniden başlatma gerekir)
 #   ./scripts/signing-keys.sh install backup-1 next   # data/signing-key-next.pem (CONFIG_SIGNERS=local,local:next)
@@ -67,6 +71,25 @@ pub_of() { # ad | .pub | .pem | Base64 → Base64 X.509 SubjectPublicKeyInfo
     printf '%s' "${ref}"
 }
 
+curve_openssl() { # P-256 | P-384 → openssl'in eğri adı
+    case "$1" in
+        P-256|p-256) echo prime256v1 ;;
+        P-384|p-384) echo secp384r1 ;;
+        *) die "Bilinmeyen eğri: $1 (P-256 ya da P-384)" ;;
+    esac
+}
+
+curve_of() { # Base64 SPKI → P-256 | P-384 | P-521 | ?
+    local oid
+    oid="$(printf '%s' "$1" | openssl base64 -d -A 2>/dev/null | openssl pkey -pubin -inform DER -noout -text 2>/dev/null | sed -n 's/^ASN1 OID: *//p')"
+    case "${oid}" in
+        prime256v1) echo P-256 ;;
+        secp384r1) echo P-384 ;;
+        secp521r1) echo P-521 ;;
+        *) echo "?" ;;
+    esac
+}
+
 key_id() { # Base64 SPKI → Base64 SHA-256 (cihazın ve sunucunun gösterdiği anahtar kimliği)
     printf '%s' "$1" | openssl base64 -d -A | openssl dgst -sha256 -binary | openssl base64 -A
 }
@@ -84,7 +107,15 @@ admin_key() {
 cmd="${1:-}"; shift || true
 case "${cmd}" in
     gen)
-        name="${1:?Kullanım: $0 gen <ad>}"
+        name="${1:?Kullanım: $0 gen <ad> [--curve P-256|P-384]}"; shift
+        curve="P-256"
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --curve) curve="${2:?--curve P-256|P-384}"; shift 2 ;;
+                *) die "Bilinmeyen seçenek: $1" ;;
+            esac
+        done
+        ossl_curve="$(curve_openssl "${curve}")"
         if is_production; then
             die "Üretim profili: çevrimdışı anahtarlar sunucuda üretilmez. Başka bir makinede: ./scripts/offline-keygen.sh keys ${name}"
         fi
@@ -92,13 +123,15 @@ case "${cmd}" in
         [ -e "${KEYS_DIR}/${name}.pem" ] && die "Zaten var: ${KEYS_DIR}/${name}.pem (üzerine yazılmaz)"
         umask 077
         tmp="$(mktemp)"
-        openssl ecparam -name prime256v1 -genkey -noout -out "${tmp}" 2>/dev/null
+        # Adlandırılmış eğri, sıkıştırılmamış nokta: sunucunun ve kütüphanelerin okuduğu tek biçim.
+        openssl ecparam -name "${ossl_curve}" -genkey -noout -out "${tmp}" 2>/dev/null
         openssl pkcs8 -topk8 -nocrypt -in "${tmp}" -out "${KEYS_DIR}/${name}.pem"
         rm -f "${tmp}"
         { pub_of "${KEYS_DIR}/${name}.pem"; echo; } > "${KEYS_DIR}/${name}.pub"
         echo "Üretildi: ${KEYS_DIR}/${name}.pem (özel, 0600) ve ${name}.pub"
         echo "public key : $(cat "${KEYS_DIR}/${name}.pub")"
         echo "key id     : $(key_id "$(cat "${KEYS_DIR}/${name}.pub")")"
+        echo "eğri       : $(curve_of "$(cat "${KEYS_DIR}/${name}.pub")")"
         ;;
     pub)
         pub_of "${1:?Kullanım: $0 pub <ad|dosya>}"; echo
@@ -162,6 +195,40 @@ case "${cmd}" in
         else
             printf '%s\n' "${wire}"
         fi
+        ;;
+    sign)
+        file="${1:?Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya]}"; shift
+        signers="" out=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -s) signers="$2"; shift 2 ;;
+                -o) out="$2"; shift 2 ;;
+                *) die "Bilinmeyen seçenek: $1" ;;
+            esac
+        done
+        [ -f "${file}" ] || die "Dosya yok: ${file}"
+        [ -n "${signers}" ] || die "Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya]"
+        # İmzalanan şey dosyadaki payload metninin kendisidir: yeniden kurulmaz, bir baytı değişmez.
+        payload="$(jq -er '.payload | select(type == "string")' "${file}")" || die "${file} bir anahtar seti dosyası değil (payload yok)."
+        wire="$(cat "${file}")"
+        added=0
+        IFS=',' read -r -a signer_refs <<<"${signers}"
+        for s in "${signer_refs[@]}"; do
+            key="$(key_file "${s}")"
+            kid="$(key_id "$(pub_of "${key}")")"
+            if printf '%s' "${wire}" | jq -e --arg kid "${kid}" '.signatures | any(.keyId == $kid)' >/dev/null; then
+                echo "Zaten imzalamış, atlandı: ${s} (${kid})" >&2
+                continue
+            fi
+            sig="$(printf '%s' "${payload}" | openssl dgst -sha256 -sign "${key}" | openssl base64 -A)"
+            wire="$(printf '%s' "${wire}" | jq -c --arg kid "${kid}" --arg sig "${sig}" '.signatures += [{keyId: $kid, signature: $sig}]')"
+            added=$((added + 1))
+        done
+        total="$(printf '%s' "${wire}" | jq '.signatures | length')"
+        # Cihazlar ve sunucu yalnızca ilk 16 imza girdisine bakar.
+        [ "${total}" -le 16 ] || die "Sette ${total} imza olurdu; cihazlar ilk 16'sına bakar."
+        printf '%s\n' "${wire}" > "${out:-${file}}"
+        echo "${added} imza eklendi; sette ${total} kurtarma imzası var → ${out:-${file}}" >&2
         ;;
     upload)
         file="${1:?Kullanım: $0 upload <keyset.json>}"

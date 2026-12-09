@@ -70,7 +70,16 @@ data class CertPlan(
      */
     val keyWarnings: List<String>? = null,
     /** `fetched` only: subjects of the served P-256 CA certificates the warnings are about. */
-    val p256Cas: List<String>? = null
+    val p256Cas: List<String>? = null,
+    /**
+     * The kind of the key the certificate is over (`RSA 2048`, `RSA 3072`,
+     * `EC P-256`, …) and, when this plan MAKES a new stored backup key, that
+     * key's kind (`SERVER_CERT_KEY` decides it; a rotation can leave the two
+     * different). Null in a plan stored before they were recorded, and
+     * [backupKeyKind] null when the plan keeps the backup it found.
+     */
+    val keyKind: String? = null,
+    val backupKeyKind: String? = null
 ) {
     /** What an approver is shown and the audit log keeps: everything but the keystores. */
     fun publicJson(): JsonObject = buildJsonObject {
@@ -82,6 +91,8 @@ data class CertPlan(
         put("notBefore", notBefore)
         put("notAfter", notAfter)
         put("fingerprint", fingerprint)
+        keyKind?.let { put("keyKind", it) }
+        backupKeyKind?.let { put("backupKeyKind", it) }
         fetchedFrom?.let { put("fetchedFrom", it) }
         if (source == "fetched") {
             put("backupFromIssuer", backupFromIssuer)

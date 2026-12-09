@@ -1310,7 +1310,8 @@ function renderSignersCard(status) {
         ? (inSet.has(s.keyId) ? ' <span class="status-healthy">&#x2713;</span>'
                               : ` <span class="status-error" title="${esc(t('signerNotInSet'))}">&#x2717;</span>`)
         : ''}</td>
-      <td class="muted">${esc(s.description)}</td>
+      <td class="muted">${esc(s.description)}${s.keyClass
+        ? ` &#xB7; <span class="mono" title="${esc(t('signerKeyClassHint'))}">${esc(s.keyClass)} / ${esc(s.digest || 'sha256')}</span>` : ''}</td>
     </tr>`).join('');
   return `<div class="card" id="signers-card">
       <div class="card-title">${t('signersTitle')} (${signers.length})</div>
@@ -1361,6 +1362,18 @@ function renderKeySetCard(status) {
     body = row(t('keysetRecoveryKeys'),
         (ks.recoveryKeyIds || []).map(k => shortId(k)).join('<br>') || '&#x2014;')
       + row(t('keysetRecoveryRequired'), esc(ks.recoveryRequiredSignatures ?? 1));
+    // Uygulamanın başka kurtarma anahtarı taşıyan sürümleri (RECOVERY_GENERATIONS): her biri
+    // seti kendi anahtarlarıyla dener; yayındaki seti kabul etmeyen kuşak burada görünür.
+    const generations = ks.generations || [];
+    if (generations.length > 1 || generations.some(g => g.name !== 'default')) {
+      body += generations.map(g => row(`${t('keysetGeneration')} <b>${esc(g.name)}</b>`,
+        `<span style="word-break:normal;overflow-wrap:anywhere">${esc(t('keysetGenerationKeys', (g.recoveryKeyIds || []).length, g.recoveryRequiredSignatures ?? 1, g.requiredSignatures ?? 1))}</span>`
+        + (g.satisfiedByCurrentSet === false
+          ? `<br><span class="status-error" style="word-break:normal;overflow-wrap:anywhere" data-generation-refuses="${esc(g.name)}">&#x2717; ${esc(t('keysetGenerationRefuses'))}</span>`
+            + `<br><span class="muted" style="word-break:normal;overflow-wrap:anywhere">${esc(g.problem || '')}</span>`
+          : g.satisfiedByCurrentSet === true
+            ? ` <span class="status-healthy" title="${esc(t('keysetGenerationAccepts'))}">&#x2713;</span>` : ''))).join('');
+    }
     if (ks.version > 0) {
       body += row(t('keysetVersion'), `v${esc(ks.version)}`)
         + row(t('keysetKeyIds'), (ks.keyIds || []).map(k => shortId(k)).join('<br>') || '&#x2014;')

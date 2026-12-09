@@ -30,9 +30,10 @@ fun Route.signingAdminRoutes(
         call.respond(
             SigningStatusResponse(
                 signers = signing.signers.map {
-                    SignerStatus(it.name, it.type, it.keyId, it.publicKeyBase64, it.description)
+                    SignerStatus(it.name, it.type, it.keyId, it.publicKeyBase64, it.description, it.keyClass.label, it.digest.setting)
                 },
                 canRegenerate = signing.canRegenerate,
+                regenerateCurve = signing.regenerateCurve,
                 cache = envelopes.stats(),
                 keySet = keySets.status()
             )
@@ -59,11 +60,11 @@ fun Route.signingAdminRoutes(
         envelopes.invalidate()
         onKeysChanged(
             "signing_key_regenerated",
-            "Primary signing key replaced: ${previous.take(12)}… → ${signing.primary.keyId.take(12)}…",
+            "Primary signing key replaced: ${previous.take(12)}… → ${signing.primary.keyId.take(12)}… (${signing.primary.keyClass.label})",
             actorOf(call)
         )
         call.respondText(
-            """{"publicKey":"$publicKey","keyId":"${signing.primary.keyId}","regenerated":true,"clientUpdateRequired":true}""",
+            """{"publicKey":"$publicKey","keyId":"${signing.primary.keyId}","keyClass":"${signing.primary.keyClass.label}","regenerated":true,"clientUpdateRequired":true}""",
             ContentType.Application.Json
         )
     }
@@ -110,13 +111,19 @@ data class SignerStatus(
     val type: String,
     val keyId: String,
     val publicKey: String,
-    val description: String
+    val description: String,
+    /** What the devices' key reader makes of the key: `ec-p256`, `ec-p384` or `ec-p521`. */
+    val keyClass: String = "ec-p256",
+    /** The digest this signer signs with: `sha256` unless its digest setting says otherwise. */
+    val digest: String = "sha256"
 )
 
 @Serializable
 data class SigningStatusResponse(
     val signers: List<SignerStatus>,
     val canRegenerate: Boolean,
+    /** The curve "regenerate" would make the new key on (`P-256` or `P-384`); null when the key cannot be regenerated here. */
+    val regenerateCurve: String? = null,
     val cache: SignedConfigService.Stats,
     val keySet: SigningKeySetService.Status
 )

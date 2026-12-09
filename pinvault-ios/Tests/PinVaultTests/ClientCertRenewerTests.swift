@@ -474,6 +474,28 @@ final class ClientCertRenewerTests: XCTestCase {
         }
     }
 
+    // MARK: A client CA on P-384
+
+    // A server may put its client CA on P-384 (CLIENT_CA_CURVE): the CA and every leaf it signs
+    // then name ecdsa-with-SHA384. The device's own key stays what it is.
+    func testAChainFromAP384CaSignedWithSha384IsAcceptedLikeAnyOther() throws {
+        let p384 = ClientCertTestCA(cn: "PinVault Client CA", now: date(now), bits: 384)
+        XCTAssertEqual(p384.certificate.signatureAlgorithmOID, "1.2.840.10045.4.3.3")
+        let key = self.key!
+        let issued = leaf(keySpki, now - 3_600_000, now + 90 * day, by: p384)
+        XCTAssertEqual(issued.signatureAlgorithmOID, "1.2.840.10045.4.3.3")
+        let chain = [Pkcs10Csr.toPem(issued), p384.pem]
+
+        // A first enrollment without pins, one with the CA pinned, and a renewal under that CA.
+        XCTAssertEqual(try ClientCertRenewer.acceptIssuedChain(chain, key: key).count, 2)
+        XCTAssertEqual(try ClientCertRenewer.acceptIssuedChain(chain, key: key, caPins: [p384.pin]).count, 2)
+        XCTAssertEqual(try ClientCertRenewer.acceptIssuedChain(chain, key: key, expectedIssuer: p384.certificate).count, 2)
+
+        // The rules themselves have not moved: another CA's pin, or a renewal under the P-256 CA, refuses it.
+        XCTAssertTrue(refused { _ = try ClientCertRenewer.acceptIssuedChain(chain, key: key, caPins: [self.ca.pin]) }.contains("pinned client CA"))
+        XCTAssertFalse(refused { _ = try ClientCertRenewer.acceptIssuedChain(chain, key: key, expectedIssuer: self.ca.certificate) }.isEmpty)
+    }
+
     // MARK: maxClientCertLifetimeDays
 
     func testACertificateValidForDecadesIsRefusedAtEnrollmentAndAtRenewal() async throws {

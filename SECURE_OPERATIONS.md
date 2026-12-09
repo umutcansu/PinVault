@@ -263,6 +263,22 @@ The new key may be on P-384: put a key file holding one in place of `signing-key
 - `requiredRecoverySignatures(2)`, with the two keys held apart, means a single compromised recovery key is not enough to publish a set.
 - **One recovery key, one deployment.** A key set is valid for every app that carries its recovery key. If production and staging share one, staging's set — a public document — can be relayed to production's devices by whoever answers for production's Config API: they would trust staging's signing keys from then on and drop their config (an outage; with staging's signing key, pin control). Use separate recovery keys, and bind each set to its Config APIs: `signing-keys.sh keyset … -a default-tls,sample-mtls` writes `configApiIds`, and an app whose block sets `serverScope` refuses a set that lists Config APIs without its own. The binding only tells deployments apart when their Config API ids differ, so the separate key is the rule and the list is the second line. Since 2.10.0 the server refuses a set without `configApiIds` (409); `ALLOW_UNSCOPED_KEY_SETS=true` accepts one as before, with a warning.
 
+### Leaving P-256: signing and recovery keys on P-384
+
+Nothing forces this today; the steps are here so that the day it is wanted it is a release and a few commands, not a project. What limits it is the app, not the server: the keys an app trusts are compiled into it, so **leaving P-256 needs an app release**, and the old key stays in use until no app that trusts only it is left. A signing-key set is not a way out on its own: a freshly installed app starts from its compiled-in keys, and a set is signed by recovery keys that are themselves P-256 in every app released so far.
+
+What every released library accepts, so nothing below waits for a library upgrade: a P-384 signing key that signs with SHA-256 (the server's default on every curve), a P-384 key in a signing-key set, and a P-384 recovery key that signs a set with SHA-256 (`signing-keys.sh` always does).
+
+1. **Add the new signer next to the old one.** `CONFIG_SIGNERS=local,local:next` with `SIGNING_KEY_CURVE_NEXT=P-384`. The old key stays **first**: the single-signature fields older clients read (`signature`, `X-Vault-Signature`) are the primary's. Leave the digest settings alone. Check `GET /api/v1/signing/status` (or the dashboard's signer list) before going on: the new signer must say `ec-p384`. A named signer reads its own variable and does not fall back to `SIGNING_KEY_CURVE`; a variable that never reached the server (a compose file passes them by name) leaves you with a second P-256 key, and the setting never replaces a key that exists.
+2. **Make the new recovery keys, offline:** `offline-keygen.sh keys recovery-p384-1 recovery-p384-2 --curve P-384`. Tell the server about the app release that will carry them: `RECOVERY_GENERATIONS=p384:<key>|<key>:<recovery threshold>[:<signature threshold>]`. `RECOVERY_PUBLIC_KEYS` stays as it is: it is the generation `default`, the apps in the field today. From now on the server takes a signing-key set only when **every** generation would: one that would not refuses the set and every config response that carries it.
+3. **If a set is published (version > 0), publish the next one before the app ships**, listing both signing keys and signed for both generations: `signing-keys.sh keyset -v N+1 -k server -s recovery-1 -a <config api ids> -o set.json`, then `signing-keys.sh sign set.json -s recovery-p384-1` (on the machine that holds the new keys; the file's content does not change, a signature is added), then `upload`. An app with the new recovery keys refuses a set only the old ones signed. The status call says so per generation (`satisfiedByCurrentSet`), the dashboard marks it, and the server logs an error at every start while it is so.
+4. **Release the app** with both signing keys compiled in (`signaturePublicKeys(old, new)`) and the new recovery keys. Changing the compiled-in keys resets the app's version watermarks once (`anchorsFingerprint`); its stored config is kept if it carries a signature by a key the new build trusts, which it does when step 1 came first.
+5. **When no app that trusts only the old key is left:** make the new key primary (`CONFIG_SIGNERS=local:next,local`), wait one sync interval (stored vault files get a signature by the new key with their next "not modified" answer), publish a set that lists only the new key, retire the old signer, and take the old generation out of `RECOVERY_GENERATIONS` / `RECOVERY_PUBLIC_KEYS`. Removing a generation is the only way to stop the server checking for it: do it when its apps are gone, not to get an upload through.
+
+**A P-384 key held in a cloud KMS is different.** AWS KMS and Google Cloud KMS sign with a P-384 key only with SHA-384 (their documentation, read 2026-12-08); `SIGNER_DIGEST=curve` tells the server so, and with `SIGNER_INPUT=digest` it then sends the 48-byte SHA-384. Apps built with a library up to 2.16.0 do not count a SHA-384 signature, so such a key cannot be the "next" key while those apps are in the field. A P-384 key in a local file or in an HSM signs with SHA-256 and has no such limit. A signer is asked for one signature when the server starts, and an answer that does not verify with its public key and digest stops the start — a wrong `SIGNER_DIGEST` is found there, not by the first phone.
+
+**What this does not buy.** P-384 is not post-quantum. It is the curve the current guidance for long-lived systems names, and going through the move once shows that the compiled-in keys of your app can be changed at all — which a post-quantum signature will need in the same way.
+
 ### Wrong pins were published
 
 With `PIN_LIVE_CHECK=enforce` this is refused unless someone overrode it, and every override is audited and notified. If it happens anyway:
@@ -502,7 +518,44 @@ Do not reset on a request you cannot tie to the device's owner: a reset is what 
 
 ### Rotating the client CA
 
-Not automated, and it means re-enrollment: a device accepts a renewed certificate only from the CA that issued its current one, so after a client CA change every CSR-enrolled device — and every P12 issued since 2.2.0, which the client CA signs too — has to enroll again with a new token. Stop the server, move `certs/client-ca.jks` away, start it: a new CA is generated and added to the truststore under the same alias. Plan it like a fleet re-enrollment.
+Not automated, and it means re-enrollment: a device accepts a renewed certificate only from the CA that issued its current one (or one its app pins with `clientCaPins`), so after a client CA change every CSR-enrolled device — and every P12 issued since 2.2.0, which the client CA signs too — has to enroll again with a new token. Plan it like a fleet re-enrollment. The mTLS listeners trust exactly the CA in `certs/client-ca.jks`: from the start that finds another CA there, certificates the previous one issued are refused.
+
+The server makes a client CA only when it starts without one, and a start that finds a CA it made before missing refuses to run (`KeyMaterialGuard`). It never makes one while it runs: if the file goes missing under a running server, enrollment and renewal fail until it is back.
+
+**Apps without `clientCaPins`:** stop the server, move `certs/client-ca.jks` away (keep it), start once with `ALLOW_KEY_REGENERATION=client-ca` — and with `CLIENT_CA_CURVE=P-384` if the new CA should be on P-384; the setting is read at that moment and at no other. The start-up line says what was made: `Generated client CA (EC P-384) — SPKI …`. Take `ALLOW_KEY_REGENERATION` out again, then re-enroll the fleet.
+
+**Apps with `clientCaPins`** (the setup wizard and the production profile of `client-config.sh` compile the client CA's pin in) refuse a certificate from a CA they do not pin, so the new CA's pin has to be in the app **before** the switch:
+
+1. Make the new CA ahead of time: start a scratch copy of the server once, with an empty data directory, the **same `KEYSTORE_PASSWORD`** as production and `CLIENT_CA_CURVE` as wanted. Note the SPKI from its start-up line and keep its `certs/client-ca.jks` offline, like any key. Throw the rest of the scratch copy away.
+2. Release the app with both pins: `clientCaPins(old, new)`. Wait for it to spread.
+3. Switch: stop the server, replace `certs/client-ca.jks` with the prepared file, start. No `ALLOW_KEY_REGENERATION` is needed (nothing is generated); the log says that the truststore now trusts the CA in the file. Re-enroll the fleet.
+4. A later app release drops the old pin.
+
+### The server's own keys on P-384 or RSA 3072
+
+The keys the server makes for itself are P-256 (the client CA, the server CA behind the recovery door) and RSA 2048 (its TLS certificates), as they always were. Three settings change what is **generated**; none touches a keystore that exists, and a value that is none of the choices stops every start:
+
+| Setting | Choices | Read when |
+|---|---|---|
+| `CLIENT_CA_CURVE` | `P-256`, `P-384` | the server starts without a client CA |
+| `SERVER_CA_CURVE` | `P-256`, `P-384` | the server starts with neither server CA file (one made next to an existing one takes that one's curve) |
+| `SERVER_CERT_KEY` | `rsa-2048`, `rsa-3072` | a TLS key is made: the Config API certificate and its backup at the first start, "generate with a new key", the new stored backup a rotation makes, generated host certificates |
+
+Certificates are signed with the digest that goes with the signing key: a P-384 CA signs with SHA-384, an RSA 3072 key with SHA-384. Every released library accepts those (they check a pinned server certificate by its key, and a client chain with whatever algorithm it names).
+
+**No EC key in a TLS certificate, and the recovery door's leaf stays P-256 under a P-384 CA.** Android 7.0 offers only P-256 in a TLS handshake: a P-384 leaf would lock those phones out, and a P-256 leaf is no step away from P-256.
+
+**A new installation:** set the three before the first start, start, and **read the kinds before you copy any pin into the app** — the start-up lines (`Generated client CA (EC P-384)`, `Server CA (recovery door, EC P-384)`, `Config API certificate key: RSA 3072`) or the wizard's Certificates step (`GET /api/v1/setup/certificates`, `keyKind`). A setting that never reached the server (a compose file passes variables by name) silently gives P-256 and RSA 2048, and those pins then go into the app.
+
+**An installation that runs:**
+
+- *Client CA:* "Rotating the client CA" below, with `CLIENT_CA_CURVE=P-384`. It is a fleet re-enrollment.
+- *Server CA:* the same idea: both files moved away, one start with `ALLOW_KEY_REGENERATION=server-ca,server-ca-backup` and `SERVER_CA_CURVE=P-384`, and an app release that pins the new CAs for the recovery port **before** that start reaches devices that need the door (an app pinning both old and new CAs bridges the change; prepare the new pair ahead as for the client CA).
+- *A pinned host's certificate* (its pins travel in the signed config): set `SERVER_CERT_KEY=rsa-3072`, rotate (the stored backup takes over, the **new** backup is RSA 3072, the config publishes both pins), let devices fetch, rotate again. A device that missed a config recovers by fetching again.
+- *The Config API's own certificate:* its pins are compiled into the app as bootstrap pins and **no config changes them**, so each step needs an app release. Rotate once (primary = the old backup, new backup RSA 3072) → release the app with the pins shown then → when the fleet runs that release, rotate again: the RSA 3072 key serves. A device still on an older build is cut off at the second rotation and cannot be fixed over the air. The shorter route: an offline backup of the new kind (`offline-keygen.sh tls config-yedek-1 --key rsa-3072`), its pin added as an offline pin and shipped in **one** app release, then "rotate to offline". Afterwards replace the old kind's entries among the offline pins too: apps keep trusting whatever pin they carry.
+
+The approval card of a certificate change names the key kinds when one of them is not RSA 2048, and the Certificates step shows the serving key and the stored backup separately — after one rotation they differ, and that is the expected middle state.
+
 
 ## Known limits
 

@@ -64,6 +64,11 @@ services:
       # Key material made on an earlier start and now missing stops the start;
       # for one start, to make it again on purpose: signing-key,client-ca,… or all.
       - ALLOW_KEY_REGENERATION=${ALLOW_KEY_REGENERATION:-}
+      # The kind of key the server GENERATES for itself (first start, a rotation, a deliberate
+      # regeneration); never applied to a keystore that exists. P-256 / rsa-2048 when unset.
+      - CLIENT_CA_CURVE=${CLIENT_CA_CURVE:-}
+      - SERVER_CA_CURVE=${SERVER_CA_CURVE:-}
+      - SERVER_CERT_KEY=${SERVER_CERT_KEY:-}
       - ALLOW_UNSCOPED_KEY_SETS=${ALLOW_UNSCOPED_KEY_SETS:-}
       - SIGNING_KEY_PASSWORD=${SIGNING_KEY_PASSWORD:-}
       - KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD:-}
@@ -215,6 +220,7 @@ services:
       # With CONFIG_SIGNERS=command (which, like SIGNER_COMMAND, you add below).
       - SIGNER_PUBLIC_KEY_FILE
       - SIGNER_INPUT
+      - SIGNER_DIGEST
       - SIGNER_TIMEOUT_MS
       # Espresso only: arms short certificate lifetimes. Never in production.
       - ALLOW_TEST_HOOKS
@@ -224,6 +230,10 @@ services:
       #   - PIN_CHANGE_APPROVALS=${PIN_CHANGE_APPROVALS}
       #   - APPROVAL_EXEMPT_OPERATIONS=${APPROVAL_EXEMPT_OPERATIONS}
       #   - CONFIG_SIGNERS=${CONFIG_SIGNERS}
+      #   - SIGNING_KEY_CURVE=${SIGNING_KEY_CURVE}  # P-256 (default) or P-384: a key GENERATED here
+      #   - SIGNING_KEY_CURVE_NEXT=${SIGNING_KEY_CURVE_NEXT}  # a named signer (local:next) reads its own
+      #   - RECOVERY_PUBLIC_KEYS=${RECOVERY_PUBLIC_KEYS}
+      #   - RECOVERY_GENERATIONS=${RECOVERY_GENERATIONS}  # app releases with other recovery keys
       #   - SIGNER_COMMAND=${SIGNER_COMMAND}          # with CONFIG_SIGNERS=command
       #   - SIGNER_PUBLIC_KEY=${SIGNER_PUBLIC_KEY}
       #   - SIGNER_PASS_ENV=${SIGNER_PASS_ENV}        # e.g. AWS_PROFILE,AWS_REGION

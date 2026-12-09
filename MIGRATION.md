@@ -58,6 +58,41 @@ signature before the old key is retired. Files locked behind the screen lock
 (`userAuth`, `encryption(USER_AUTH)`) are still fetched again after a
 rotation.
 
+**Server: an external signer is tried when the server starts.** A `command`
+or `pkcs11` signer is asked for one signature at start. If the answer does not
+verify with the signer's configured public key (and digest), the server does
+not start — before, every signing request failed instead. A signer that cannot
+be reached (timeout, non-zero exit) only logs a warning. With a paid KMS this
+is one more signing call per start.
+
+**Server: a command signer's output is read strictly.** DER must be exactly
+one signature (two positive, minimally written integers, nothing after it);
+r||s must be exactly twice the curve's field size. `openssl dgst -sign`, the
+cloud KMS clients and PKCS#11 tools print one of the two. Output that carried
+extra bytes after a DER signature is refused now.
+
+**Server: `RECOVERY_REQUIRED_SIGNATURES` is compared with the different keys
+in `RECOVERY_PUBLIC_KEYS`.** The same key listed twice counted as two; a
+threshold only repeats could reach now stops the start.
+
+**Server: a CA is made when the server starts, never while it runs.** If
+`certs/client-ca.jks` or `certs/server-ca.jks` goes missing under a running
+server, enrollment, renewal and the recovery door fail until the file is back;
+before, the next request made a new CA. To make a new one on purpose, restart
+with `ALLOW_KEY_REGENERATION` (SECURE_OPERATIONS, "Rotating the client CA").
+A file of that name that holds no CA under the expected alias now stops the
+start instead of being overwritten.
+
+**Server: the client truststore follows `client-ca.jks`.** A start that finds
+another CA in that file than the truststore holds under `client-ca` replaces
+the truststore entry (and says so in the log). Before, a CA file replaced by
+hand left the listeners trusting the old CA.
+
+**Server: an uploaded RSA 3072+ or P-384 key is signed over with SHA-384.** A
+self-signed certificate the server reissues over such a key (same-key renewal,
+automatic renewal) names SHA-384 from its next renewal on. Pins do not change
+and no released library looks at that signature.
+
 **Custom backends.** Requests for a signed config, an attestation and a vault
 file carry the feature `keykinds` in `X-PinVault-Features`: the client skips
 a signing key of a kind it does not know in a signing-key set instead of

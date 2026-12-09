@@ -312,6 +312,34 @@ class ClientCertRenewerTest {
         assertEquals(0, reloads)
     }
 
+    // A server may put its client CA on P-384 (CLIENT_CA_CURVE): the CA and every leaf it
+    // signs then name SHA-384. The device's own key stays what it is.
+    @Test
+    fun `a chain from a P-384 CA signed with SHA-384 is accepted like any other`() {
+        val p384 = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        val name = X500Name("CN=PinVault Client CA")
+        fun signed(subject: X500Name, publicKey: PublicKey): X509Certificate {
+            val builder = JcaX509v3CertificateBuilder(name, BigInteger.valueOf(System.nanoTime()), Date(now - 3600_000), Date(now + 90 * DAY), subject, publicKey)
+            return JcaX509CertificateConverter().setProvider("BC")
+                .getCertificate(builder.build(JcaContentSignerBuilder("SHA384withECDSA").setProvider("BC").build(p384.private)))
+        }
+        val p384Ca = signed(name, p384.public)
+        val leaf = signed(X500Name("CN=PinVault Client: dev-1"), key.publicKey())
+        assertEquals("ecdsa-with-SHA384", "1.2.840.10045.4.3.3", leaf.sigAlgOID)
+        val chain = listOf(Pkcs10Csr.toPem(leaf), Pkcs10Csr.toPem(p384Ca))
+        val pin = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(p384.public.encoded))
+
+        // A first enrollment without pins, one with the CA pinned, and a renewal under that CA.
+        assertEquals(2, ClientCertRenewer.acceptIssuedChain(chain, key, nowMs = now).size)
+        assertEquals(2, ClientCertRenewer.acceptIssuedChain(chain, key, caPins = listOf(pin), nowMs = now).size)
+        assertEquals(2, ClientCertRenewer.acceptIssuedChain(chain, key, expectedIssuer = p384Ca, nowMs = now).size)
+
+        // The rules themselves have not moved: another CA's pin, or a renewal under the old P-256 CA, refuses it.
+        val otherPin = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(ca.public.encoded))
+        assertTrue(runCatching { ClientCertRenewer.acceptIssuedChain(chain, key, caPins = listOf(otherPin), nowMs = now) }.isFailure)
+        assertTrue(runCatching { ClientCertRenewer.acceptIssuedChain(chain, key, expectedIssuer = caCert, nowMs = now) }.isFailure)
+    }
+
     @Test
     fun `backend without renewal → NotApplicable`() = runTest {
         storeLeaf(now - 61 * DAY, now + 29 * DAY)

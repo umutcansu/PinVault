@@ -5,7 +5,7 @@
     "SignatureVectorsDeviceTest on a device) and the iOS library (SignatureVectorsParityTests).",
     "`signatures[].verifies` is what the libraries must answer: SHA-256 on every curve, and the curve's own digest",
     "(SHA-384 for P-384, SHA-512 for P-521). `serverVerifies`, where present, is the server's answer when it",
-    "differs: the server signs and checks with SHA-256 only.",
+    "differs: the server checks with SHA-256 unless a signer's digest setting is `curve` (then with that curve's own).",
     "`keys[].signingKey` says whether a key is one the platforms verify with (spki-classes.json has the rule). A key",
     "that is not must be refused as a signing key everywhere, and its `signature` must not verify under it.",
     "Written by scripts/gen-signature-vectors.mjs."

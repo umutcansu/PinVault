@@ -36,6 +36,8 @@ import java.util.Date
  * @param pin user PIN of the token (`PKCS11_PIN`)
  * @param keyLabel label (key store alias) of the signing key (`PKCS11_KEY_LABEL`)
  * @param generateIfMissing create the key in the token when the label is absent (`PKCS11_GENERATE_KEY`)
+ * @param curve the curve of a key created here (`PKCS11_KEY_CURVE`); a key that exists is used as it is
+ * @param digestSetting `PKCS11_DIGEST`: SHA-256, or the digest of the key's curve
  */
 class Pkcs11Signer(
     override val name: String,
@@ -43,7 +45,9 @@ class Pkcs11Signer(
     slotListIndex: Int,
     pin: String,
     private val keyLabel: String,
-    generateIfMissing: Boolean
+    generateIfMissing: Boolean,
+    curve: SigningCurve = SigningCurve.P256,
+    digestSetting: DigestSetting = DigestSetting.SHA256
 ) : ConfigSigner {
 
     private val provider: Provider
@@ -52,6 +56,8 @@ class Pkcs11Signer(
     override val type: String = "pkcs11"
     override val publicKeyBase64: String
     override val description: String
+    override val keyClass: KeyClass
+    override val digest: SignatureDigest
 
     init {
         val config = """
@@ -90,7 +96,7 @@ class Pkcs11Signer(
                     "PKCS11_GENERATE_KEY=true to have the server generate a non-extractable key there."
             }
             val generator = KeyPairGenerator.getInstance("EC", provider)
-            generator.initialize(ECGenParameterSpec("secp256r1"))
+            generator.initialize(ECGenParameterSpec(curve.jdkName))
             val pair = generator.generateKeyPair()
             val holder = JcaX509v3CertificateBuilder(
                 X500Name("CN=PinVault config signing"),
@@ -99,19 +105,22 @@ class Pkcs11Signer(
                 Date(System.currentTimeMillis() + 20L * 365 * 24 * 60 * 60 * 1000),
                 X500Name("CN=PinVault config signing"),
                 pair.public
-            ).build(JcaContentSignerBuilder("SHA256withECDSA").setProvider(provider).build(pair.private))
+            ).build(JcaContentSignerBuilder(digestSetting.of(curve.keyClass).jca).setProvider(provider).build(pair.private))
             val certificate = JcaX509CertificateConverter().getCertificate(holder)
             keyStore.setKeyEntry(keyLabel, pair.private, null, arrayOf(certificate))
-            println("Pkcs11Signer: generated non-extractable P-256 key '$keyLabel' in slot $slotListIndex")
+            println("Pkcs11Signer: generated non-extractable ${curve.setting} key '$keyLabel' in slot $slotListIndex")
         }
         privateKey = keyStore.getKey(keyLabel, null) as? PrivateKey
             ?: error("PKCS#11 entry '$keyLabel' is not a private key")
         val certificate = keyStore.getCertificate(keyLabel) as X509Certificate
         publicKeyBase64 = SigningKeys.base64Of(certificate.publicKey)
+        keyClass = SigningKeys.keyClassOf(publicKeyBase64)
+        // A key this server would not sign with is refused where the signers are checked (fromEnv).
+        digest = if (keyClass.isSigningKey) digestSetting.of(keyClass) else SignatureDigest.SHA256
         description = "PKCS#11 HSM key '$keyLabel' (slot $slotListIndex, ${library.substringAfterLast('/')})"
     }
 
-    override fun sign(data: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA", provider).run {
+    override fun sign(data: ByteArray): ByteArray = Signature.getInstance(digest.jca, provider).run {
         initSign(privateKey)
         update(data)
         sign()

@@ -73,7 +73,15 @@ class ChangeDescriber(
     /** A device's registered key (PEM) a `device_key_reset` drops: (scope, deviceId, userAuth) → key or null. */
     private val deviceKeyOf: ((scope: String, deviceId: String, userAuth: Boolean) -> String?)? = null,
     /** The planner a `settings_import` card is the preview of; null = the import route is not mounted. */
-    private val settingsTransfer: SettingsTransfer? = null
+    private val settingsTransfer: SettingsTransfer? = null,
+    /**
+     * What each generation of apps makes of a signing-key set
+     * ([SigningKeySetService.verdicts], the upload's own check); null = one
+     * unnamed generation, nothing to show.
+     */
+    private val keySetVerdicts: ((payload: String, signatures: List<com.example.pinvault.server.model.SignatureEntry>) -> List<SigningKeySetService.Verdict>)? = null,
+    /** The curve a regenerated signing key would be on (`P-256` or `P-384`); null = not known here. */
+    private val regenerateCurve: (() -> String?)? = null
 ) {
     /** A gated operation nobody wrote a card for: refused, never shown as a bare name and path. */
     class Undescribed(op: String) : IllegalStateException("there is no approval card for '$op' yet")
@@ -256,7 +264,13 @@ class ChangeDescriber(
                     )
                 }
             }
-            "signing_key" -> Description("", "Replace the primary config-signing key", detail)
+            "signing_key" -> {
+                val curve = regenerateCurve?.invoke()
+                Description(
+                    "", "Replace the primary config-signing key" + (curve?.let { " with a new $it key" } ?: ""),
+                    if (curve == null) detail else JsonObject(detail + mapOf("curve" to JsonPrimitive(curve)))
+                )
+            }
             "host_acl" -> describeHostAcl(scope, PinAffectingRoutes.deviceOf(path), detail, json)
             "signing_keyset" -> {
                 // Read from the WHOLE payload: it used to be cut to 120 characters
@@ -273,16 +287,44 @@ class ChangeDescriber(
                 }
                 val required = text("requiredSignatures")
                 val scopes = (texts("configApiIds") + listOfNotNull(text("configApiId"))).distinct().map { ApprovalService.plainText(it, 64) }
+                // What kind of key each one is, as the devices read it (ec-p256, ec-p384, …), in the order of keySha256.
+                val classes = texts("keys").map { com.example.pinvault.server.service.signing.SigningKeys.keyClassOf(it).label }
+                // Each generation of apps in the field, and whether it would take this set: the upload's own check.
+                val payloadText = (json?.get("payload") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val entries = (json?.get("signatures") as? JsonArray)?.mapNotNull { entry ->
+                    ((entry as? JsonObject)?.get("signature") as? JsonPrimitive)?.takeIf { it.isString }
+                        ?.let { com.example.pinvault.server.model.SignatureEntry(signature = it.content) }
+                }.orEmpty()
+                val verdicts = if (payloadText != null && set != null) keySetVerdicts?.invoke(payloadText, entries).orEmpty() else emptyList()
+                val refusing = verdicts.filter { it.problem != null }
                 Description(
                     "",
-                    "Publish signing-key set v${version ?: "?"}" + if (set == null) "" else
-                        ": ${keys.size} signing key(s), ${required ?: "?"} signature(s) required, for " +
-                            (if (scopes.isEmpty()) "NO named Config API" else "Config API ${scopes.joinToString(", ")}"),
+                    "Publish signing-key set v${version ?: "?"}" + (if (set == null) "" else
+                        ": ${keys.size} signing key(s)" +
+                            (classes.filter { it != "ec-p256" }.distinct().takeIf { it.isNotEmpty() }?.let { " (${classes.groupingBy { c -> c }.eachCount().entries.joinToString { (c, n) -> "$n $c" }})" } ?: "") +
+                            ", ${required ?: "?"} signature(s) required, for " +
+                            (if (scopes.isEmpty()) "NO named Config API" else "Config API ${scopes.joinToString(", ")}")) +
+                        (if (refusing.isEmpty()) "" else " — WOULD BE REFUSED by the apps of generation ${refusing.joinToString { it.generation }}"),
                     if (set == null) detail else JsonObject(detail + mapOf("keySet" to buildJsonObject {
                         version?.let { put("version", it) }
                         required?.let { put("requiredSignatures", it) }
                         putJsonArray("keySha256") { keys.forEach { add(JsonPrimitive(it)) } }
+                        putJsonArray("keyClasses") { classes.forEach { add(JsonPrimitive(it)) } }
                         putJsonArray("configApiIds") { scopes.forEach { add(JsonPrimitive(it)) } }
+                        if (verdicts.isNotEmpty()) {
+                            putJsonArray("generations") {
+                                verdicts.forEach { verdict ->
+                                    add(buildJsonObject {
+                                        put("name", verdict.generation)
+                                        put("recoverySignatures", verdict.recoverySignatures)
+                                        put("recoveryRequired", verdict.recoveryRequired)
+                                        put("signaturesRequired", verdict.signaturesRequired)
+                                        put("accepted", verdict.problem == null)
+                                        verdict.problem?.let { put("problem", ApprovalService.plainText(it, 300)) }
+                                    })
+                                }
+                            }
+                        }
                     }))
                 )
             }
@@ -662,7 +704,12 @@ class ChangeDescriber(
         }
         val host = plan.hostname
         val pins = plan.pins.joinToString(", ") { it.take(12) + "…" }
-        val certificate = "${plan.source} certificate ${ApprovalService.plainText(plan.subject, 80)}, valid until ${plan.notAfter.take(10)}" +
+        // The key kinds are named when one of them is not what this server has always made
+        // (SERVER_CERT_KEY, or an uploaded key): the approver sees a 3072-bit backup arrive.
+        val kinds = listOfNotNull(plan.keyKind?.let { "key $it" }, plan.backupKeyKind?.let { "new backup key $it" })
+            .takeIf { listOfNotNull(plan.keyKind, plan.backupKeyKind).any { kind -> kind != "RSA 2048" } }
+            ?.joinToString(", ", prefix = ", ") ?: ""
+        val certificate = "${plan.source} certificate ${ApprovalService.plainText(plan.subject, 80)}, valid until ${plan.notAfter.take(10)}" + kinds +
             (plan.fetchedFrom?.let { " (read from ${ApprovalService.plainText(it, 80)})" } ?: "")
 
         if (!kind.host) {

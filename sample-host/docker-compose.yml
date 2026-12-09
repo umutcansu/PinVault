@@ -106,6 +106,13 @@ services:
       # client-ca, TLS keystore, sunucu CA) eksikse sunucu açılmaz. Bilerek
       # yeniden üretmek için bir açılışlık: signing-key,client-ca,… ya da all.
       ALLOW_KEY_REGENERATION: ${ALLOW_KEY_REGENERATION:-}
+      # Sunucunun KENDİ ÜRETECEĞİ anahtarların türü. Yalnızca anahtar üretilirken okunur
+      # (ilk açılış, döndürme, bilerek yeniden üretme); var olan anahtar deposu değişmez.
+      # Uygulamaya pin gömmeden önce açılış çıktısında türe bak: buraya ulaşmayan bir ayar
+      # sessizce varsayılanı (P-256 / RSA 2048) üretir.
+      CLIENT_CA_CURVE: ${CLIENT_CA_CURVE:-}
+      SERVER_CA_CURVE: ${SERVER_CA_CURVE:-}
+      SERVER_CERT_KEY: ${SERVER_CERT_KEY:-}
       # true: imzalama anahtarı setini Config API adlandırmasa da kabul et (2.10.0 öncesi gibi).
       ALLOW_UNSCOPED_KEY_SETS: ${ALLOW_UNSCOPED_KEY_SETS:-}
       # "URL'den sertifika al" bu makineye ve yerel ağa yalnızca true iken bağlanır.
@@ -157,21 +164,34 @@ services:
       # İmzalayıcılar: local (varsayılan) | pkcs11 | command; virgülle birden çok.
       CONFIG_SIGNERS: ${CONFIG_SIGNERS:-}
       CONFIG_SIGNATURE_CACHE: ${CONFIG_SIGNATURE_CACHE:-}
+      # Burada ÜRETİLECEK imza anahtarının eğrisi (P-256 varsayılan | P-384) ve imza
+      # özeti (sha256 varsayılan | curve). Var olan anahtara dokunmaz. Adlı
+      # imzalayıcı kendi değişkenini okur (local:next → …_NEXT); eksiz olana düşmez.
+      SIGNING_KEY_CURVE: ${SIGNING_KEY_CURVE:-}
+      SIGNING_KEY_DIGEST: ${SIGNING_KEY_DIGEST:-}
+      SIGNING_KEY_CURVE_NEXT: ${SIGNING_KEY_CURVE_NEXT:-}
+      SIGNING_KEY_DIGEST_NEXT: ${SIGNING_KEY_DIGEST_NEXT:-}
       PKCS11_LIBRARY: ${PKCS11_LIBRARY:-}
       PKCS11_SLOT_INDEX: ${PKCS11_SLOT_INDEX:-}
       PKCS11_PIN: ${PKCS11_PIN:-}
       PKCS11_KEY_LABEL: ${PKCS11_KEY_LABEL:-}
       PKCS11_GENERATE_KEY: ${PKCS11_GENERATE_KEY:-}
+      PKCS11_KEY_CURVE: ${PKCS11_KEY_CURVE:-}
+      PKCS11_DIGEST: ${PKCS11_DIGEST:-}
       SIGNER_COMMAND: ${SIGNER_COMMAND:-}
       SIGNER_PUBLIC_KEY: ${SIGNER_PUBLIC_KEY:-}
       SIGNER_PUBLIC_KEY_FILE: ${SIGNER_PUBLIC_KEY_FILE:-}
       SIGNER_INPUT: ${SIGNER_INPUT:-}
+      SIGNER_DIGEST: ${SIGNER_DIGEST:-}
       SIGNER_TIMEOUT_MS: ${SIGNER_TIMEOUT_MS:-}
       # Komut imzalayıcısına geçen ek ortam değişkenleri (ör. AWS_PROFILE,AWS_REGION).
       SIGNER_PASS_ENV: ${SIGNER_PASS_ENV:-}
       # İmzalama anahtarı setleri: uygulamaya gömülü kurtarma anahtar(lar)ı.
       RECOVERY_PUBLIC_KEYS: ${RECOVERY_PUBLIC_KEYS:-}
       RECOVERY_REQUIRED_SIGNATURES: ${RECOVERY_REQUIRED_SIGNATURES:-}
+      # Sahadaki başka uygulama kuşakları (başka kurtarma anahtarı ya da eşik taşıyan sürümler):
+      # <ad>:<anahtar>|<anahtar>:<kurtarma eşiği>[:<imza eşiği>];<ad>:…
+      RECOVERY_GENERATIONS: ${RECOVERY_GENERATIONS:-}
       # Kişisel yönetici anahtarları (ad:sha256), iki kişi onayı, bildirim.
       ADMIN_KEYS: ${ADMIN_KEYS:-}
       ADMIN_KEYS_FILE: ${ADMIN_KEYS_FILE:-}

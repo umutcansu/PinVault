@@ -17,10 +17,12 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * ECDSA P-256 key kept in a file on this server — the default signer.
+ * ECDSA key kept in a file on this server — the default signer.
  *
  * Loads the key from [keyFile] at startup and generates one when the file is
- * missing. The private key stays here; its public half goes into the app.
+ * missing, on [curve] (P-256 unless `SIGNING_KEY_CURVE` says P-384). A key
+ * that is there is used as it is, whatever curve it is on. The private key
+ * stays here; its public half goes into the app.
  *
  * ## At-rest protection (H-04)
  *
@@ -37,7 +39,11 @@ import javax.crypto.spec.SecretKeySpec
 class LocalFileSigner(
     private val keyFile: File,
     private val password: String? = com.example.pinvault.server.service.ServerEnv.get("SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() },
-    override val name: String = "local"
+    override val name: String = "local",
+    /** The curve of a key generated here: when the file is missing, and by [regenerate]. */
+    val curve: SigningCurve = SigningCurve.P256,
+    /** `SIGNING_KEY_DIGEST`: SHA-256, or the digest of the curve the key in use is on. */
+    private val digestSetting: DigestSetting = DigestSetting.SHA256
 ) : ConfigSigner {
 
     /**
@@ -52,6 +58,14 @@ class LocalFileSigner(
 
     override val type: String = "local"
 
+    /** Read from the key in use, not from [curve]: the file may hold a key made elsewhere. */
+    override val keyClass: KeyClass get() = loadedClass
+
+    @Volatile
+    private var loadedClass: KeyClass = SigningKeys.keyClassOf(Base64.getEncoder().encodeToString(keyPair.public.encoded))
+
+    override val digest: SignatureDigest get() = digestSetting.of(loadedClass)
+
     override val description: String
         get() = "Key file ${keyFile.name}" + if (password != null) " (encrypted at rest)" else " (plaintext on disk)"
 
@@ -59,8 +73,8 @@ class LocalFileSigner(
         get() = Base64.getEncoder().encodeToString(keyPair.public.encoded)
 
     /**
-     * Deletes the key file and generates a fresh ECDSA P-256 key, effective
-     * immediately for every caller.
+     * Deletes the key file and generates a fresh ECDSA key on [curve],
+     * effective immediately for every caller.
      *
      * Every client that trusts only the previous public key stops accepting
      * configs from this server — unless the new key reaches it first through
@@ -70,11 +84,12 @@ class LocalFileSigner(
     fun regenerate(): String {
         keyFile.delete()
         keyPair = loadOrGenerate()
+        loadedClass = SigningKeys.keyClassOf(Base64.getEncoder().encodeToString(keyPair.public.encoded))
         return publicKeyBase64
     }
 
     override fun sign(data: ByteArray): ByteArray {
-        val sig = Signature.getInstance("SHA256withECDSA")
+        val sig = Signature.getInstance(digest.jca)
         sig.initSign(keyPair.private)
         sig.update(data)
         return sig.sign()
@@ -93,13 +108,13 @@ class LocalFileSigner(
         }
         val kp = generateKeyPair()
         saveToFile(kp)
-        println("ConfigSigningService: New ECDSA P-256 keypair generated")
+        println("ConfigSigningService: New ECDSA ${curve.setting} keypair generated")
         return kp
     }
 
     private fun generateKeyPair(): KeyPair {
         val gen = KeyPairGenerator.getInstance("EC")
-        gen.initialize(ECGenParameterSpec("secp256r1"))
+        gen.initialize(ECGenParameterSpec(curve.jdkName))
         return gen.generateKeyPair()
     }
 

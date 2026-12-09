@@ -57,7 +57,7 @@ class SignatureVectorsParityTest {
         assertTrue(verified.isEmpty(), "keys that are not signing keys and still verify: $verified")
     }
 
-    /** `serverVerifies` where the server's answer differs: it checks SHA-256 only. */
+    /** `serverVerifies` where the server's answer differs: its default check is SHA-256. */
     @Test
     fun `signatures verify and fail as the shared vectors say`() {
         val byId = keys.associate { it.text("id") to it.text("spki") }
@@ -69,5 +69,32 @@ class SignatureVectorsParityTest {
             if (actual == expected) null else "${v.text("name")}: expected verifies=$expected, got $actual"
         }
         assertTrue(mismatches.isEmpty(), "differs from signature-vectors.json:\n" + mismatches.joinToString("\n"))
+    }
+
+    /**
+     * A signer whose digest setting is `curve` signs with the digest of its
+     * key's curve, and the server checks its output with that one: exactly the
+     * signatures the vectors mark as "the libraries verify it, the server's
+     * SHA-256 check does not" — and none made with SHA-256 on those curves.
+     */
+    @Test
+    fun `with a curve's own digest the server verifies what the libraries verify with it`() {
+        val byId = keys.associateBy { it.text("id") }
+        val cases = vectors["signatures"]!!.jsonArray.map { it.jsonObject }
+        val ownDigest = cases.filter { it["serverVerifies"]?.jsonPrimitive?.boolean == false && it["verifies"]!!.jsonPrimitive.boolean }
+        assertTrue(ownDigest.size >= 4, "SHA-384 and SHA-512 signatures in the vectors")
+        fun check(v: JsonObject): Boolean {
+            val spki = byId.getValue(v.text("key")).text("spki")
+            val digest = com.example.pinvault.server.service.signing.SignatureDigest.ofCurve(SigningKeys.keyClassOf(spki))
+            return SigningKeys.verify(SigningKeys.decodePublicKey(spki), message, Base64.getDecoder().decode(v.text("signature")), digest)
+        }
+        assertTrue(ownDigest.all(::check), "not verified with the curve's own digest: " + ownDigest.filterNot(::check).map { it.text("name") })
+
+        val sha256OnBiggerCurves = cases.filter { v ->
+            v["serverVerifies"] == null && v["verifies"]!!.jsonPrimitive.boolean &&
+                SigningKeys.keyClassOf(byId.getValue(v.text("key")).text("spki")).label != "ec-p256"
+        }
+        assertTrue(sha256OnBiggerCurves.isNotEmpty())
+        assertTrue(sha256OnBiggerCurves.none(::check), "a SHA-256 signature must not pass as one made with the curve's own digest")
     }
 }

@@ -292,7 +292,14 @@ private fun startServer() {
             maxBodyBytes = { operation -> if (operation == "vault_upload") vaultMaxFileBytes else adminUploadMaxBytes }
         }
     }
-    val certService = CertificateService(certsDir)
+    // The kind of key this start would GENERATE (CLIENT_CA_CURVE, SERVER_CA_CURVE, SERVER_CERT_KEY): read
+    // at every start, so a value that is none of the choices stops it today, not the day a key is made.
+    val serverKeyOptions = try {
+        com.example.pinvault.server.service.ServerKeyOptions.fromEnv()
+    } catch (e: IllegalArgumentException) {
+        error(e.message ?: "a key option does not read")
+    }
+    val certService = CertificateService(certsDir, keyOptions = serverKeyOptions)
     val mockServerManager = MockServerManager()
     // Besides the pinned hosts' certificates (the hosts table), the monitor
     // watches whatever is added here once the stores exist: the Config API's
@@ -453,16 +460,31 @@ private fun startServer() {
     run {
         val fresh = !certService.clientCaFile().exists()
         val ca = certService.ensureClientCa()
-        println("${if (fresh) "Generated" else "Loaded"} client CA — SPKI ${certService.spkiSha256(ca.publicKey)}, valid until ${ca.notAfter.toInstant()}")
+        val kind = com.example.pinvault.server.service.CertificateService.keyKind(ca.publicKey)
+        println("${if (fresh) "Generated" else "Loaded"} client CA ($kind) — SPKI ${certService.spkiSha256(ca.publicKey)}, valid until ${ca.notAfter.toInstant()}")
+        // CLIENT_CA_CURVE is read when a CA is made; say so when the one in use is of another kind.
+        if (kind != "EC ${serverKeyOptions.clientCaCurve.setting}") {
+            println("  CLIENT_CA_CURVE=${serverKeyOptions.clientCaCurve.setting} applies to a client CA made from now on; this one stays $kind " +
+                "(SECURE_OPERATIONS: \"Rotating the client CA\").")
+        }
     }
     // The server CA behind the recovery listener; apps pin these two keys for <host>:RECOVERY_PORT.
     val serverCa = if (recoveryPort > 0) certService.ensureServerCa().also {
-        println("Server CA (recovery door) pins: ${it.pins.joinToString()} — valid until ${it.certificate.notAfter.toInstant()}")
+        val kind = com.example.pinvault.server.service.CertificateService.keyKind(it.certificate.publicKey)
+        println("Server CA (recovery door, $kind) pins: ${it.pins.joinToString()} — valid until ${it.certificate.notAfter.toInstant()}")
+        if (kind != "EC ${serverKeyOptions.serverCaCurve.setting}") {
+            println("  SERVER_CA_CURVE=${serverKeyOptions.serverCaCurve.setting} applies to a server CA made from now on; this one stays $kind.")
+        }
     } else null
     val serverCertResult = if (!serverKeystorePath.exists()) {
         println("Generating demo server TLS certificate...")
         certService.generateCertificate(serverCertId, "localhost")
     } else null
+    println("Config API certificate key: ${certService.primaryKeyKind(serverCertId) ?: "?"}, stored backup key: ${certService.backupKeyKind(serverCertId) ?: "none"}" +
+        (if (serverKeyOptions.serverCertKey.setting != "rsa-2048") " (SERVER_CERT_KEY=${serverKeyOptions.serverCertKey.setting} for keys made from now on)" else ""))
+    // The CAs this start makes are made: one that goes missing while the server runs is an
+    // error from here on, never a reason to make another (an enrollment request used to).
+    certService.sealCas()
     // From now on a start that finds one of these missing refuses to run.
     keyGuard.record(signingKeyItems + certificateItems)
 
@@ -808,6 +830,9 @@ private fun startServer() {
             (if (userAuth) devicePublicKeyStore.userAuthKeys() else devicePublicKeyStore).get(deviceId, scope)?.publicKeyPem
         },
         settingsTransfer = settingsTransfer,
+        // A key-set card says what each generation of apps would make of the set.
+        keySetVerdicts = signingKeySetService::verdicts,
+        regenerateCurve = { signingService.regenerateCurve },
         // Which running API a start on a port would stop.
         portHolder = { port -> configApiManager.getAll().firstOrNull { it.port == port }?.id },
         // The upload handler's own refusal, made when the upload is requested.
@@ -1369,7 +1394,8 @@ private fun startServer() {
                     bootstrapPins = serverTlsPins.pins,
                     signingKeys = signingService.signers.map { it.publicKeyBase64 },
                     requiredSignatures = signingKeySetService.status().requiredSignatures,
-                    recoveryKeys = com.example.pinvault.server.service.ServerEnv.get("RECOVERY_PUBLIC_KEYS")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+                    // What a build made today should carry: the newest recovery generation's keys.
+                    recoveryKeys = signingKeySetService.newestRecoveryKeys,
                     clientCaPin = runCatching { certService.spkiSha256(certService.ensureClientCa().publicKey) }.getOrNull(),
                     recoveryPort = recoveryPort.takeIf { recoveryListener != null },
                     recoveryPins = serverCa?.pins.orEmpty(),
@@ -1416,17 +1442,18 @@ private fun startServer() {
                     configApiCert = serverCert?.let {
                         com.example.pinvault.server.service.SetupCertificateFacts.ServerCertificate(
                             it.subject, it.issuer, it.subjectAltNames, it.validUntil, serverTlsPins.pins,
-                            runCatching { certService.backupPin(serverCertId) }.getOrNull() != null
+                            runCatching { certService.backupPin(serverCertId) }.getOrNull() != null,
+                            keyKind = certService.primaryKeyKind(serverCertId), backupKeyKind = certService.backupKeyKind(serverCertId)
                         )
                     },
                     listeners = listeners,
                     publicHost = com.example.pinvault.server.route.parsePublicHost(com.example.pinvault.server.service.ServerEnv.get("SETUP_PUBLIC_HOST")),
-                    clientCa = clientCa?.let { com.example.pinvault.server.service.SetupCertificateFacts.Authority(it.subjectX500Principal.name, it.notAfter.toInstant().toString(), certService.spkiSha256(it.publicKey)) },
+                    clientCa = clientCa?.let { com.example.pinvault.server.service.SetupCertificateFacts.Authority(it.subjectX500Principal.name, it.notAfter.toInstant().toString(), certService.spkiSha256(it.publicKey), CertificateService.keyKind(it.publicKey)) },
                     clientCertTtlDays = clientCertTtlDays,
                     enrollmentMode = enrollmentMode,
                     activeIdentities = clientIdentityStore.getAll().count { !it.revoked },
                     p12Enrollment = serverMadeKeys,
-                    serverCa = serverCa?.let { com.example.pinvault.server.service.SetupCertificateFacts.Authority(it.certificate.subjectX500Principal.name, it.certificate.notAfter.toInstant().toString(), it.pins.first()) },
+                    serverCa = serverCa?.let { com.example.pinvault.server.service.SetupCertificateFacts.Authority(it.certificate.subjectX500Principal.name, it.certificate.notAfter.toInstant().toString(), it.pins.first(), CertificateService.keyKind(it.certificate.publicKey)) },
                     recoveryPort = recoveryPort.takeIf { recoveryListener != null },
                     recoveryRunning = recoveryListener?.isRunning == true,
                     hosts = hosts,
@@ -1677,7 +1704,7 @@ private fun startServer() {
         }
         println("=".repeat(60))
         println("ECDSA Public Key: ${signingService.publicKeyBase64}")
-        signingService.signers.forEach { println("  signer ${it.name}: ${it.description} — keyId ${it.keyId}") }
+        signingService.signers.forEach { println("  signer ${it.name}: ${it.description} — keyId ${it.keyId} (${it.keyClass.label}, ${it.digest.setting})") }
         if (serverCertResult != null) {
             println("Server TLS Pins: ${serverCertResult.sha256Pins}")
         }

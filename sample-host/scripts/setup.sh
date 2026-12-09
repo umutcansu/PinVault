@@ -405,11 +405,13 @@ chmod 711 data data/certs 2>/dev/null || true
 
 # ── Üretim profili ──────────────────────────────────────────────────────────
 
-# Base64 X.509 public key gerçekten bir EC P-256 anahtarı mı?
+# Base64 X.509 public key gerçekten adlandırılmış eğrili bir EC anahtarı mı
+# (P-256, P-384 ya da P-521)? Sunucunun ve kütüphanelerin okuduğu türler bunlar;
+# asıl denetimi sunucu açılırken yapar (sıkıştırılmış nokta, eğri dışı nokta).
 valid_public_key() {
     local text
     text="$(printf '%s' "$1" | openssl base64 -d -A 2>/dev/null | openssl pkey -pubin -inform DER -noout -text 2>/dev/null)" || return 1
-    printf '%s' "${text}" | grep -qiE 'prime256v1|P-256'
+    printf '%s' "${text}" | grep -qE '^ASN1 OID: *(prime256v1|secp384r1|secp521r1)$'
 }
 
 # Virgülle ayrılmış public key listesi: boşlukları atar, her birini doğrular,
@@ -421,7 +423,7 @@ normalize_public_keys() { # $1 = liste, $2 = ne olduğu (hata mesajı için)
     for item in "${items[@]:-}"; do
         item="$(printf '%s' "${item}" | tr -d ' \t\r\n')"
         [ -z "${item}" ] && continue
-        valid_public_key "${item}" || die "$2 geçerli bir EC P-256 public key değil (Base64 X.509 bekleniyor): ${item:0:24}…"
+        valid_public_key "${item}" || die "$2 geçerli bir EC public key değil (P-256, P-384 ya da P-521; Base64 X.509 bekleniyor): ${item:0:24}…"
         case ",${out}," in *",${item},"*) continue ;; esac
         out="${out:+${out},}${item}"
     done

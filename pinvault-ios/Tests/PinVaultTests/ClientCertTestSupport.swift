@@ -5,26 +5,32 @@ import XCTest
 
 // Shared by the enrollment, renewal and identity tests (L3).
 
-/// A P-256 key pair held in memory (the BouncyCastle key pairs of the Kotlin tests).
+/// An EC key pair held in memory (the BouncyCastle key pairs of the Kotlin tests): P-256, or P-384 with `bits: 384`.
 struct TestKeyPair: @unchecked Sendable {
     let privateKey: SecKey
     let publicKey: SecKey
+    let bits: Int
 
-    init() {
+    init(bits: Int = 256) {
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits: 256,
+            kSecAttrKeySizeInBits: bits,
             kSecAttrIsPermanent: false,
         ]
         privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, nil)!
         publicKey = SecKeyCopyPublicKey(privateKey)!
+        self.bits = bits
     }
 
     var spki: Data { try! SPKI.der(for: publicKey) }
     var pin: String { SPKI.pin(spki) }
 
+    /// The digest that goes with the curve, as the server signs with a CA key: SHA-256 for P-256, SHA-384 for P-384.
+    var signatureOID: String { bits == 384 ? "1.2.840.10045.4.3.3" : X509OID.ecdsaWithSHA256 }
+
     func sign(_ data: Data) -> Data {
-        SecKeyCreateSignature(privateKey, .ecdsaSignatureMessageX962SHA256, data as CFData, nil)! as Data
+        let algorithm: SecKeyAlgorithm = bits == 384 ? .ecdsaSignatureMessageX962SHA384 : .ecdsaSignatureMessageX962SHA256
+        return SecKeyCreateSignature(privateKey, algorithm, data as CFData, nil)! as Data
     }
 }
 
@@ -36,9 +42,9 @@ struct ClientCertTestCA: @unchecked Sendable {
 
     static let day: TimeInterval = 86_400
 
-    /// A self-signed CA `CN=<cn>`, valid from a day ago for ten years.
-    init(cn: String = "PinVault Client CA", now: Date = Date()) {
-        keys = TestKeyPair()
+    /// A self-signed CA `CN=<cn>`, valid from a day ago for ten years; on P-384 (signing with SHA-384) with `bits: 384`.
+    init(cn: String = "PinVault Client CA", now: Date = Date(), bits: Int = 256) {
+        keys = TestKeyPair(bits: bits)
         name = Self.name(cn)
         certificate = Self.make(
             issuer: name, subject: name, spki: keys.spki,
@@ -81,12 +87,12 @@ struct ClientCertTestCA: @unchecked Sendable {
         DER.sequence([DER.set([DER.sequence([try! DER.objectIdentifier(X509OID.commonName), DER.utf8String(cn)])])])
     }
 
-    /// A v3 certificate, ecdsa-with-SHA256.
+    /// A v3 certificate, signed with the digest of the signer's curve (ecdsa-with-SHA256, or SHA384 for a P-384 signer).
     static func make(
         issuer: Data, subject: Data, spki: Data, notBefore: Date, notAfter: Date, ca: Bool, signer: TestKeyPair,
         extensions: [Data] = []
     ) -> X509Certificate {
-        let algorithm = DER.sequence([try! DER.objectIdentifier(X509OID.ecdsaWithSHA256)])
+        let algorithm = DER.sequence([try! DER.objectIdentifier(signer.signatureOID)])
         var serial = Data(count: 8)
         _ = serial.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 8, $0.baseAddress!) }
         serial[0] &= 0x7F

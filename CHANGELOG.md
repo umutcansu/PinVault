@@ -1,7 +1,68 @@
 # Changelog
 
-## Unreleased — one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
+## Unreleased — P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
+- **Server: the keys it makes for itself can be P-384 or RSA 3072, and a CA
+  is never made while the server runs.** Nothing changes for a server that
+  sets none of this. `CLIENT_CA_CURVE` and `SERVER_CA_CURVE` (`P-256`,
+  `P-384`) are read when the server starts without that CA (the server CA
+  pair: without either file; one made next to an existing one takes its
+  curve); `SERVER_CERT_KEY` (`rsa-2048`, `rsa-3072`) when a TLS key is made
+  — the first start, "generate with a new key", the new stored backup of a
+  rotation. No keystore that exists is changed because of them, and a value
+  that is none of the choices stops every start. A certificate is signed with
+  the digest that goes with the signing key (`CertificateService.
+  signatureAlgorithm`: P-384 and RSA 3072+ with SHA-384); with the default
+  keys nothing differs, and a self-signed certificate over an **uploaded** RSA
+  3072+ or P-384 key is signed with SHA-384 from its next renewal on. A TLS
+  certificate's key is never EC and the recovery door's leaf stays P-256
+  under a P-384 CA: Android 7.0 offers only P-256 in a TLS handshake.
+  **CAs are made at start only:** a client or server CA file that went missing
+  under a running server used to be made again by the next enrollment request
+  (a new CA no certificate chains to and no app pins); it is an error now,
+  and a CA file that holds no CA is left alone instead of being written
+  over. The client truststore follows the CA in `client-ca.jks`, so a CA
+  prepared ahead and put in place by hand is the one the listeners trust.
+  `GET /api/v1/setup/certificates` gives each key's kind (`keyKind`, the
+  stored backup's separately), certificate plans and their approval cards
+  carry `keyKind` / `backupKeyKind`, the start-up output names the kinds,
+  `offline-keygen.sh tls` takes `--key rsa-3072`. Runbooks: SECURE_OPERATIONS
+  "The server's own keys on P-384 or RSA 3072" and a rewritten "Rotating the
+  client CA" (the old steps no longer worked: the start refuses a missing CA,
+  and apps with `clientCaPins` need the new pin first).
+- **Server: P-384 signing keys as an option, and a way out of P-256 that is
+  checked step by step.** Nothing changes for a server that sets none of
+  this. **Keys:** `SIGNING_KEY_CURVE` / `PKCS11_KEY_CURVE` (`P-256`, `P-384`)
+  choose the curve of a key generated here — a missing key file or HSM
+  label, and "regenerate"; a key that exists is never replaced because of
+  it, and a named signer reads its own variable (`local:next` →
+  `SIGNING_KEY_CURVE_NEXT`). `signing-keys.sh gen`, `offline-keygen.sh keys`
+  and `generate-signing-key.sh` take `--curve P-384`; `setup.sh` accepts
+  P-384 and P-521 public keys. **Digest:** `SIGNING_KEY_DIGEST` /
+  `PKCS11_DIGEST` / `SIGNER_DIGEST` are `sha256` (the default, verified by
+  every released library on every curve) or `curve`, the digest of the key's
+  curve, for a key whose holder signs with nothing else (AWS and Google KMS
+  bind a P-384 key to SHA-384); `SIGNER_INPUT=digest` then sends that digest.
+  Apps on a library up to 2.16.0 refuse such signatures. **External
+  signers:** the output is read by the key's curve (strict DER, or r||s of
+  exactly 64 / 96 / 132 bytes) and written again as minimal DER; one r||s
+  signature in 256 begins with the byte that also starts DER, and used to
+  fail the signing. A `command` or `pkcs11` signer is asked for one signature
+  at start: an answer that does not verify with its key and digest stops the
+  start, an unreachable signer only logs a warning. **App generations:**
+  `RECOVERY_GENERATIONS` names the app releases in the field that carry other
+  recovery keys or another compiled-in number of signatures than
+  `RECOVERY_PUBLIC_KEYS` describes. A signing-key set is taken only when
+  every generation would take it (its recovery keys signed it, and the
+  larger of the app's and the set's number of signatures can be met by the
+  listed keys and by the active signers); the published set is judged again
+  at every start and in `GET /api/v1/signing/status` (`keySet.generations`,
+  `satisfiedByCurrentSet`), and the dashboard shows it. `signing-keys.sh sign`
+  adds a recovery signature to an existing set file, for keys held by
+  different people. The approval cards name each key's kind, what every
+  generation would make of the set, and the curve a regenerated key would be
+  on; the status lists each signer's `keyClass` and `digest`. Runbook:
+  SECURE_OPERATIONS "Leaving P-256: signing and recovery keys on P-384".
 - **One rule for what a signing key is, on the server and in both
   libraries.** Until now each platform asked its own provider what a public
   key is, and they disagreed (a compressed point, a curve written as explicit

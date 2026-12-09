@@ -166,8 +166,25 @@ class CertificateService(
     /** Where [fetchFromUrl] may connect (`FETCH_ALLOW_PRIVATE_TARGETS`). */
     private val egress: EgressFilter = EgressFilter.fromEnv(),
     /** Trust anchors for [FetchResult.publiclyTrusted]; null = the JVM's default trust store (tests pass their own). */
-    private val publicTrustAnchors: KeyStore? = null
+    private val publicTrustAnchors: KeyStore? = null,
+    /** The kind of key this server GENERATES for itself; never applied to a key that exists. */
+    private val keyOptions: ServerKeyOptions = ServerKeyOptions.fromEnv()
 ) {
+
+    /**
+     * After [sealCas] a missing CA is an error, not a reason to make one. The
+     * start-up block makes the CAs (under [KeyMaterialGuard]) and seals; a CA
+     * file lost while the server runs used to be remade by the next
+     * enrollment request — a new CA no device's certificate chains to and no
+     * app pins, made without anyone asking for it.
+     */
+    @Volatile
+    private var casSealed = false
+
+    /** No CA is generated after this ([casSealed]). Main calls it once the start-up block made what it makes. */
+    fun sealCas() {
+        casSealed = true
+    }
 
     init {
         certsDir.mkdirs()
@@ -197,7 +214,7 @@ class CertificateService(
         val primary = newRsaKeyPair()
         val (keystore, cert) = serverKeystoreBytes(hostname, primary)
         val backup = newRsaKeyPair()
-        return certPlan("generated", hostname, cert, sha256Base64(backup.public.encoded), keystore, backupKeystoreBytes(hostname, backup))
+        return certPlan("generated", hostname, cert, sha256Base64(backup.public.encoded), keystore, backupKeystoreBytes(hostname, backup), newBackup = backup.public)
     }
 
     /**
@@ -205,6 +222,18 @@ class CertificateService(
      * the certificate was uploaded or fetched, or generated before backup
      * keys were kept.
      */
+    /** The kind of the key that serves [id] (`RSA 2048`, `RSA 3072`, …; [keyKind]), or null without a keystore. */
+    fun primaryKeyKind(id: String): String? = runCatching {
+        val file = File(certsDir, "$id.jks")
+        if (!file.exists()) return null
+        val ks = ServerKeyStores.load(file, KEYSTORE_PASSWORD.toCharArray())
+        val alias = ks.aliases().asSequence().first { ks.isKeyEntry(it) }
+        keyKind(ks.getCertificate(alias).publicKey)
+    }.getOrNull()
+
+    /** The kind of [id]'s stored backup key, or null when none is stored. A rotation can leave it another kind than the primary. */
+    fun backupKeyKind(id: String): String? = runCatching { storedBackup(id)?.first?.publicKey?.let(::keyKind) }.getOrNull()
+
     fun backupPin(id: String): String? {
         val file = backupKeyFile(id)
         if (!file.exists()) return null
@@ -233,7 +262,7 @@ class CertificateService(
         )
         val (keystore, cert) = serverKeystoreBytes(hostname, promoted)
         val nextBackup = newRsaKeyPair()
-        return certPlan("rotated", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup))
+        return certPlan("rotated", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup), newBackup = nextBackup.public)
     }
 
     /** The certificate `<id>.jks` serves (its first key entry's leaf), or null when there is no such keystore. */
@@ -294,8 +323,9 @@ class CertificateService(
         )
         builder.addExtension(Extension.subjectAlternativeName, false,
             if (previous != null) renewedSanNames(previous, hostname) else buildSanNames(hostname))
-        val algorithm = if (keyPair.private.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
-        val cert = JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder(algorithm).build(keyPair.private)))
+        val cert = JcaX509CertificateConverter().getCertificate(
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private))
+        )
         val keyStore = ServerKeyStores.empty()
         keyStore.setKeyEntry("server", keyPair.private, KEYSTORE_PASSWORD.toCharArray(), arrayOf(cert))
         return java.io.ByteArrayOutputStream().also { keyStore.store(it, KEYSTORE_PASSWORD.toCharArray()) }.toByteArray() to cert
@@ -327,7 +357,7 @@ class CertificateService(
         // The pin is checked against the public key; the private key must be ITS
         // half, or the certificate would name a key nobody can serve.
         val probe = "pinvault-offline-key-check".toByteArray()
-        val algorithm = if (key.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA"
+        val algorithm = signatureAlgorithm(key)
         val signature = java.security.Signature.getInstance(algorithm).apply { initSign(key); update(probe) }.sign()
         val matches = runCatching {
             java.security.Signature.getInstance(algorithm).apply { initVerify(publicKey); update(probe) }.verify(signature)
@@ -336,7 +366,7 @@ class CertificateService(
         val offlinePin = sha256Base64(publicKey.encoded)
         val (keystore, cert) = reissuedKeystore(KeyPair(publicKey, key), servedCertificate(id), hostname)
         val nextBackup = newRsaKeyPair()
-        return certPlan("offline_promoted", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup)) to offlinePin
+        return certPlan("offline_promoted", hostname, cert, sha256Base64(nextBackup.public.encoded), keystore, backupKeystoreBytes(hostname, nextBackup), newBackup = nextBackup.public) to offlinePin
     }
 
     /** [current]'s subject alternative names followed by the ones [buildSanNames] gives [hostname] now, without repeats. */
@@ -368,8 +398,12 @@ class CertificateService(
 
     private fun certPlan(
         source: String, hostname: String, cert: X509Certificate, backupPin: String,
-        keystore: ByteArray?, backupKeystore: ByteArray?, fetchedFrom: String? = null
+        keystore: ByteArray?, backupKeystore: ByteArray?, fetchedFrom: String? = null,
+        /** The new stored backup key this plan makes, when it makes one. */
+        newBackup: java.security.PublicKey? = null
     ) = CertPlan(
+        keyKind = keyKind(cert.publicKey),
+        backupKeyKind = newBackup?.let(::keyKind),
         source = source,
         hostname = hostname,
         pins = listOf(extractHash(cert), backupPin),
@@ -383,8 +417,9 @@ class CertificateService(
         backupKeystore = backupKeystore?.let { Base64.getEncoder().encodeToString(it) }
     )
 
+    /** A new key for one of this server's own TLS certificates: RSA of the size `SERVER_CERT_KEY` names (2048 unless set). */
     private fun newRsaKeyPair(): KeyPair =
-        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        KeyPairGenerator.getInstance("RSA").apply { initialize(keyOptions.serverCertKey.bits) }.generateKeyPair()
 
     private fun backupKeyFile(id: String) = File(certsDir, "$id.backup.jks")
 
@@ -405,7 +440,7 @@ class CertificateService(
             Extension.subjectAlternativeName, false, buildSanNames(hostname)
         )
 
-        val signer = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
+        val signer = JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private)
         return JcaX509CertificateConverter().getCertificate(certBuilder.build(signer))
     }
 
@@ -483,7 +518,7 @@ class CertificateService(
         val kept = keepBackupOf?.let { storedBackup(it) }?.takeIf { (backupCert, _) -> !backupCert.publicKey.encoded.contentEquals(cert.publicKey.encoded) }
         if (kept != null) return certPlan("uploaded", hostname, cert, extractHash(kept.first), keystore, kept.second)
         val backupKeyPair = newRsaKeyPair()
-        return certPlan("uploaded", hostname, cert, sha256Base64(backupKeyPair.public.encoded), keystore, backupKeystoreBytes(hostname, backupKeyPair))
+        return certPlan("uploaded", hostname, cert, sha256Base64(backupKeyPair.public.encoded), keystore, backupKeystoreBytes(hostname, backupKeyPair), newBackup = backupKeyPair.public)
     }
 
     /** The backup key stored for [id] (its placeholder certificate and the keystore file as it is), or null. */
@@ -938,7 +973,7 @@ class CertificateService(
         builder.addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(keyPair.public))
         builder.addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(caCert))
         val cert = JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caKey))
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(caKey)).build(caKey))
         )
 
         // PKCS12 keystore — Android uyumlu format (legacy algorithm for Android 11 compat).
@@ -1110,17 +1145,37 @@ class CertificateService(
 
     /**
      * The client CA that signs every CSR-enrolled device certificate. Created
-     * on first use (EC P-256, ten years) in `client-ca.jks` under
-     * [KEYSTORE_PASSWORD], and its certificate is kept in the client
-     * truststore under [CLIENT_CA_ALIAS] so the mTLS listeners accept what
-     * it signs. Idempotent — safe to call at every start.
+     * at the first start (EC, ten years; P-256 unless `CLIENT_CA_CURVE` says
+     * P-384) in `client-ca.jks` under [KEYSTORE_PASSWORD], and its
+     * certificate is kept in the client truststore under [CLIENT_CA_ALIAS] so
+     * the mTLS listeners accept what it signs. Idempotent — safe to call at
+     * every start. The curve setting is read only here, when there is no CA:
+     * a CA that exists is never replaced because of it.
+     *
+     * @throws IllegalStateException when the CA is missing after [sealCas],
+     *         or the file is there and holds no CA (it is not overwritten).
      */
     fun ensureClientCa(): X509Certificate {
         loadClientCa()?.let { (_, cert) ->
-            if (getTrustStore()?.getCertificate(CLIENT_CA_ALIAS) == null) addToTrustStore(CLIENT_CA_ALIAS, cert)
+            // The truststore entry is the CA in the file, always: a CA file put in place by hand
+            // (a prepared new CA, see "Rotating the client CA") used to leave the listeners
+            // trusting the old one, so nothing the new CA signed could connect.
+            val trusted = getTrustStore()?.getCertificate(CLIENT_CA_ALIAS)
+            if (trusted == null || !trusted.encoded.contentEquals(cert.encoded)) {
+                if (trusted != null) {
+                    println("Client CA: the truststore held another CA under '$CLIENT_CA_ALIAS'; it now trusts the one in ${clientCaFile.name} " +
+                        "(SPKI ${spkiSha256(cert.publicKey)}). Certificates the previous CA issued are no longer accepted.")
+                }
+                addToTrustStore(CLIENT_CA_ALIAS, cert)
+            }
             return cert
         }
-        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        check(!casSealed) {
+            "The client CA (${clientCaFile.name}) is missing. It is made when the server starts, never while it runs: " +
+                "restore the file, or restart with ALLOW_KEY_REGENERATION=client-ca to make a new one on purpose."
+        }
+        val keyPair = KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec(keyOptions.clientCaCurve.jdkName)) }.generateKeyPair()
         val name = X500Name("CN=PinVault Client CA, O=PinVault, C=TR")
         val now = System.currentTimeMillis()
         val builder = JcaX509v3CertificateBuilder(
@@ -1132,7 +1187,7 @@ class CertificateService(
             org.bouncycastle.asn1.x509.KeyUsage(org.bouncycastle.asn1.x509.KeyUsage.keyCertSign or org.bouncycastle.asn1.x509.KeyUsage.cRLSign))
         builder.addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(keyPair.public))
         val cert = JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private))
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private))
         )
 
         val ks = ServerKeyStores.empty()
@@ -1144,13 +1199,7 @@ class CertificateService(
 
     fun clientCaCertificate(): X509Certificate = loadClientCa()?.second ?: ensureClientCa()
 
-    private fun loadClientCa(): Pair<PrivateKey, X509Certificate>? {
-        if (!clientCaFile.exists()) return null
-        val ks = ServerKeyStores.load(clientCaFile, KEYSTORE_PASSWORD.toCharArray())
-        val key = ks.getKey(CLIENT_CA_ALIAS, KEYSTORE_PASSWORD.toCharArray()) as? PrivateKey ?: return null
-        val cert = ks.getCertificate(CLIENT_CA_ALIAS) as? X509Certificate ?: return null
-        return key to cert
-    }
+    private fun loadClientCa(): Pair<PrivateKey, X509Certificate>? = loadCa(clientCaFile, CLIENT_CA_ALIAS)
 
     /** A device's CSR after its proof of possession was checked. Only the key is taken from it. */
     class ParsedCsr(val publicKey: java.security.PublicKey, val spkiSha256: String)
@@ -1343,7 +1392,7 @@ class CertificateService(
         builder.addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(caCert))
 
         val leaf = JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caKey))
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(caKey)).build(caKey))
         )
         return IssuedClientCert(
             leaf = leaf,
@@ -1405,15 +1454,33 @@ class CertificateService(
      * Two keys, like every pinned identity here: the active CA
      * (`server-ca.jks`) and a backup (`server-ca.backup.jks`) whose pin apps
      * also carry, to switch to if the active CA key is lost. Both under
-     * [KEYSTORE_PASSWORD]. EC P-256, ten years. Idempotent.
+     * [KEYSTORE_PASSWORD]. EC, ten years. Idempotent.
+     *
+     * The curve is P-256 unless `SERVER_CA_CURVE` says P-384, and the setting
+     * is read only when NEITHER file exists: one made next to an existing one
+     * takes that one's curve, so an installation never ends up with two CAs
+     * of different kinds because a setting changed in between.
      *
      * @return the active CA certificate and both pins (active, backup).
+     * @throws IllegalStateException when a CA is missing after [sealCas], or
+     *         a file is there and holds no CA (it is not overwritten).
      */
     fun ensureServerCa(): ServerCa {
-        val active = loadCa(serverCaFile, SERVER_CA_ALIAS) ?: writeCa(serverCaFile, SERVER_CA_ALIAS, "PinVault Server CA")
-        val backup = loadCa(serverCaBackupFile, SERVER_CA_ALIAS) ?: writeCa(serverCaBackupFile, SERVER_CA_ALIAS, "PinVault Server CA (backup)")
+        val existingActive = loadCa(serverCaFile, SERVER_CA_ALIAS)
+        val existingBackup = loadCa(serverCaBackupFile, SERVER_CA_ALIAS)
+        val curve = (existingActive ?: existingBackup)?.second?.publicKey?.let(::curveOf) ?: keyOptions.serverCaCurve
+        val active = existingActive ?: writeCa(serverCaFile, SERVER_CA_ALIAS, "PinVault Server CA", curve)
+        val backup = existingBackup ?: writeCa(serverCaBackupFile, SERVER_CA_ALIAS, "PinVault Server CA (backup)", curve)
         return ServerCa(active.second, listOf(spkiSha256(active.second.publicKey), spkiSha256(backup.second.publicKey)))
     }
+
+    /** The generation curve a CA key is on; a key on any other curve (never made here) counts as P-256. */
+    private fun curveOf(key: java.security.PublicKey): com.example.pinvault.server.service.signing.SigningCurve =
+        if ((key as? java.security.interfaces.ECKey)?.params?.order?.bitLength() == 384) {
+            com.example.pinvault.server.service.signing.SigningCurve.P384
+        } else {
+            com.example.pinvault.server.service.signing.SigningCurve.P256
+        }
 
     data class ServerCa(val certificate: X509Certificate, val pins: List<String>)
 
@@ -1448,6 +1515,9 @@ class CertificateService(
             if (fresh) return RecoveryCertificate(recoveryKeystoreFile, leaf!!, caCert, regenerated = false)
         }
 
+        // The leaf's key is P-256 whatever curve the CA is on: Android 7.0 offers only P-256 in a
+        // TLS handshake, and a P-384 leaf would lock those phones out of the door. The
+        // signature over the leaf follows the CA's key (signatureAlgorithm).
         val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val now = System.currentTimeMillis()
         val builder = JcaX509v3CertificateBuilder(
@@ -1462,7 +1532,7 @@ class CertificateService(
             org.bouncycastle.asn1.x509.ExtendedKeyUsage(org.bouncycastle.asn1.x509.KeyPurposeId.id_kp_serverAuth))
         builder.addExtension(Extension.authorityKeyIdentifier, false, ext.createAuthorityKeyIdentifier(caCert))
         val leaf = JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(caKey))
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(caKey)).build(caKey))
         )
         val ks = ServerKeyStores.empty()
         ks.setKeyEntry("server", keyPair.private, KEYSTORE_PASSWORD.toCharArray(), arrayOf(leaf, caCert))
@@ -1470,16 +1540,31 @@ class CertificateService(
         return RecoveryCertificate(recoveryKeystoreFile, leaf, caCert, regenerated = true)
     }
 
+    /**
+     * The CA in [file], or null when there is no such file. A file that is
+     * there and holds no CA under [alias] is an error: it used to read as
+     * "no CA", and the next step wrote a new CA over it.
+     */
     private fun loadCa(file: File, alias: String): Pair<PrivateKey, X509Certificate>? {
         if (!file.exists()) return null
         val ks = ServerKeyStores.load(file, KEYSTORE_PASSWORD.toCharArray())
-        val key = ks.getKey(alias, KEYSTORE_PASSWORD.toCharArray()) as? PrivateKey ?: return null
-        val cert = ks.getCertificate(alias) as? X509Certificate ?: return null
+        val key = ks.getKey(alias, KEYSTORE_PASSWORD.toCharArray()) as? PrivateKey
+        val cert = ks.getCertificate(alias) as? X509Certificate
+        check(key != null && cert != null) {
+            "${file.name} holds no CA under the alias '$alias'. It is left as it is: restore the right file, or move this one away " +
+                "and restart (ALLOW_KEY_REGENERATION if the server made a CA before)."
+        }
         return key to cert
     }
 
-    private fun writeCa(file: File, alias: String, commonName: String): Pair<PrivateKey, X509Certificate> {
-        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    private fun writeCa(
+        file: File, alias: String, commonName: String, curve: com.example.pinvault.server.service.signing.SigningCurve
+    ): Pair<PrivateKey, X509Certificate> {
+        check(!casSealed) {
+            "The server CA (${file.name}) is missing. It is made when the server starts, never while it runs: restore the file, " +
+                "or restart with ALLOW_KEY_REGENERATION to make a new one on purpose."
+        }
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec(curve.jdkName)) }.generateKeyPair()
         val name = X500Name("CN=$commonName, O=PinVault, C=TR")
         val now = System.currentTimeMillis()
         val builder = JcaX509v3CertificateBuilder(
@@ -1491,7 +1576,7 @@ class CertificateService(
             org.bouncycastle.asn1.x509.KeyUsage(org.bouncycastle.asn1.x509.KeyUsage.keyCertSign or org.bouncycastle.asn1.x509.KeyUsage.cRLSign))
         builder.addExtension(Extension.subjectKeyIdentifier, false, ext.createSubjectKeyIdentifier(keyPair.public))
         val cert = JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private))
+            builder.build(JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private))
         )
         val ks = ServerKeyStores.empty()
         ks.setKeyEntry(alias, keyPair.private, KEYSTORE_PASSWORD.toCharArray(), arrayOf(cert))
@@ -1582,6 +1667,47 @@ class CertificateService(
     }
 
     companion object {
+
+        /**
+         * The algorithm this server signs a certificate with, from the key that
+         * signs it: the digest that goes with the key's strength.
+         *
+         *  - EC P-256 → `SHA256withECDSA`, P-384 → `SHA384withECDSA`, P-521 → `SHA512withECDSA`
+         *  - RSA below 3072 bits → `SHA256withRSA`, 3072 and above → `SHA384withRSA`
+         *
+         * Every key this server generates by default (P-256 CAs, RSA 2048 TLS
+         * keys) signs as it always has. Devices check a pinned server
+         * certificate by its key, not its signature, and verify a client chain
+         * with whatever algorithm the certificate names.
+         *
+         * @throws IllegalArgumentException for a key of any other kind.
+         */
+        fun signatureAlgorithm(key: java.security.Key): String = when (key) {
+            is java.security.interfaces.ECKey -> when (key.params.order.bitLength()) {
+                256 -> "SHA256withECDSA"
+                384 -> "SHA384withECDSA"
+                521 -> "SHA512withECDSA"
+                else -> throw IllegalArgumentException(
+                    "an EC key on a ${key.params.order.bitLength()}-bit curve is not one this server signs certificates with (P-256, P-384 or P-521)"
+                )
+            }
+            is java.security.interfaces.RSAKey -> if (key.modulus.bitLength() >= 3072) "SHA384withRSA" else "SHA256withRSA"
+            else -> throw IllegalArgumentException(
+                "a key of kind ${key.algorithm} is not one this server signs certificates with (RSA, or EC on P-256, P-384 or P-521)"
+            )
+        }
+
+        /** `RSA 2048`, `EC P-384`, … for the dashboard and logs; the algorithm's name for anything else. */
+        fun keyKind(key: java.security.PublicKey): String = when (key) {
+            is java.security.interfaces.RSAKey -> "RSA ${key.modulus.bitLength()}"
+            is java.security.interfaces.ECKey -> when (val bits = key.params.order.bitLength()) {
+                256 -> if (key.params.curve.field.fieldSize == 256 && key.params.curve.a.signum() != 0) "EC P-256" else "EC 256-bit"
+                384 -> "EC P-384"
+                521 -> "EC P-521"
+                else -> "EC $bits-bit"
+            }
+            else -> key.algorithm
+        }
         /**
          * Password protecting the server's own keystores (`*.jks`), the client
          * truststore and the stored host client certificates. Sourced from the

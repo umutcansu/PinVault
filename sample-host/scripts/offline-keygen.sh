@@ -78,7 +78,21 @@ read_passphrase() {
 cmd="${1:-}"; shift || true
 case "${cmd}" in
     keys)
-        [ $# -ge 1 ] || die "Kullanım: $0 keys <ad> [<ad> …]   (ör. recovery-1 backup-1)"
+        # --curve P-256|P-384: üretilecek anahtarların eğrisi (varsayılan P-256).
+        curve="P-256"; names=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --curve) curve="${2:?--curve P-256|P-384}"; shift 2 ;;
+                *) names+=("$1"); shift ;;
+            esac
+        done
+        case "${curve}" in
+            P-256|p-256) curve="P-256"; ossl_curve="prime256v1" ;;
+            P-384|p-384) curve="P-384"; ossl_curve="secp384r1" ;;
+            *) die "Bilinmeyen eğri: ${curve} (P-256 ya da P-384)" ;;
+        esac
+        [ "${#names[@]}" -ge 1 ] || die "Kullanım: $0 keys <ad> [<ad> …] [--curve P-256|P-384]   (ör. recovery-1 backup-1)"
+        set -- "${names[@]}"
         refuse_on_server
         for name in "$@"; do
             [[ "${name}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "Ad yalnızca harf, rakam, . _ - olabilir: ${name}"
@@ -88,8 +102,8 @@ case "${cmd}" in
         mkdir -p "${KEYS_DIR}"; chmod 700 "${KEYS_DIR}"
         echo ""
         for name in "$@"; do
-            # ECDSA P-256, PKCS#8, AES-256 ile parolayla şifreli. Şifresiz ara dosya yok.
-            openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve \
+            # ECDSA (P-256 ya da P-384), PKCS#8, AES-256 ile parolayla şifreli. Şifresiz ara dosya yok.
+            openssl genpkey -algorithm EC -pkeyopt "ec_paramgen_curve:${ossl_curve}" -pkeyopt ec_param_enc:named_curve \
                 -aes-256-cbc -pass env:OFFLINE_KEY_PASSPHRASE -out "${KEYS_DIR}/${name}.pem" 2>/dev/null \
                 || die "Anahtar üretilemedi (openssl genpkey)."
             chmod 600 "${KEYS_DIR}/${name}.pem"
@@ -100,6 +114,7 @@ case "${cmd}" in
             echo "  özel anahtar : ${KEYS_DIR}/${name}.pem  (parolayla şifreli; bu makineden çıkmaz)"
             echo "  public key   : ${pub}"
             echo "  anahtar kimliği: $(key_id "${pub}")"
+            echo "  eğri         : ${curve}"
             echo ""
         done
         unset OFFLINE_KEY_PASSPHRASE
@@ -135,7 +150,23 @@ EOF
         # yedekler) girer; anahtar burada kalır. Sunucunun diski okunursa
         # (asıl anahtar ve sunucudaki yedek birlikte giderse) bu dosya ve
         # parolası panelde "Çevrimdışı yedeğe geç" ile yüklenir.
-        [ $# -ge 1 ] || die "Kullanım: $0 tls <ad> [<ad> …]   (ör. config-yedek-1 config-yedek-2)"
+        # --key rsa-2048|rsa-3072: anahtarın türü (varsayılan rsa-2048; sunucunun
+        # SERVER_CERT_KEY ayarıyla aynı seçenekler).
+        tls_bits=2048; names=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --key)
+                    case "${2:-}" in
+                        rsa-2048) tls_bits=2048 ;;
+                        rsa-3072) tls_bits=3072 ;;
+                        *) die "Bilinmeyen anahtar türü: ${2:-} (rsa-2048 ya da rsa-3072)" ;;
+                    esac
+                    shift 2 ;;
+                *) names+=("$1"); shift ;;
+            esac
+        done
+        [ "${#names[@]}" -ge 1 ] || die "Kullanım: $0 tls <ad> [<ad> …] [--key rsa-2048|rsa-3072]   (ör. config-yedek-1 config-yedek-2)"
+        set -- "${names[@]}"
         refuse_on_server
         for name in "$@"; do
             [[ "${name}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "Ad yalnızca harf, rakam, . _ - olabilir: ${name}"
@@ -146,9 +177,9 @@ EOF
         echo ""
         for name in "$@"; do
             work="$(mktemp -d)"
-            # RSA 2048 (sunucunun kendi sertifikaları gibi). Şifresiz ara dosya
+            # RSA (sunucunun kendi sertifikaları gibi; 2048 ya da 3072). Şifresiz ara dosya
             # yalnızca geçici dizinde (0700), PKCS#12 yazılınca silinir.
-            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${work}/key.pem" 2>/dev/null \
+            openssl genpkey -algorithm RSA -pkeyopt "rsa_keygen_bits:${tls_bits}" -out "${work}/key.pem" 2>/dev/null \
                 || { rm -rf "${work}"; die "Anahtar üretilemedi (openssl genpkey)."; }
             # Yer tutucu sertifika: sunucu geçişte sertifikayı kendi adlarıyla
             # yeniden üretir, bundan yalnızca anahtarı alır.
@@ -165,6 +196,7 @@ EOF
             echo "${name}"
             echo "  anahtar : ${KEYS_DIR}/${name}.p12  (parolayla şifreli; kasada durur, sunucuya yalnızca geçiş günü gelir)"
             echo "  pin     : ${pin}"
+            echo "  tür     : RSA ${tls_bits}"
             echo ""
         done
         unset OFFLINE_KEY_PASSPHRASE

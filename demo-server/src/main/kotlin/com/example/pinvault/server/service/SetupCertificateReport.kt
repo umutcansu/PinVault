@@ -32,14 +32,18 @@ data class SetupCertificateFacts(
         val subjectAltNames: List<String>,
         val notAfter: String,
         val pins: List<String>,
-        val backupKey: Boolean
+        val backupKey: Boolean,
+        /** `RSA 2048`, `RSA 3072`, …: the key that serves now. */
+        val keyKind: String? = null,
+        /** The stored backup key's kind; after a rotation under another `SERVER_CERT_KEY` it differs from [keyKind]. */
+        val backupKeyKind: String? = null
     ) {
         val selfSigned: Boolean get() = subject == issuer
     }
 
     data class Listener(val id: String, val port: Int, val mode: String, val running: Boolean)
 
-    data class Authority(val subject: String, val notAfter: String, val pin: String)
+    data class Authority(val subject: String, val notAfter: String, val pin: String, /** `EC P-256`, `EC P-384`. */ val keyKind: String? = null)
 
     data class Host(
         val hostname: String,
@@ -72,7 +76,9 @@ object SetupCertificateReport {
         val action: String? = null,
         val configApiId: String? = null,
         val hostname: String? = null,
-        val key: String? = null
+        val key: String? = null,
+        /** The kind of key the row is about (`RSA 2048`, `EC P-384`, …), where it is one key. */
+        val keyKind: String? = null
     )
 
     fun checks(f: SetupCertificateFacts): List<Check> {
@@ -98,9 +104,9 @@ object SetupCertificateReport {
         if (cert == null) {
             out += Check("config_api_cert", fail, "missing", "bootstrap", tlsApi)
         } else {
-            out += validity("config_api_cert", cert.notAfter, "bootstrap", tlsApi)
+            out += validity("config_api_cert", cert.notAfter, "bootstrap", tlsApi).copy(keyKind = cert.keyKind)
             out += Check("config_api_cert_source", ok, if (cert.selfSigned) "self-signed, pinned" else "issued by ${cert.issuer.take(60)}", "bootstrap", tlsApi)
-            out += if (cert.backupKey) Check("config_api_backup_key", ok, "stored", "bootstrap", tlsApi)
+            out += if (cert.backupKey) Check("config_api_backup_key", ok, "stored", "bootstrap", tlsApi, keyKind = cert.backupKeyKind)
                 else Check("config_api_backup_key", warn, "none", "bootstrap", tlsApi)
             val host = f.publicHost
             val names = cert.subjectAltNames.map { it.substringAfter(": ").trim() }
@@ -115,7 +121,7 @@ object SetupCertificateReport {
         val mtlsApi = f.listeners.firstOrNull { it.mode == "mtls" }?.id
         val mtls = mtlsApi != null
         f.clientCa?.let { ca ->
-            out += validity("client_ca", ca.notAfter, "mtls", mtlsApi)
+            out += validity("client_ca", ca.notAfter, "mtls", mtlsApi).copy(keyKind = ca.keyKind)
         } ?: run { if (mtls) out += Check("client_ca", fail, "missing", "mtls", mtlsApi) }
         if (mtls) {
             out += when {
@@ -130,7 +136,7 @@ object SetupCertificateReport {
                 !f.recoveryRunning -> Check("recovery_door", fail, "port ${f.recoveryPort}, not running", "mtls", mtlsApi)
                 else -> Check("recovery_door", ok, "port ${f.recoveryPort}", "mtls", mtlsApi)
             }
-            f.serverCa?.let { out += validity("server_ca", it.notAfter, "mtls", mtlsApi) }
+            f.serverCa?.let { out += validity("server_ca", it.notAfter, "mtls", mtlsApi).copy(keyKind = it.keyKind) }
             out += Check("enrolled_devices", ok, "${f.activeIdentities}", "mtls", mtlsApi)
         }
 

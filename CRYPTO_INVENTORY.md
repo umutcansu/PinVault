@@ -92,8 +92,12 @@ own.
 
 - **Signature:** ECDSA, DER-encoded, Base64.
 - **Digest:** SHA-256 on every curve; the libraries also verify the curve's
-  own digest (SHA-384 for P-384, SHA-512 for P-521). The server signs and
-  checks with SHA-256 only, which is what every released library verifies.
+  own digest (SHA-384 for P-384, SHA-512 for P-521). The server signs with
+  SHA-256, which is what every released library verifies, unless a signer's
+  digest setting is `curve` (`SIGNING_KEY_DIGEST`, `PKCS11_DIGEST`,
+  `SIGNER_DIGEST`): then with the digest of that signer's curve, for a key
+  whose holder signs with nothing else. Recovery signatures on a key set are
+  counted by the server with SHA-256 only.
 - **No algorithm field.** The envelope carries `payload`, `signature`,
   `keyId` and `signatures[]` (`keyId` is an unsigned hint that only orders
   the attempts). The algorithm follows from the key. Unknown fields in a
@@ -132,8 +136,14 @@ own.
 ### P-384 signing keys
 
 Both libraries verify with a P-384 (and P-521) key. The server signs with
-whatever key its key file holds, with SHA-256; it only *generates* P-256
-keys, and its helper scripts accept only P-256.
+whatever key its key file holds, with SHA-256. It generates a P-256 key
+unless told P-384 (`SIGNING_KEY_CURVE`, `PKCS11_KEY_CURVE`; never a P-521
+key, and never in place of a key that exists), and its helper scripts make
+either (`--curve P-384`) and sign with SHA-256 whatever the curve.
+
+An external signer's output is read by its key's curve: DER, read strictly,
+or r||s of exactly twice the field size (64, 96 or 132 bytes), then written
+again as minimal DER, the form devices verify.
 
 Checked on devices (`sample-e2e` U02, with library sources equal to the
 2.16.0 release): against a server signing with a P-384 key, the sample app
@@ -141,8 +151,14 @@ accepts the first config, an updated config and a signed vault file, and an
 app built with a different P-384 key refuses to start. Android 7 (API 24),
 Android 9 (API 28) and the iOS simulator.
 
-A P-384 key held where the signer insists on SHA-384 works with libraries
-that verify SHA-384, not with 2.16.0 and older.
+A P-384 key held where the signer insists on SHA-384 (AWS KMS, Google Cloud
+KMS) works with libraries that verify SHA-384, not with 2.16.0 and older:
+`SIGNER_DIGEST=curve` on the server, and no such app left in the field.
+
+An app release that carries other recovery keys is a *generation*
+(`RECOVERY_GENERATIONS`): the server takes a signing-key set only when every
+generation's recovery keys signed it and its compiled-in number of
+signatures can be met. SECURE_OPERATIONS "Leaving P-256" has the steps.
 
 ### Releases up to 2.16.0: what each platform did with a key
 
@@ -192,13 +208,27 @@ refreshed this way.
 
 | Certificate | Key | Signed with |
 |---|---|---|
-| Config API / management / host / mock TLS certificate and its backup key | RSA 2048 | self-signed, `SHA256withRSA` |
-| Same-key renewal of that certificate | the existing key | `SHA256withECDSA` for an EC key, else `SHA256withRSA` |
-| Server CA (active and backup) | EC P-256 | self-signed, `SHA256withECDSA` |
-| Recovery listener certificate | EC P-256 | server CA, `SHA256withECDSA` |
-| Client CA | EC P-256 | self-signed, `SHA256withECDSA` |
-| Client certificate issued for a CSR | the device's key (RSA 2048–4096, or EC P-256 / P-384) | client CA, `SHA256withECDSA` |
-| Client certificate with a server-made key (P12 path) | RSA 2048 | client CA, `SHA256withECDSA` |
+| Config API / management / host / mock TLS certificate and its backup key | RSA 2048, or RSA 3072 (`SERVER_CERT_KEY`) | self-signed, by the key |
+| Same-key renewal of that certificate | the existing key | by the key |
+| Server CA (active and backup) | EC P-256, or P-384 (`SERVER_CA_CURVE`) | self-signed, by the key |
+| Recovery listener certificate | EC P-256, whatever the CA's curve | server CA, by the CA's key |
+| Client CA | EC P-256, or P-384 (`CLIENT_CA_CURVE`) | self-signed, by the key |
+| Client certificate issued for a CSR | the device's key (RSA 2048–4096, or EC P-256 / P-384) | client CA, by the CA's key |
+| Client certificate with a server-made key (P12 path) | RSA 2048 | client CA, by the CA's key |
+
+"By the key" is one rule (`CertificateService.signatureAlgorithm`): the digest
+that goes with the signing key — EC P-256 with SHA-256, P-384 with SHA-384,
+P-521 with SHA-512; RSA below 3072 bits with SHA-256, from 3072 with SHA-384.
+A key of any other kind is refused by name. With the keys the server makes by
+default nothing changed; a self-signed certificate over an *uploaded* RSA
+3072+ or P-384 key is signed with SHA-384 from its next renewal on.
+
+The three settings are read only when a key is generated, never applied to a
+keystore that exists, and a CA is generated only when the server starts (not
+while it runs). A TLS certificate's key is never EC here, and the recovery
+listener's leaf stays on P-256 under a P-384 CA: Android 7.0 offers only
+P-256 in a TLS handshake. SECURE_OPERATIONS "The server's own keys on P-384
+or RSA 3072" has the steps for an installation that runs.
 
 An uploaded keystore keeps whatever key it holds.
 
@@ -237,9 +267,11 @@ key.
 
 | Change | Needs |
 |---|---|
-| Signing key P-256 → P-384 | A P-384 key file on the server (it signs with it as is), the new public key in the app (an app release, or a key set for devices that already run), and the helper scripts taught to accept it |
-| Signing with SHA-384 | Libraries after 2.16.0 verify it for a P-384 key; the server does not sign with it yet |
+| Signing key P-256 → P-384 | A second signer on P-384 (`SIGNING_KEY_CURVE_NEXT=P-384`), the new public key in the app (an app release, or a key set for devices that already run). SECURE_OPERATIONS "Leaving P-256" |
+| Recovery keys P-256 → P-384 | An app release with the new keys, declared to the server as a generation; a published key set signed for both generations before that release ships |
+| Signing with SHA-384 | A signer's digest setting `curve` with a P-384 key. Libraries after 2.16.0 verify it; 2.16.0 and older refuse it |
 | A signing key that is not EC | A library release that verifies with it. Libraries after 2.16.0 skip such a key in a key set; 2.16.0 and older refuse the set |
-| Server CA or client CA on another curve | A server change (no option today); a new server CA means new pins in the app, a new client CA means devices enroll again |
+| Server CA or client CA on P-384 | `SERVER_CA_CURVE` / `CLIENT_CA_CURVE` on a new installation. On one that runs: a new server CA means new pins in the app, a new client CA means devices enroll again (and its pin in the app first, where `clientCaPins` is set) |
+| The server's TLS keys on RSA 3072 | `SERVER_CERT_KEY=rsa-3072` and two rotations; for the Config API's own certificate an app release in between (its pins are compiled in) |
 | Hybrid key exchange | A TLS stack that offers it on both ends; PinVault does not choose groups |
 | Vault key that is not RSA | A library release and a new envelope format |

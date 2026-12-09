@@ -114,7 +114,8 @@ for (const [id, pair] of [['p256', p256], ['p384', p384], ['p521', p521]]) {
   signatures.push({ name: `${id}: SHA-256, last byte flipped`, key: id, signature: flipLastByte(opensslSign(pair.privateKey, 'sha256')), verifies: false });
 }
 // The curve's own digest. The libraries verify it; the server signs and checks
-// with SHA-256 only until every app in the field can verify the other.
+// with SHA-256 unless a signer's digest setting says `curve` (serverVerifies
+// is its answer with SHA-256; SignatureVectorsParityTest checks the other too).
 const ownDigest = { verifies: true, serverVerifies: false };
 signatures.push(
   { name: 'p384: SHA-384, DER, OpenSSL', key: 'p384', signature: opensslSign(p384.privateKey, 'sha384'), ...ownDigest },
@@ -170,7 +171,7 @@ const out = {
     'SignatureVectorsDeviceTest on a device) and the iOS library (SignatureVectorsParityTests).',
     '`signatures[].verifies` is what the libraries must answer: SHA-256 on every curve, and the curve\'s own digest',
     '(SHA-384 for P-384, SHA-512 for P-521). `serverVerifies`, where present, is the server\'s answer when it',
-    'differs: the server signs and checks with SHA-256 only.',
+    'differs: the server checks with SHA-256 unless a signer's digest setting is `curve` (then with that curve's own).',
     '`keys[].signingKey` says whether a key is one the platforms verify with (spki-classes.json has the rule). A key',
     'that is not must be refused as a signing key everywhere, and its `signature` must not verify under it.',
     'Written by scripts/gen-signature-vectors.mjs.',
