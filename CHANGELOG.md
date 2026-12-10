@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
+## 2.18.0 — 2026-12-11 — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 
 - **Server: SQLite connections are kept open and lent out again**
   (`store/ConnectionPool.kt`, with `DatabaseManager(keepOpen = true)` as the server

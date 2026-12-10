@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.17.1-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.18.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,19 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.17.1** — the 2.17.0 libraries on every channel (2.17.0
+> **Latest release: 2.18.0** — post-quantum readiness and a faster server.
+> One rule reads signing keys on the server and in both libraries (EC P-256,
+> P-384 or P-521, the curve named, the point uncompressed); the libraries verify
+> a P-384 / P-521 key's own digest and skip a key kind they do not know in a
+> signing-key set; vault files keep their signatures across a signing-key
+> rotation. Server: P-384 signing keys, CAs and recovery-key generations as
+> options, a runtime JDK of choice (on JDK 27 every listener speaks the hybrid
+> post-quantum TLS key exchange), `--preflight` (`./scripts/preflight.sh`) to
+> check an upgrade against a copy of the data first, and SQLite connections kept
+> open (about a third less CPU per device round). Fixes from the security review
+> of everything after 2.17.1. See MIGRATION.md before upgrading the server.
+>
+> **2.17.1** — the 2.17.0 libraries on every channel (2.17.0
 > reached Maven Central only): Swift package tag, npm and pub.dev too. The
 > server's vault file migrations are now V36 and V37 (see MIGRATION.md).
 >
@@ -214,7 +226,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.17.1")
+    implementation("io.github.umutcansu:pinvault:2.18.0")
 }
 ```
 
@@ -227,7 +239,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.17.1")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.18.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

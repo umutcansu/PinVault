@@ -4,7 +4,7 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from 2.17.1 to the next release (unreleased)
+## Upgrading from 2.17.1 to 2.18.0
 
 **Check before you upgrade the server.** The new server can run its start-up on
 a copy of your data and say whether it would start and whether devices would

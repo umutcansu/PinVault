@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.18.0 — 2026-12-11
+
+Needs the 2.18.0 core. No bridge API change. From the core: one rule reads
+signing keys (EC P-256, P-384 or P-521, the curve named, the point
+uncompressed) — a key in another form compiled into the app no longer counts,
+and a block that then has fewer usable keys than `requiredSignatures` fails at
+start, as does one asking for more than 16 signatures; a P-384 / P-521 key's
+own digest verifies; a signing-key set with a key kind the core does not know
+skips that key; vault files keep their signatures across a signing-key
+rotation. See the core's MIGRATION.md.
+
 ## 2.17.1 — 2026-12-09
 
 Needs the 2.17.1 core (the same libraries as 2.17.0, which reached Maven
