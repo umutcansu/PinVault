@@ -1126,7 +1126,7 @@ class Dashboard {
   async uploadVaultText(apiId, key, text, { policy = 'public', encryption = 'plain', expiresAt = '' } = {}) {
     await this.openConfigApiTab(apiId, 'vault');
     await this.page.locator('#vault-tab-text').click();
-    await this.page.fill('#vault-upload-text', text);
+    await this.typeVaultUploadText(text);
     await this.page.fill('#vault-upload-key', key);
     await this.page.selectOption('#vault-upload-policy', policy);
     await this.page.selectOption('#vault-upload-encryption', encryption);
@@ -1135,6 +1135,30 @@ class Dashboard {
     await this.page.locator('form[data-action-submit="uploadVaultFile"] button[type="submit"]').click();
     await expect.poll(() => this.vaultVersion(key).catch(() => 0)).toBeGreaterThan(before);
     return this.vaultVersion(key);
+  }
+
+  /**
+   * Yükleme kartının "Metin" sekmesine yazar. Sekme 2.17.1'den sonra bir düzenleyici
+   * (CodeMirror): kullanıcı gibi tıklar, hepsini seçer, yapıştırır. Daha eski bir
+   * imajla kurulmuş host'ta düz kutudur; o zaman kutu doldurulur.
+   */
+  async typeVaultUploadText(text) {
+    const area = this.page.locator('textarea#vault-upload-text');
+    if (await area.count()) {
+      await area.fill(text);
+      return;
+    }
+    const editor = this.page.locator('#vault-upload-text .CodeMirror');
+    await editor.click();
+    await this.page.keyboard.press('ControlOrMeta+A');
+    await this.page.keyboard.insertText(text);
+    // Yazılan / yapıştırılan metinde düzenleyici \r\n'i \n yapar (eski kutu da öyle yapardı).
+    await expect.poll(() => this.vaultUploadEditorText()).toBe(text.replace(/\r\n?/g, '\n'));
+  }
+
+  /** Yükleme düzenleyicisindeki metin. */
+  vaultUploadEditorText() {
+    return this.page.locator('#vault-upload-text .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
   }
 
   /** Vault sekmesinde "Dosya" ile diskteki bir dosyayı yükler. */
