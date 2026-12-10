@@ -149,8 +149,23 @@ test('Sunucu+Web+Terminal: yükseltmeden önce ön kontrol — verinin kopyasın
       expect(containerState()).toBe(container);
       expect(await fresh.isHealthy()).toBe(true);
       expect(keyMaterial()).toEqual(before);
+      // Copies live in one private directory per user (pinvault-preflight-<user>, 0700); none stays.
       const work = path.join(fresh.DIR, 'data/.preflight');
-      expect(fs.existsSync(work) ? fs.readdirSync(work) : []).toEqual([]);
+      const runs = fs.existsSync(work)
+        ? fs.readdirSync(work).flatMap((d) => (fs.statSync(path.join(work, d)).isDirectory() ? fs.readdirSync(path.join(work, d)) : [d]))
+        : [];
+      expect(runs).toEqual([]);
+    });
+
+    await test.step('Terminal: yarıda kesilmiş bir kontrolün bıraktığı kopya (2 saatlik) bir sonraki kontrolde silinir', async () => {
+      const dir = '/data/.preflight/pinvault-preflight-pinvault';
+      const leftover = `${dir}/run-kesildi`;
+      fresh.compose(['exec', '-T', '-u', '10001:10001', 'pinvault-host', 'sh', '-c',
+        `mkdir -p ${leftover}/keys && chmod 700 /data/.preflight ${dir} ${leftover} && echo kopya > ${leftover}/keys/signing-key.pem && touch -d '2 hours ago' ${leftover}`]);
+      const r = await runPreflight(testInfo, 'preflight.sh — eski bir kopya duruyor');
+      expect(r.status, summary(r.out)).toBe(0);
+      expect(summary(r.out)).toContain('WARN Removed the copy an interrupted check left behind');
+      expect(fs.existsSync(path.join(fresh.DIR, 'data/.preflight/pinvault-preflight-pinvault/run-kesildi'))).toBe(false);
     });
 
     const compressed = compressedForm(recovery.pub);
