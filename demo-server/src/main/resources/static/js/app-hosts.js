@@ -368,7 +368,7 @@ async function renderConfigApiDetail(apiId) {
           <span style="color:#64748b;font-size:14px;font-weight:400">${esc(api.id)}</span>
         </div>
         <div class="section-sub" style="display:flex;align-items:center;gap:12px">
-          <span>${api.pins?.length || 0} host · v${api.version}</span>
+          <span title="${esc(t('configVersionHint'))}">${api.pins?.length || 0} host · v${api.version}</span>
           ${toggleHtml}
         </div>
       </div>
@@ -428,7 +428,7 @@ async function renderApiGeneralTab(apiId) {
         <div>${t('mockPort')}: <span style="color:#7dd3fc;font-weight:600">:${api.port}</span></div>
         <div>${t('mode')}: <span style="color:${api.mode === 'mtls' ? '#f59e0b' : '#22c55e'};font-weight:600">${esc(api.mode.toUpperCase())}</span></div>
         <div>${t('hostCountLabel')}: <span style="color:#7dd3fc;font-weight:600">${api.pins?.length || 0}</span></div>
-        <div>${t('version')}: <span style="color:#7dd3fc;font-weight:600">v${api.version}</span></div>
+        <div title="${esc(t('configVersionHint'))}">${t('version')}: <span style="color:#7dd3fc;font-weight:600">v${api.version}</span></div>
       </div>
     </div>
     <!-- Global force update — sunucudaki toplu uçlar (host adı almayan
@@ -1128,7 +1128,7 @@ async function loadHostConnectionHistory(hostname) {
       <table class="data-table">
         <thead><tr>
           <th>${t('thClient')}</th><th>${t('thStatus')}</th><th>${t('thDuration')}</th>
-          <th>${t('thPin')}</th><th>${t('thPinVer')}</th><th>${t('thDate')}</th><th>${t('thError')}</th>
+          <th>${t('thPin')}</th><th title="${esc(t('devicePinVersionHint'))}">${t('thPinVer')}</th><th>${t('thDate')}</th><th>${t('thError')}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>${pagNav}`;
@@ -1169,7 +1169,7 @@ async function loadClientDevices(hostname) {
       <div style="display:flex;justify-content:space-between;align-items:center"><div class="card-title">${t('connectedClients')}</div><span style="cursor:pointer;color:#60a5fa;font-size:14px" data-action="loadClientDevices" data-arg0="${esc(hostname)}" title="${t('refresh')}">&#x21bb;</span></div>
       <table class="data-table">
         <thead><tr>
-          <th>${t('thDevice')}</th><th>${t('thPinVer')}</th>
+          <th>${t('thDevice')}</th><th title="${esc(t('devicePinVersionHint'))}">${t('thPinVer')}</th>
           <th>${t('thLastStatus')}</th><th>${t('thLastSeen')}</th>
         </tr></thead>
         <tbody>${rows}</tbody>

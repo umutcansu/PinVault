@@ -230,6 +230,60 @@ class PinnedConnectionInterceptorTest {
         assertEquals(2, handshakes.get())
     }
 
+    /** The connection events the manager reports, in order. */
+    private fun connectionEvents(): java.util.concurrent.LinkedBlockingQueue<io.github.umutcansu.pinvault.api.PinVaultConnectionEvent.Connection> {
+        val events = java.util.concurrent.LinkedBlockingQueue<io.github.umutcansu.pinvault.api.PinVaultConnectionEvent.Connection>()
+        manager.setConnectionListener { event ->
+            if (event is io.github.umutcansu.pinvault.api.PinVaultConnectionEvent.Connection) events.add(event)
+        }
+        return events
+    }
+
+    private fun <T> java.util.concurrent.BlockingQueue<T>.next(): T =
+        poll(5, java.util.concurrent.TimeUnit.SECONDS) ?: throw AssertionError("no connection event")
+
+    @Test
+    fun `a connection event carries the version of the host's own entry, not the config's highest`() {
+        // Issue #5: the config's number is the highest version of all its
+        // hosts. Another host at v10 used to make every event say v10, so a
+        // rotation of this host (v3 → v4) could not be seen in the reports.
+        val events = connectionEvents()
+        val other = HostPin("other.example.com", listOf(otherPin, otherPin), version = 10)
+        var live = CertificateConfig(
+            version = 10,
+            pins = listOf(HostPin(server.hostName, listOf(serverCert.sha256Pin, serverCert.sha256Pin), version = 3), other)
+        )
+        val client = appClient { live }
+        assertEquals(200, get(client))
+        val passed = events.next()
+        assertTrue(passed.success)
+        assertEquals(3, passed.pinVersion)
+
+        // A mismatch reports the version the device holds for the host.
+        live = CertificateConfig(version = 10, pins = listOf(HostPin(server.hostName, listOf(otherPin, otherPin), version = 4), other))
+        client.connectionPool.evictAll()
+        manager.onPinsChanged()
+        assertRefused(client)
+        val refused = events.next()
+        assertFalse(refused.success)
+        assertEquals(4, refused.pinVersion)
+    }
+
+    @Test
+    fun `a host-and-port entry reports its own version, as it is the one that decided`() {
+        val events = connectionEvents()
+        val pins = listOf(serverCert.sha256Pin, serverCert.sha256Pin)
+        val config = CertificateConfig(
+            version = 9,
+            pins = listOf(
+                HostPin(server.hostName, listOf(otherPin, otherPin), version = 9),
+                HostPin("${server.hostName}:${server.port}", pins, version = 2)
+            )
+        )
+        assertEquals(200, get(appClient { config }))
+        assertEquals(2, events.next().pinVersion)
+    }
+
     @Test
     fun `sockets enable TLS 1_2 and newer only, and TLS 1_3 where the platform has it`() {
         val config = matching()

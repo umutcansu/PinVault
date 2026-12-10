@@ -810,8 +810,10 @@ Content-Type: application/json
 }
 ```
 
-Fired once per TLS handshake when `PinVaultBackendReporter` is
-registered. Production fleets normally enable the reporter's
+`pinVersion` is the version of this host's entry in the config the device
+holds (libraries up to 2.17.1 sent the config's number here, the highest
+version of all its hosts). Fired once per TLS handshake when
+`PinVaultBackendReporter` is registered. Production fleets normally enable the reporter's
 `dedupWindowMs` (heartbeat throttle) or `reportSuccessEvents = false`
 (anomaly-only mode) to cut server load — handshake volume scales with
 fleet size, not request volume.
@@ -832,8 +834,10 @@ Content-Type: application/json
 }
 ```
 
-Fired by `PinVaultBackendReporter` whenever a config-update attempt
-completes — periodic WorkManager refresh, explicit `updateNow()`, or
+Here `pinVersion` is the config's number: the highest version of all its
+hosts, which adding a host may leave unchanged and removing the
+highest-versioned host lowers. Fired by `PinVaultBackendReporter` whenever a
+config-update attempt completes — periodic WorkManager refresh, explicit `updateNow()`, or
 recovery-driven swap. The `reportSuccessEvents` flag suppresses
 `config_updated` / `config_unchanged` reports but always lets
 `config_update_failed` through.

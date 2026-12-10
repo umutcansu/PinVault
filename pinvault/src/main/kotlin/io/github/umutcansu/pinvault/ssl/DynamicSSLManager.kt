@@ -840,7 +840,7 @@ internal class DynamicSSLManager(
                 // The host and the pin that matched; no certificate subject.
                 Timber.d("Pin verified ✓ — host=%s, sha256/%s...%s, clientCert=%s",
                     hostname, certHash.take(12), via, hasClientCert)
-                emitConnectionEvent(hostname, success = true, actualPin = certHash, expectedPins = acceptedForHost, pinVersion = config.version)
+                emitConnectionEvent(hostname, success = true, actualPin = certHash, expectedPins = acceptedForHost, pinVersion = hostVersion(config, hostname, port))
             }
         }
     }
@@ -919,6 +919,18 @@ internal class DynamicSSLManager(
             )
     }
 
+    /**
+     * The version of the entry of [config] that covers [hostname] (and
+     * [port]) — exact, `host:port` or wildcard, as [pinsFor] picks it — or
+     * `0` when no entry does (a host managed trust roots cover). An entry
+     * without a version (static and bootstrap pins) is `0` as well. What a
+     * connection event reports: the config's own number is the highest of
+     * ALL its hosts, so with several hosts it said nothing about this one
+     * (a rotation of a host below the top never moved it).
+     */
+    private fun hostVersion(config: CertificateConfig, hostname: String, port: Int?): Int =
+        PinHostMatcher.match(config.pins.associateBy { it.hostname.lowercase() }, hostname, port)?.version ?: 0
+
     /** The pins [config] accepts for [hostname] (and [port]), or null when it names none. */
     private fun pinsForOrNull(config: CertificateConfig, hostname: String, port: Int?): Set<String>? =
         matchPinsFor(buildAcceptedPins(config.pins), hostname, port)
@@ -945,7 +957,7 @@ internal class DynamicSSLManager(
         val certHash = sha256Base64(chain[0].publicKey.encoded)
         val matchedPin = ChainPinMatcher.match(chain, acceptedForHost) { sha256Base64(it.publicKey.encoded) }
         if (matchedPin == null) {
-            emitConnectionEvent(hostname, success = false, actualPin = certHash, expectedPins = acceptedForHost, pinVersion = config.version)
+            emitConnectionEvent(hostname, success = false, actualPin = certHash, expectedPins = acceptedForHost, pinVersion = hostVersion(config, hostname, port))
             Timber.e("Pin mismatch for %s — cert=%s..., expected %d pins",
                 hostname, certHash.take(12), acceptedForHost.size)
             throw CertificateException(
