@@ -45,6 +45,10 @@ class DatabaseManager(
      * happened on nearly every request (load test 2026-11-15). The connection is
      * closed at JVM shutdown, which checkpoints once, so a cleanly stopped
      * server leaves the database in the main file.
+     *
+     * It also keeps the connections the stores ask for open and lends them out
+     * again ([ConnectionPool]): opening one costs ~0.2 ms against ~7 µs for the
+     * query itself, and a device round makes several store calls.
      */
     keepOpen: Boolean = false
 ) : AutoCloseable {
@@ -102,6 +106,16 @@ class DatabaseManager(
         setSynchronous(if (synchronousMode == Synchronous.FULL) SQLiteConfig.SynchronousMode.FULL else SQLiteConfig.SynchronousMode.NORMAL)
     }.toProperties()
 
+    private val immediateProperties = SQLiteConfig(java.util.Properties().apply { putAll(properties) }).apply {
+        setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE)
+    }.toProperties()
+
+    /** [keepOpen]: connections kept open and lent out again, one pool per transaction mode. */
+    private val pool: ConnectionPool? =
+        if (keepOpen) ConnectionPool({ DriverManager.getConnection(url, properties) }, POOL_IDLE) else null
+    private val immediatePool: ConnectionPool? =
+        if (keepOpen) ConnectionPool({ DriverManager.getConnection(url, immediateProperties) }, IMMEDIATE_POOL_IDLE) else null
+
     /** The connection [keepOpen] holds; null when not kept. Declared before the init block that opens it. */
     @Volatile private var keeper: Connection? = null
 
@@ -118,22 +132,24 @@ class DatabaseManager(
                 }
             }
         }
-        keeper = if (keepOpen && journalMode == JournalMode.WAL) connection() else null
+        keeper = if (keepOpen && journalMode == JournalMode.WAL) DriverManager.getConnection(url, properties) else null
         keeper?.let { Runtime.getRuntime().addShutdownHook(Thread({ close() }, "sqlite-checkpoint")) }
     }
 
-    /** Closes the kept connection (a checkpoint when it is the last one). */
+    /** Closes the kept connections (a checkpoint when the last one closes); connections lent out close when they come back. */
     @Synchronized
     override fun close() {
+        pool?.close()
+        immediatePool?.close()
         keeper?.let { runCatching { it.close() } }
         keeper = null
     }
 
-    fun connection(): Connection = DriverManager.getConnection(url, properties)
+    /** A connection for one store call; `close()` it (`use { }`). Kept and lent out again under [keepOpen]. */
+    fun connection(): Connection = pool?.borrow() ?: DriverManager.getConnection(url, properties)
 
-    private val immediateProperties = SQLiteConfig(java.util.Properties().apply { putAll(properties) }).apply {
-        setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE)
-    }.toProperties()
+    /** Connections the pools opened so far (0 without [keepOpen]). */
+    fun connectionsOpened(): Int = (pool?.opened?.get() ?: 0) + (immediatePool?.opened?.get() ?: 0)
 
     /**
      * A connection whose transactions (autoCommit off) start with `BEGIN IMMEDIATE`:
@@ -143,10 +159,17 @@ class DatabaseManager(
      * upgrade a read snapshot that is no longer the latest). IMMEDIATE takes the
      * lock up front, so the busy timeout applies.
      */
-    fun immediateConnection(): Connection = DriverManager.getConnection(url, immediateProperties)
+    fun immediateConnection(): Connection = immediatePool?.borrow() ?: DriverManager.getConnection(url, immediateProperties)
 
     companion object {
         const val BUSY_TIMEOUT_MS = 5_000
+
+        /**
+         * Idle connections kept per pool. A busy server holds more at once (one per
+         * call in flight); those above this are closed when they come back.
+         */
+        const val POOL_IDLE = 16
+        const val IMMEDIATE_POOL_IDLE = 4
     }
 }
 

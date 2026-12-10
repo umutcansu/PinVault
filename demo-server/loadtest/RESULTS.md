@@ -1,4 +1,44 @@
-# Load test results (2026-11-15)
+# Load test results
+
+## Connection pool (2026-12-10)
+
+`DatabaseManager(keepOpen = true)` now also keeps the connections the stores
+ask for open and lends them out again (`store/ConnectionPool.kt`). Every store
+call used to open its own SQLite connection: the file, the per-connection
+PRAGMAs, the whole schema read on the first statement and every statement
+prepared anew — about 0.2 ms per call against ~7 µs for the same query on an
+open connection (measured on the server's own schema, 91 schema objects).
+
+Same machine, data and steps for both columns: 150 000 seeded devices, a TLS
+connection per round, open loop, 512 MB heap, 60 s steps after 15 s warm-up;
+"before" is `main` at 95b458ab.
+
+Every round writes its watermark, pools for 2 processors (`-XX:ActiveProcessorCount=2`):
+
+| offered/s | before: p95 ms / server CPU cores | with the pool: p95 ms / server CPU cores |
+|---|---|---|
+| 300 | 10.7 / 1.45 | 8.95 / 1.10 |
+| 400 | 34.5 / 1.57 | 7.08 / 1.03 |
+| 500 | **3 602** (knee) / 2.10 | 6.76 / 1.22 |
+| 600 | – | 6.21 / 1.48 |
+
+The same at 28 cores: at 800/s the server used 3.35 cores before and 2.06
+with the pool (p95 6.7 → 4.6 ms); at 400/s 1.96 → 1.33.
+
+Registration (every device new), pools for 2 processors:
+
+| offered/s | before: p95 ms / server CPU cores | with the pool: p95 ms / server CPU cores |
+|---|---|---|
+| 200 | 11.2 / 1.17 | 11.6 / 0.92 |
+| 300 | 14.6 / 1.30 | 9.27 / 0.89 |
+| 400 | **8 888** (knee) / 1.97 | 7.59 / 1.06 |
+
+About a third less CPU per round, so the sizing below moves up by roughly
+half (2 vCPU: ~450 rounds/s ≈ 135 000 devices at the 5-minute interval; not
+re-measured under a real CPU cap). The ramps stopped at 600/s because that was
+the last step asked for, not at a knee. Raw data: `results/pool2026-*`.
+
+## Earlier results (2026-11-15)
 
 ## After the fixes (re-measured 2026-11-15)
 

@@ -2,6 +2,15 @@
 
 ## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 
+- **Server: SQLite connections are kept open and lent out again**
+  (`store/ConnectionPool.kt`, with `DatabaseManager(keepOpen = true)` as the server
+  runs). Every store call used to open its own connection (~0.2 ms against ~7 µs for
+  the query). Load test (`demo-server/loadtest/RESULTS.md`): about a third less CPU
+  per round; with pools for 2 processors the knee moved from 500 rounds/s past
+  600/s, and registration from 400/s (p95 8.9 s) to clean at 400/s (p95 7.6 ms).
+  A connection given back has its open transaction rolled back, auto-commit restored
+  and its open statements closed; an old reference to it fails. Tests
+  `ConnectionPoolTest`.
 - **Security review 2026-12-10 of everything after 2.17.1** (report
   `qa-evidence/security-review-2026-12-10.md`, no high or medium finding). Server:
   a vault "not modified" reads and signs the file only within the download slots
