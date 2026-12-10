@@ -82,7 +82,12 @@ test('Sunucu+Terminal: anahtar seti yükleme kuralları — tırnaklı / ondalı
       await attachText(testInfo, `İki eşzamanlı yükleme, sürüm ${N}`, [`A: HTTP ${ra.status} ${ra.text}`, `B: HTTP ${rb.status} ${rb.text}`].join('\n\n'));
       const accepted = [ra, rb].filter((r) => r.status === 200);
       expect(accepted.length).toBe(1);
-      expect([ra, rb].find((r) => r.status !== 200).status).toBe(409);
+      // The loser either lost the race into the database (409, "stored by another upload just now")
+      // or arrived after the winner was stored (422, "not above the current set's version"):
+      // which one depends on timing. Never a second 200.
+      const loser = [ra, rb].find((r) => r.status !== 200);
+      expect([409, 422]).toContain(loser.status);
+      expect(loser.text).toMatch(/stored by another upload just now|is not above the current set's version/);
       const status = await lab.signingStatus();
       expect(status.keySet.version).toBe(N);
       const storedKeys = status.keySet.keyIds.length;
