@@ -110,12 +110,11 @@ test('iOS: saat ileriyken çalışan güncellemeden sonra saat düzelince sonrak
     });
 
     await test.step('Mobil: istek yeni config ile yapılıyor', async () => {
-      // Olay satırındaki sürüm config'in en yüksek host sürümüdür (hedef host o değilse onunki değil).
+      // Olay satırındaki sürüm bağlanılan host'un kendi sürümüdür (issue #5).
       const cfg = await hostApi.getConfig();
-      const label = Math.max(...cfg.pins.map((p) => Number(p.version) || 0));
       expect(cfg.pins.find((p) => p.hostname === TARGET_HOST)?.version).toBe(v0 + 2);
       expect(await app.testLibraryClient()).toContain('Pinned bağlantı başarılı');
-      await app.waitForEvent(`[✓] ${TARGET_HOST}  pin v${label}`);
+      await app.waitForEvent(`[✓] ${TARGET_HOST}  pin v${v0 + 2}`);
       await app.snap(`istek yeni config ile başarılı (${TARGET_HOST} v${v0 + 2})`);
     });
   } finally {

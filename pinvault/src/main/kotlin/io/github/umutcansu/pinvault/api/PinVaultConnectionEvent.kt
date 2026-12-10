@@ -39,7 +39,14 @@ sealed class PinVaultConnectionEvent {
         /** `true` if the server's leaf-cert SPKI hash matched one of the configured pins. */
         val success: Boolean,
 
-        /** Active pin config version at the moment of the handshake. `0` if no config has been loaded yet. */
+        /**
+         * Version of this host's pin entry (exact, `host:port` or wildcard)
+         * in the config active at the handshake. `0` when the entry carries no
+         * version (static and bootstrap pins) or no entry names the host (a
+         * managed trust root covered it).
+         * Until 2.17.1 this was the config's number, the highest version of
+         * all its hosts.
+         */
         val pinVersion: Int,
 
         /** Static device label, mirrors `android.os.Build.MANUFACTURER`. */

@@ -784,7 +784,7 @@ final class DynamicSSLManager: @unchecked Sendable {
         let via = matchedPin == certHash ? "" : " (issuer pin sha256/\(matchedPin.prefix(12))...)"
         // The host and the pin that matched; no certificate subject.
         Self.log.d("Pin verified ✓ — host=\(hostname), sha256/\(certHash.prefix(12))...\(via), clientCert=\(hasClientCert)")
-        emitConnectionEvent(hostname, success: true, actualPin: certHash, expectedPins: acceptedForHost, pinVersion: config.version)
+        emitConnectionEvent(hostname, success: true, actualPin: certHash, expectedPins: acceptedForHost, pinVersion: hostVersion(config, hostname, port))
     }
 
     /// `requireCaTrust`: the pins come from whoever signs the config, which on
@@ -855,7 +855,7 @@ final class DynamicSSLManager: @unchecked Sendable {
         }
         let certHash = leaf.spkiPin
         guard let matchedPin = ChainPinMatcher.match(chain, accepted: Set(acceptedForHost), now: wallClock()) else {
-            emitConnectionEvent(hostname, success: false, actualPin: certHash, expectedPins: acceptedForHost, pinVersion: config.version)
+            emitConnectionEvent(hostname, success: false, actualPin: certHash, expectedPins: acceptedForHost, pinVersion: hostVersion(config, hostname, port))
             Self.log.e("Pin mismatch for \(hostname) — cert=\(certHash.prefix(12))..., expected \(acceptedForHost.count) pins")
             throw PinVaultError.certificate(
                 message: "Certificate pinning failure for \(hostname)!\n" +
@@ -892,6 +892,16 @@ final class DynamicSSLManager: @unchecked Sendable {
             )
         }
         return pins
+    }
+
+    /// The version of the entry of `config` that covers `hostname` (and `port`)
+    /// — exact, `host:port` or wildcard, as `pinsFor` picks it — or 0 when no
+    /// entry does (a host managed trust roots cover); an entry without a version
+    /// (static and bootstrap pins) is 0 as well. What a connection event
+    /// reports: the config's own number is the highest of ALL its hosts, so with
+    /// several hosts it said nothing about this one.
+    private func hostVersion(_ config: CertificateConfig, _ hostname: String, _ port: Int?) -> Int {
+        PinHostMatcher.match(PinHostMatcher.build(config.pins.map { ($0.hostname, $0.version) }), hostname, port: port) ?? 0
     }
 
     /// The pins `config` accepts for `hostname` (and `port`), or nil when it names none.

@@ -263,8 +263,8 @@ test('Sunucu: sertifika saklı yedek anahtara geçince aynı uygulama bağlanmay
       const result = await app.mockTls();
       await app.snap('yedek anahtara geçen host\'a bağlantı başarılı');
       await app.backToMain();
-      // Olay satırındaki "pin vN" config'in genel sürümü (host'unki değil).
-      const eventLog = await app.waitForEvent(`[✓] ${MOCK}  pin v${configVersion}  sha256/${mockPins[0].slice(0, 12)}`);
+      // Olay satırındaki "pin vN" bağlanılan host'un sürümü (issue #5'ten önce config'in en yüksek sürümüydü).
+      const eventLog = await app.waitForEvent(`[✓] ${MOCK}  pin v${v0}  sha256/${mockPins[0].slice(0, 12)}`);
       await app.snap(`olay listesi: eski config (v${configVersion}), sunulan anahtar yedek pin`);
       const log = device.logcat({ tags: ['SSLCertificateUpdater', 'DynamicSSLManager', 'PinRecoveryInterceptor'] });
       await attachText(

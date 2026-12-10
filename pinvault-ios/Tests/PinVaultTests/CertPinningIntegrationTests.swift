@@ -217,6 +217,45 @@ final class CertPinningIntegrationTests: XCTestCase {
         XCTAssertEqual(expected2, [pin("Q"), TLSFixture.backupPin])
     }
 
+    /// Issue #5: the config's number is the highest version of all its hosts.
+    /// Another host at v10 used to make every event say v10, so a rotation of
+    /// this host (v3 → v4) could not be seen in the reports.
+    func testAConnectionEventCarriesTheVersionOfTheHostsOwnEntry() async throws {
+        let server = try await server()
+        let events = EventRecorder()
+        let manager = testManager()
+        manager.setConnectionListener(events.listener)
+        let other = HostPin(hostname: "other.example.com", sha256: [pin("O"), TLSFixture.backupPin], version: 10)
+        func config(_ pins: [String], _ version: Int) -> CertificateConfig {
+            CertificateConfig(version: 10, pins: [HostPin(hostname: "localhost", sha256: pins + [TLSFixture.backupPin], version: version), other])
+        }
+        _ = try await get(manager.buildClient(config([leafPin], 3)), server.url())
+        _ = await refusal(manager.buildClient(config([pin("Q")], 4)), server.url())
+        let both = await eventually { events.connections.count == 2 }
+        XCTAssertTrue(both)
+        let all = events.all
+        guard case .connection("localhost", true, 3, _, _, _, _) = all[0],
+              case .connection("localhost", false, 4, _, _, _, _) = all[1] else {
+            return XCTFail("\(all)")
+        }
+    }
+
+    /// A `host:port` entry decides for its listener, so its version is the one reported.
+    func testAHostAndPortEntryReportsItsOwnVersion() async throws {
+        let server = try await server()
+        let events = EventRecorder()
+        let manager = testManager()
+        manager.setConnectionListener(events.listener)
+        let config = CertificateConfig(version: 9, pins: [
+            HostPin(hostname: "localhost", sha256: [pin("Q"), TLSFixture.backupPin], version: 9),
+            HostPin(hostname: "localhost:\(server.port)", sha256: [leafPin, TLSFixture.backupPin], version: 2),
+        ])
+        _ = try await get(manager.buildClient(config), server.url())
+        let one = await eventually { events.connections.count == 1 }
+        XCTAssertTrue(one)
+        guard case .connection("localhost", true, 2, _, _, _, _) = events.all[0] else { return XCTFail("\(events.all)") }
+    }
+
     func testTLS12OrNewerIsNegotiated() async throws {
         let server = try await server()
         _ = try await get(testManager().buildClient(pinConfig("localhost", [leafPin])), server.url())
