@@ -239,6 +239,12 @@ data class ConfigApiBlock @JvmOverloads constructor(
             return "ConfigApi '$id': requiredSignatures($requiredSignatures) must be between 1 and " +
                 "the number of signing keys (${signingKeys.size})."
         }
+        // A config, a vault file and a key set are checked against their first 16
+        // signatures (SignatureTrust): a block that needs more verifies nothing.
+        if (requiredSignatures > MAX_READ_SIGNATURES || requiredRecoverySignatures > MAX_READ_SIGNATURES) {
+            return "ConfigApi '$id': at most $MAX_READ_SIGNATURES signatures are read, so requiredSignatures($requiredSignatures) " +
+                "and requiredRecoverySignatures($requiredRecoverySignatures) must be $MAX_READ_SIGNATURES or less."
+        }
         if (recoveryPublicKeys.isNotEmpty()) {
             if (signingKeys.isEmpty()) {
                 return "ConfigApi '$id': recoveryPublicKeys(...) rotates signing keys, so it needs " +
@@ -808,6 +814,9 @@ data class ConfigApiBlock @JvmOverloads constructor(
     }
 
     companion object {
+        /** Signatures read per config, vault file or key set (`SignatureTrust`'s limit). */
+        internal const val MAX_READ_SIGNATURES = 16
+
         const val DEFAULT_ID = "default"
 
         /** Re-attest every 5 minutes unless the server or the token say sooner. */

@@ -204,7 +204,20 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
                     "uncompressed)."
             }
         }
+        // A config, a vault file and a key set are checked against their first 16
+        // signatures (`SignatureTrust`): a block that needs more verifies nothing.
+        if let problem = readSignaturesError() { return problem }
         return clientCertLabelError()
+    }
+
+    /// Signatures read per config, vault file or key set (`SignatureTrust`'s limit).
+    static let maxReadSignatures = 16
+
+    /// Nil, or why the block asks for more signatures than are ever read.
+    func readSignaturesError() -> String? {
+        guard requiredSignatures > Self.maxReadSignatures || requiredRecoverySignatures > Self.maxReadSignatures else { return nil }
+        return "ConfigApi '\(id)': at most \(Self.maxReadSignatures) signatures are read, so requiredSignatures(\(requiredSignatures)) " +
+            "and requiredRecoverySignatures(\(requiredRecoverySignatures)) must be \(Self.maxReadSignatures) or less."
     }
 
     /// The label rule (``clientCertLabelProblem(_:)``) for this block, or nil:
@@ -584,6 +597,12 @@ public struct ConfigApiBlock: Sendable, Equatable, Hashable {
                 throw PinVaultError.invalidConfiguration(
                     "ConfigApi '\(id)': requiredSignatures(\(requiredSignatures)) must be between 1 and " +
                         "the number of signing keys (\(signaturePublicKeys.count))."
+                )
+            }
+            if requiredSignatures > ConfigApiBlock.maxReadSignatures || requiredRecoverySignatures > ConfigApiBlock.maxReadSignatures {
+                throw PinVaultError.invalidConfiguration(
+                    "ConfigApi '\(id)': at most \(ConfigApiBlock.maxReadSignatures) signatures are read, so requiredSignatures(\(requiredSignatures)) " +
+                        "and requiredRecoverySignatures(\(requiredRecoverySignatures)) must be \(ConfigApiBlock.maxReadSignatures) or less."
                 )
             }
             if !recoveryPublicKeys.isEmpty {

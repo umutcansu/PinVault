@@ -50,10 +50,19 @@ class VaultFileGuardTest {
     private val storage = MemVaultStore()
     /** True: the router's writes fail the way a full disk does (reads still work). */
     private var failWrites = false
+    /** True: the router's reads find a copy that does not open, and the store deletes it (as the encrypted stores do). */
+    private var dropOnLoad = false
     private val writable = object : VaultStorageProvider by storage {
         override fun save(key: String, bytes: ByteArray, version: Int) {
             if (failWrites) throw VaultStorageWriteException("Vault file '$key' v$version could not be written to disk (disk full)")
             storage.save(key, bytes, version)
+        }
+        override fun load(key: String): ByteArray? {
+            if (dropOnLoad) {
+                storage.clear(key)
+                return null
+            }
+            return storage.load(key)
         }
     }
     private val meta = VaultFileMeta.InMemory()
@@ -219,6 +228,68 @@ class VaultFileGuardTest {
         }
         assertEquals(16, meta.signatures("ts")!!.entries.size)
         assertArrayEquals(content, f.load(file("ts")))
+    }
+
+    @Test
+    fun `entries sent along with one good signature do not push a recorded signature out of the record`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+        val recorded = meta.signatures("ts")!!.entries.single()
+
+        // One answer meets the threshold of one with the new key's signature, and fills the
+        // rest of the sixteen with entries that verify for nothing: a stranger's signatures and junk.
+        val stranger = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val good = SignatureEntry(signature = v1By(nextKeyPair, "ts", 3, content))
+        val filler = List(10) { SignatureEntry(signature = v1By(stranger, "ts", 3, content)) } +
+            List(5) { SignatureEntry(signature = "AAAA$it") }
+        response = VaultFetchResponse(content = ByteArray(0), version = 3, notModified = true, signatures = listOf(good) + filler)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.AlreadyCurrent)
+
+        assertEquals("only the entry that verifies is taken, the recorded one stays behind it",
+            listOf(good, recorded), meta.signatures("ts")!!.entries)
+        // The new key goes again: the copy still reads by the signature on record.
+        assertArrayEquals(content, Fixture(blockTrusting(pubB64)).load(file("ts")))
+        assertTrue(storage.exists("ts"))
+        assertTrue(removed.isEmpty())
+    }
+
+    @Test
+    fun `one good signature sent sixteen times does not push a recorded signature out of the record`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+        val recorded = meta.signatures("ts")!!.entries.single()
+
+        val good = SignatureEntry(signature = v1By(nextKeyPair, "ts", 3, content))
+        response = VaultFetchResponse(content = ByteArray(0), version = 3, notModified = true, signatures = List(16) { good })
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.AlreadyCurrent)
+
+        assertEquals(listOf(good, recorded), meta.signatures("ts")!!.entries)
+        assertArrayEquals(content, Fixture(blockTrusting(pubB64)).load(file("ts")))
+    }
+
+    @Test
+    fun `a copy the store deleted because it did not open is an integrity failure, also on "not modified"`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+
+        // The server sends the new key's signature with "not modified"; reading the copy
+        // to check it finds one that does not open, and the store deletes it.
+        dropOnLoad = true
+        response = notModified(3, signature = v1By(nextKeyPair, "ts", 3, content))
+        val result = f.fetch(file("ts"))
+        dropOnLoad = false
+        assertTrue("the fetch does not call a deleted copy current: $result", result is VaultFileResult.Failed)
+
+        assertFalse(storage.exists("ts"))
+        assertEquals("the app hears of it", listOf("ts"), removed.map { it.first })
+        assertEquals(VaultFileStatus.INTEGRITY_FAILED, f.status(file("ts")))
+        assertNull("no signatures are kept for a copy that is gone", meta.signatures("ts"))
     }
 
     // ── A copy the storage could not write (review 2026-11-11) ──

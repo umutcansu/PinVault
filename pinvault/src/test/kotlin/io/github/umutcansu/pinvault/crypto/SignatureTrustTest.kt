@@ -550,4 +550,115 @@ class SignatureTrustTest {
         val pem = "-----BEGIN PUBLIC KEY-----\n" + a.pub().chunked(64).joinToString("\n") + "\n-----END PUBLIC KEY-----\n"
         assertEquals(trust().anchorsFingerprint(), trust(keys = listOf(pem)).anchorsFingerprint())
     }
+
+    @Test
+    fun `the legacy fingerprint leaves keys of an unknown kind out, as releases up to 2_17_1 did`() {
+        val rsaRecovery = Base64.getEncoder().encodeToString(
+            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public.encoded
+        )
+        val withRsa = trust(keys = listOf(a.pub(), rsa), recoveryKeys = listOf(recovery.pub(), rsaRecovery))
+        assertEquals(
+            sha256Hex("pinvault-trust-anchors:v1\nsigning:1\n${a.pub()}\nrecovery:1\n${recovery.pub()}\n"),
+            withRsa.legacyAnchorsFingerprint()
+        )
+        assertNotEquals("today's fingerprint keeps the RSA key", withRsa.anchorsFingerprint(), withRsa.legacyAnchorsFingerprint())
+        // Standard keys only: both formulas give the same value.
+        assertEquals(trust().anchorsFingerprint(), trust().legacyAnchorsFingerprint())
+    }
+
+    // ── Limits on what a key set may ask for (review 2026-12-10) ──
+
+    @Test
+    fun `a key set that requires more signatures than are ever read is refused`() {
+        val keys = List(17) { ecKeyPair().pub() }
+        val t = trust(store = newStore())
+        try {
+            t.applyKeySetUpdate(keySet(version = 1, keys = keys, required = 17))
+            fail("expected SecurityException")
+        } catch (e: SecurityException) {
+            assertTrue(e.message, e.message!!.contains("at most 16 are read"))
+        }
+        assertEquals(0, t.keySetVersion())
+        assertEquals(listOf(a.pub()), t.trustedKeys())
+        // Sixteen is still taken.
+        assertTrue(t.applyKeySetUpdate(keySet(version = 2, keys = keys, required = 16)))
+        assertEquals(16, t.requiredSignatures())
+    }
+
+    @Test
+    fun `a stored set with more than 32 keys does not bring the compiled-in keys back`() {
+        val store = newStore()
+        // Signed by the recovery key, as an earlier library may have stored it.
+        store.save("default", keySet(version = 4, keys = List(33) { ecKeyPair().pub() }))
+
+        val t = trust(store = store)
+        assertEquals(4, t.keySetVersion())
+        assertTrue(t.trustedKeys().isEmpty())
+        assertFalse("the compiled-in key does not come back", t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+
+        // A set with a higher version ends it.
+        assertTrue(t.applyKeySetUpdate(keySet(version = 5, keys = listOf(c.pub()))))
+        assertTrue(t.verifyConfig(payload, listOf(c.entry(payload))).ok)
+    }
+
+    @Test
+    fun `a stored set that requires more than 16 signatures blocks verification until a newer set`() {
+        val store = newStore()
+        val keys = List(17) { ecKeyPair().pub() }
+        store.save("default", keySet(version = 4, keys = keys, required = 17))
+
+        val t = trust(store = store)
+        assertEquals(4, t.keySetVersion())
+        assertTrue(t.trustedKeys().isEmpty())
+        assertFalse(t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+        assertTrue(t.applyKeySetUpdate(keySet(version = 5, keys = listOf(c.pub()))))
+        assertTrue(t.verifyConfig(payload, listOf(c.entry(payload))).ok)
+    }
+
+    // ── Signatures kept from a vault "not modified" answer ──
+
+    @Test
+    fun `only the vault signatures that verify on their own are named, at most sixteen looked at`() {
+        val t = trust(keys = listOf(a.pub(), b.pub()), recoveryKeys = emptyList())
+        val content = "x".toByteArray()
+        val canonical = ConfigSignatureVerifier.vaultCanonical("flags", 3, content)
+        val byA = a.entry(canonical)
+        val byB = b.entry(canonical)
+        val stranger = c.entry(canonical)
+        val otherVersion = a.entry(ConfigSignatureVerifier.vaultCanonical("flags", 4, content))
+        val junk = SignatureEntry(null, "AAAA")
+
+        assertEquals(listOf(byA, byB), t.vaultEntriesThatVerify("flags", 3, content, listOf(junk, byA, stranger, otherVersion, byB)))
+        // An entry past the sixteenth is not looked at.
+        assertEquals(emptyList<SignatureEntry>(), t.vaultEntriesThatVerify("flags", 3, content, List(16) { junk } + byA))
+        // v2 names the Config API.
+        val v2 = a.entry(ConfigSignatureVerifier.vaultCanonicalV2("prod", "flags", 3, content))
+        assertEquals(listOf(v2), t.vaultEntriesThatVerify("flags", 3, content, listOf(byA, v2), serverScope = "prod"))
+    }
+
+    @Test
+    fun `one vault signature per key is named, however often a key signed`() {
+        val t = trust(keys = listOf(a.pub(), b.pub()), recoveryKeys = emptyList())
+        val content = "x".toByteArray()
+        val canonical = ConfigSignatureVerifier.vaultCanonical("flags", 3, content)
+        val byA = a.entry(canonical)
+
+        assertEquals("the same signature sixteen times", listOf(byA), t.vaultEntriesThatVerify("flags", 3, content, List(16) { byA }))
+        // ECDSA signatures differ every time: sixteen fresh ones by one key are still one key.
+        val fresh = List(16) { a.entry(canonical) }
+        assertEquals(listOf(fresh.first()), t.vaultEntriesThatVerify("flags", 3, content, fresh))
+        // A second key behind them still counts.
+        val byB = b.entry(canonical)
+        assertEquals(listOf(byA, byB), t.vaultEntriesThatVerify("flags", 3, content, listOf(byA, byA, a.entry(canonical), byB)))
+    }
+
+    @Test
+    fun `no vault signature is named while the remembered key set is missing`() {
+        val t = trust(keys = listOf(a.pub()), store = newStore())
+        val content = "x".toByteArray()
+        val byA = a.entry(ConfigSignatureVerifier.vaultCanonical("flags", 3, content))
+        assertEquals(listOf(byA), t.vaultEntriesThatVerify("flags", 3, content, listOf(byA)))
+        t.rememberKeySetVersion { 2 }
+        assertTrue(t.vaultEntriesThatVerify("flags", 3, content, listOf(byA)).isEmpty())
+    }
 }

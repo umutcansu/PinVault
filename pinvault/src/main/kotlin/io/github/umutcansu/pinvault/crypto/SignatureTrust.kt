@@ -91,13 +91,24 @@ internal class SignatureTrust(
      * then computes the same value, and no update of the library alone resets
      * what the device remembers.
      */
-    fun anchorsFingerprint(): String {
+    fun anchorsFingerprint(): String = fingerprintOf(builtIn.all, recoveryAll)
+
+    /**
+     * [anchorsFingerprint] as libraries up to 2.17.1 computed it: only the keys
+     * they verified with (a compiled-in RSA or other non-EC key was left out).
+     * A device whose stored fingerprint equals this one met the SAME build, read
+     * by an older library: the fingerprint is recorded again without resetting
+     * the replay watermarks — an upgrade of the library alone resets nothing.
+     */
+    fun legacyAnchorsFingerprint(): String = fingerprintOf(builtInKeys, recoveryKeys)
+
+    private fun fingerprintOf(signing: List<String>, recovery: List<String>): String {
         val text = buildString {
             append("pinvault-trust-anchors:v1\n")
             append("signing:").append(builtInThreshold).append('\n')
-            builtIn.all.sorted().forEach { append(it).append('\n') }
+            signing.sorted().forEach { append(it).append('\n') }
             append("recovery:").append(recoveryThreshold).append('\n')
-            recoveryAll.sorted().forEach { append(it).append('\n') }
+            recovery.sorted().forEach { append(it).append('\n') }
         }
         return java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
@@ -285,6 +296,33 @@ internal class SignatureTrust(
         entries
     )
 
+    /**
+     * The entries of [entries] that are each a valid signature of the vault
+     * file by a key trusted now (the threshold is not asked: a caller that
+     * keeps signatures keeps only these, so an answer that met the threshold
+     * with one good signature cannot slip unverified entries in with it).
+     * Empty while the key set is missing.
+     */
+    fun vaultEntriesThatVerify(
+        key: String,
+        version: Int,
+        plaintext: ByteArray,
+        entries: List<SignatureEntry>,
+        serverScope: String? = null
+    ): List<SignatureEntry> {
+        if (missingKeySetReason() != null) return emptyList()
+        val payload = if (serverScope == null) ConfigSignatureVerifier.vaultCanonical(key, version, plaintext)
+            else ConfigSignatureVerifier.vaultCanonicalV2(serverScope, key, version, plaintext)
+        val keys = currentSet()?.keys ?: builtInKeys
+        // One entry per key: the same good signature sent sixteen times, or sixteen
+        // fresh ones by one key, must not fill the record either.
+        val used = HashSet<String>()
+        return entries.take(MAX_ENTRIES).filter { entry ->
+            val key = validSigners(payload, listOf(entry), keys.filter { it !in used }).firstOrNull()
+            key != null && used.add(key)
+        }
+    }
+
     private fun evaluate(payload: String, entries: List<SignatureEntry>): Verification {
         // Callers ask missingKeySet first and keep what they hold; this is
         // the floor under them — no signature counts while the set is gone.
@@ -437,7 +475,10 @@ internal class SignatureTrust(
         }
         val raw = parsed.keys.orEmpty().filterNotNull()
         if (raw.size > MAX_SET_KEYS) {
-            throw SecurityException("Signing-key set rejected — more than $MAX_SET_KEYS keys.")
+            // After the recovery signatures verified: a stored set refused here blocks
+            // verification until a newer one, never falls back to the compiled-in keys
+            // (2.17.1 left blank entries out of the count, so such a set may be on record).
+            throw KeyListRefused(parsed.version, "Signing-key set rejected — more than $MAX_SET_KEYS keys.")
         }
         // Every entry is read by one rule ([SpkiKeys]). A key that is no key
         // refuses the set. A well-formed key of a kind this library does not
@@ -467,6 +508,12 @@ internal class SignatureTrust(
         // A set can raise the number of signatures a config needs, never lower
         // it below what the app itself demands.
         val required = maxOf(builtInThreshold, parsed.requiredSignatures ?: 1)
+        if (required > MAX_ENTRIES) {
+            throw KeyListRefused(
+                parsed.version,
+                "Signing-key set rejected — it requires $required signatures, but at most $MAX_ENTRIES are read."
+            )
+        }
         if (required > keys.size) {
             throw KeyListRefused(
                 parsed.version,

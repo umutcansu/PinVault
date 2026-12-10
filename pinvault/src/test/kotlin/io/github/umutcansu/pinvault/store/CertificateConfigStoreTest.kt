@@ -503,6 +503,17 @@ class CertificateConfigStoreTest {
     }
 
     @Test
+    fun `the key set version recorded under the same build's legacy fingerprint still counts`() {
+        store.setKeySetVersionSeen(2)
+        store.setTrustAnchorsSeen("legacy")   // as a library up to 2.17.1 recorded it
+
+        assertEquals(2, store.keySetVersionSeenUnder("today", "legacy"))
+        assertEquals(2, store.keySetVersionSeenUnder("legacy"))
+        assertNull("other anchors: counted under other keys", store.keySetVersionSeenUnder("today"))
+        assertNull(store.keySetVersionSeenUnder("today", "another"))
+    }
+
+    @Test
     fun `the clock reference survives clearActive`() {
         store.setHighestSeenTime(123_456L)
         store.save(hostConfig(5, issuedAt = 2_000L))

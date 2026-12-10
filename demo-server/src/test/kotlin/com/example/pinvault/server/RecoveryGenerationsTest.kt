@@ -346,4 +346,81 @@ class RecoveryGenerationsTest {
         assertEquals("Replace the primary config-signing key with a new P-384 key", described.summary)
         assertEquals("P-384", described.detail["curve"]!!.jsonPrimitive.content)
     }
+
+    // ── Review 2026-12-10 ────────────────────────────────────────────────
+
+    private fun rawSet(payload: String, recovery: KeyPair) = SignedKeySetWire(payload, listOf(SignatureEntry(signature = recovery.sign(payload))))
+
+    @Test
+    fun `a set whose numbers are not plain JSON integers is refused - devices would read it differently`() {
+        val signing = signing()
+        val recovery = keyPair()
+        val service = SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(recovery.pub()))
+        val keys = signing.signers.joinToString(",") { "\"${it.publicKeyBase64}\"" }
+        fun body(extra: String) = """{"type":"pinvault-signing-keys",$extra,"keys":[$keys]}"""
+        listOf(
+            body(""""version":1,"requiredSignatures":2.0""") to "requiredSignatures",   // server read 1, Gson 2
+            body(""""version":1,"requiredSignatures":true""") to "requiredSignatures",  // server read 1, devices throw
+            body(""""version":"1"""") to "version",                                       // iOS throws
+            body(""""version":1,"configApiIds":"x"""") to "configApiIds"
+        ).forEach { (payload, field) ->
+            val e = assertFailsWith<SigningKeySetService.Rejected> { service.upload(rawSet(payload, recovery), "alice") }
+            assertTrue(e.message!!.startsWith(field), "$payload → ${e.message}")
+        }
+        assertEquals(0, service.currentVersion())
+        assertEquals(1, service.upload(rawSet(body(""""version":1,"requiredSignatures":2"""), recovery), "alice").version)
+    }
+
+    @Test
+    fun `a set that asks for more signatures than devices read is refused`() {
+        val signing = signing()
+        val recovery = keyPair()
+        val service = SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(recovery.pub()))
+        val keys = signing.signers.map { it.publicKeyBase64 } + (1..15).map { keyPair().pub() }
+        val e = assertFailsWith<SigningKeySetService.Rejected> { service.upload(set(payload(1, keys, required = 17), recovery), "alice") }
+        assertTrue(e.message!!.contains("at most 16"), e.message)
+        assertFailsWith<IllegalArgumentException> { Generation("many", listOf(recovery.pub()), recoveryThreshold = 1, signatureThreshold = 17) }
+    }
+
+    @Test
+    fun `the default generation's app threshold counts - APP_REQUIRED_SIGNATURES`() {
+        val signing = signing()
+        val recovery = keyPair()
+        // Apps built with requiredSignatures(2); the set asks for nothing more and lists one of the server's signers.
+        val service = SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(recovery.pub()), defaultSignatureThreshold = 2)
+        val oneSigner = listOf(signing.signers[0].publicKeyBase64, keyPair().pub())
+        val e = assertFailsWith<SigningKeySetService.Rejected> { service.upload(set(payload(1, oneSigner), recovery), "alice") }
+        assertTrue(e.message!!.contains("only 1 of this server's signers"), e.message)
+        assertEquals(1, service.upload(set(payload(1, signing.signers.map { it.publicKeyBase64 }), recovery), "alice").version)
+
+        assertEquals(1, SigningKeySetService.appRequiredSignaturesFromEnv(emptyMap()))
+        assertEquals(2, SigningKeySetService.appRequiredSignaturesFromEnv(mapOf("APP_REQUIRED_SIGNATURES" to "2")))
+        listOf("0", "17", "two").forEach { bad ->
+            assertFailsWith<IllegalStateException>(bad) { SigningKeySetService.appRequiredSignaturesFromEnv(mapOf("APP_REQUIRED_SIGNATURES" to bad)) }
+        }
+    }
+
+    @Test
+    fun `a recovery key that is also a signer's key stops the start`() {
+        val signing = signing()
+        val e = assertFailsWith<IllegalArgumentException> {
+            SigningKeySetService(SigningKeySetStore(db), signing, recoveryKeys = listOf(signing.signers[1].publicKeyBase64))
+        }
+        assertTrue(e.message!!.contains("local:next"), e.message)
+    }
+
+    @Test
+    fun `a published set with a field devices read differently is named as a problem`() {
+        val signing = signing()
+        val recovery = keyPair()
+        val store = SigningKeySetStore(db)
+        val keys = signing.signers.joinToString(",") { "\"${it.publicKeyBase64}\"" }
+        val payload = """{"type":"pinvault-signing-keys","version":1,"requiredSignatures":1.0,"keys":[$keys]}"""
+        // As an older server could have stored it.
+        store.add(com.example.pinvault.server.store.StoredKeySet(1, payload, listOf(SignatureEntry(signature = recovery.sign(payload))), "old", "2026-11-01T00:00:00Z"))
+        val service = SigningKeySetService(store, signing, recoveryKeys = listOf(recovery.pub()))
+        val problem = service.publishedSetProblems().single()
+        assertEquals(SigningKeySetService.SetProblem.REFUSED_ENTRY, problem.kind)
+        assertTrue(problem.message.contains("requiredSignatures"), problem.message)
+    }
 }

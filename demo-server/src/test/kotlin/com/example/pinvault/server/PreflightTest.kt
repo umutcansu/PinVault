@@ -190,6 +190,37 @@ class PreflightTest {
         assertTrue(findings.warns().any { it.text.contains("certificates the other CA issued would no longer be accepted") }, findings.joinToString("\n"))
     }
 
+    @Test
+    fun `a copy an interrupted check left behind is removed, a recent one is not, and no link is followed`() {
+        val base = File(dir, "work").also { it.mkdirs() }
+        val user = System.getProperty("user.name").filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val root = File(base, "pinvault-preflight-$user").also { it.mkdirs() }
+        java.nio.file.Files.setPosixFilePermissions(root.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+        val old = File(root, "run-123").also { File(it, "keys").mkdirs(); File(it, "keys/signing-key.pem").writeText("secret") }
+        // A link inside a leftover copy: deleted as a link, never followed.
+        val outside = File(dir, "outside").also { it.mkdirs(); File(it, "keep.txt").writeText("not the check's") }
+        java.nio.file.Files.createSymbolicLink(File(old, "elsewhere").toPath(), outside.toPath())
+        old.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000)
+        val young = File(root, "run-456").also { it.mkdirs() }
+        val findings = check(mapOf("PREFLIGHT_WORK_DIR" to base.path))
+        assertTrue(findings.warns().any { it.text.contains("Removed the copy an interrupted check left behind") }, findings.joinToString("\n"))
+        assertTrue(!old.exists(), "the leftover copy is gone")
+        assertTrue(File(outside, "keep.txt").exists(), "what a link pointed to is left alone")
+        assertTrue(young.exists(), "a copy younger than an hour may belong to a check running now")
+        assertEquals(listOf(young.name), root.list()!!.toList(), "this check's own copy is gone too")
+    }
+
+    @Test
+    fun `a work directory open to others is not used`() {
+        val base = File(dir, "shared").also { it.mkdirs() }
+        val user = System.getProperty("user.name").filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val root = File(base, "pinvault-preflight-$user").also { it.mkdirs() }
+        java.nio.file.Files.setPosixFilePermissions(root.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"))
+        val fail = check(mapOf("PREFLIGHT_WORK_DIR" to base.path)).fails().single()
+        assertTrue(fail.text.contains("open to others"), fail.text)
+        assertEquals(emptyList(), root.list()!!.toList(), "nothing was copied there")
+    }
+
     private fun ec(curve: String): KeyPair =
         KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
 

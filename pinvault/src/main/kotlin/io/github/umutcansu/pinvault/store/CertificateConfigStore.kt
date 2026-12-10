@@ -319,10 +319,11 @@ internal class CertificateConfigStore private constructor(
      * build does not ship no longer applies, by the app's own doing — and the
      * count starts again at the next update (`SSLCertificateUpdater.syncTrustAnchors`).
      */
-    fun keySetVersionSeenUnder(anchors: String): Int? {
+    fun keySetVersionSeenUnder(anchors: String, legacyAnchors: String? = null): Int? {
         val seen = keySetVersionSeen() ?: return null
         val recordedUnder = trustAnchorsSeen()
-        return seen.takeIf { recordedUnder == null || recordedUnder == anchors }
+        // [legacyAnchors]: the same build's fingerprint as a library up to 2.17.1 recorded it.
+        return seen.takeIf { recordedUnder == null || recordedUnder == anchors || (legacyAnchors != null && recordedUnder == legacyAnchors) }
     }
 
     /** Records the signing-key set version in force, without touching the watermarks. */

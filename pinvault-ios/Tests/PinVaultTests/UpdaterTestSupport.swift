@@ -57,7 +57,10 @@ final class SpyConfigStore: UpdaterConfigStore, @unchecked Sendable {
     }
 
     func isActiveEnvelope(_ envelope: StoredEnvelope) throws -> Bool { try base.isActiveEnvelope(envelope) }
-    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String) { base.recordKeySetFloor(keySetVersion: keySetVersion, recoveryAnchors: recoveryAnchors) }
+    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String, sameEpochAs legacy: String?) {
+        base.recordKeySetFloor(keySetVersion: keySetVersion, recoveryAnchors: recoveryAnchors, sameEpochAs: legacy)
+    }
+    func renameTrustAnchors(from old: String, to new: String) throws { try base.renameTrustAnchors(from: old, to: new) }
     func reconcileMirror(keySetVersion: Int, anchors: String) { base.reconcileMirror(keySetVersion: keySetVersion, anchors: anchors) }
     func resetWatermarks(keySetVersion: Int, anchors: String?) throws { try base.resetWatermarks(keySetVersion: keySetVersion, anchors: anchors) }
     func keySetVersionSeen() throws -> Int? { try base.keySetVersionSeen() }

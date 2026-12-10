@@ -404,17 +404,32 @@ fun Route.vaultRoutes(
                 // never a reason to fail it: a signer that cannot answer now
                 // leaves a plain "not modified".
                 val readsSignatures = KEY_KINDS_FEATURE in call.request.header(FEATURES_HEADER).orEmpty().split(',').map { it.trim() }
-                if (vaultSigner != null && readsSignatures && meta.version == currentVersion) {
-                    val signatures = try {
-                        vaultSigner.cachedVaultSignatures(configApiId, key, meta.version)
-                            ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                // Not in the cache (emptied by the last admin write): signed once, from the file.
-                                vaultFileStore.get(configApiId, key)?.takeIf { it.version == meta.version }
-                                    ?.let { vaultSigner.vaultSignatures(configApiId, key, it.version, it.content) }
+                // The version the device holds is the NAME's ([servedVersion]: an alias has its
+                // own counter), and so is what the signature covers — as on the 200 below.
+                if (vaultSigner != null && readsSignatures && servedVersion == currentVersion) {
+                    val signatures = vaultSigner.cachedVaultSignatures(configApiId, key, servedVersion) ?: run {
+                        // Not in the cache (emptied by the last admin write): the file is read and
+                        // signed once, under the same per-address and total slots a download takes
+                        // — a "not modified" must not open the file more freely than a 200 does.
+                        // No slot free: a plain "not modified"; the next request signs.
+                        val slotKey = com.example.pinvault.server.service.RateLimiter.sourceKey(call.request.origin.remoteAddress)
+                        if (downloadSlots?.tryAcquire(slotKey) == false) return@run null
+                        if (downloadSlotsTotal?.tryAcquire(TOTAL_SLOT_KEY) == false) {
+                            downloadSlots?.release(slotKey)
+                            return@run null
+                        }
+                        try {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                vaultFileStore.get(configApiId, fileKey)?.takeIf { it.version == meta.version }
+                                    ?.let { vaultSigner.vaultSignatures(configApiId, key, servedVersion, it.content) }
                             }
-                    } catch (e: Exception) {
-                        log.warn("Vault file signing failed for {}:{} (not modified): {}", configApiId, key, e.message)
-                        null
+                        } catch (e: Exception) {
+                            log.warn("Vault file signing failed for {}:{} (not modified): {}", configApiId, key, e.message)
+                            null
+                        } finally {
+                            downloadSlotsTotal?.release(TOTAL_SLOT_KEY)
+                            downloadSlots?.release(slotKey)
+                        }
                     }
                     signatures?.let { call.vaultSignatureHeaders(it) }
                 }

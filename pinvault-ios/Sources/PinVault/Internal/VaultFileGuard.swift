@@ -5,7 +5,22 @@ import Foundation
 /// otherwise why it does not.
 struct StoredVerifier: Sendable {
     let scheme: Int
+    /// The entries that are each a valid signature by a key trusted now
+    /// (threshold not asked): what a refresh keeps, so unverified entries
+    /// never reach the record. Nil = every entry offered with a passing
+    /// `verify` (tests that build a verifier by hand).
+    var verifiedEntries: (@Sendable (_ plaintext: Data, _ version: Int, _ signatures: [SignatureEntry]) throws -> [SignatureEntry])? = nil
     let verify: UnlockVerifier
+
+    init(
+        scheme: Int,
+        verifiedEntries: (@Sendable (_ plaintext: Data, _ version: Int, _ signatures: [SignatureEntry]) throws -> [SignatureEntry])? = nil,
+        verify: @escaping UnlockVerifier
+    ) {
+        self.scheme = scheme
+        self.verifiedEntries = verifiedEntries
+        self.verify = verify
+    }
 }
 
 /// Stands between the app and a stored vault file (Kotlin `VaultFileGuard`).
@@ -184,10 +199,22 @@ final class VaultFileGuard: Sendable {
             let fresh = Array(offered.prefix(Self.maxRecordedSignatures))
             let known = Set(recorded.entries.map(\.signature))
             if fresh.allSatisfy({ known.contains($0.signature) }) { return }
-            guard let bytes = try? storage.load(key: file.key) else { return }
+            guard let bytes = try? storage.load(key: file.key) else {
+                // The store dropped a copy that did not open for this file and version:
+                // the same integrity failure a read reports, not a silent "absent".
+                if (try? storage.exists(key: file.key)) == false {
+                    integrityFailed(file, reason: "Vault file '\(file.key)' did not open for this file and version. The stored copy was deleted; fetch it again.")
+                }
+                return
+            }
             let problem: String?
+            let good: [SignatureEntry]
             do {
                 problem = try verifier.verify(bytes, recorded.version, fresh)
+                // Only entries that verify each on their own are kept, ahead of the recorded
+                // ones: one good signature must not carry made-up entries into the record and
+                // push out a recorded one a later rotation needs.
+                good = try verifier.verifiedEntries?(bytes, recorded.version, fresh) ?? fresh
             } catch {
                 // The trusted keys cannot be read right now: no verdict, nothing changes.
                 return
@@ -197,8 +224,8 @@ final class VaultFileGuard: Sendable {
                     "keeping the ones on record (\(problem))")
                 return
             }
-            let offeredSignatures = Set(fresh.map(\.signature))
-            let merged = Array((fresh + recorded.entries.filter { !offeredSignatures.contains($0.signature) }).prefix(Self.maxRecordedSignatures))
+            let offeredSignatures = Set(good.map(\.signature))
+            let merged = Array((good + recorded.entries.filter { !offeredSignatures.contains($0.signature) }).prefix(Self.maxRecordedSignatures))
             try meta.saveSignatures(file.key, StoredSignatures(version: recorded.version, scheme: recorded.scheme, entries: merged))
             log.i("Vault file '\(file.key)': \(merged.count) signature(s) on record after \"not modified\"")
         }

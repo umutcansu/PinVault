@@ -471,4 +471,118 @@ final class SignatureTrustTests: XCTestCase {
         let pem = "-----BEGIN PUBLIC KEY-----\n" + lines.joined(separator: "\n") + "\n-----END PUBLIC KEY-----\n"
         XCTAssertEqual(trust(keys: [pem]).anchorsFingerprint(), trust().anchorsFingerprint())
     }
+
+    // ── The fingerprints as releases up to 2.17.1 computed them ──
+
+    func testTheLegacyFingerprintsLeaveKeysOfAnUnknownKindOut() throws {
+        let rsa = try rsa()
+        let ed25519 = try sharedKey("Ed25519")
+        let t = trust(keys: [a.pub, rsa], recoveryKeys: [recovery.pub, ed25519])
+        XCTAssertEqual(
+            t.legacyAnchorsFingerprint(),
+            Hashing.sha256Hex(Data("pinvault-trust-anchors:v1\nsigning:1\n\(a.pub)\nrecovery:1\n\(recovery.pub)\n".utf8)))
+        XCTAssertEqual(
+            t.legacyRecoveryFingerprint(),
+            Hashing.sha256Hex(Data("pinvault-recovery-anchors:v1\nrecovery:1\n\(recovery.pub)\n".utf8)))
+        XCTAssertNotEqual(t.anchorsFingerprint(), t.legacyAnchorsFingerprint())
+        XCTAssertNotEqual(t.recoveryFingerprint(), t.legacyRecoveryFingerprint())
+        // Standard keys only: both formulas give the same values.
+        XCTAssertEqual(trust().anchorsFingerprint(), trust().legacyAnchorsFingerprint())
+        XCTAssertEqual(trust().recoveryFingerprint(), trust().legacyRecoveryFingerprint())
+    }
+
+    func testAFloorRecordedUnderTheLegacyRecoveryFingerprintStillHolds() throws {
+        let t = trust(recoveryKeys: [recovery.pub, try rsa()], store: newStore())
+        t.setFloorProvider { KeySetFloor(version: 2, anchors: t.legacyRecoveryFingerprint()) }
+        XCTAssertTrue(try t.keySetBelowFloor(), "the same recovery keys, read by an older library")
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok)
+        // Other recovery keys still start a new epoch.
+        t.setFloorProvider { KeySetFloor(version: 2, anchors: "other-anchors") }
+        XCTAssertFalse(try t.keySetBelowFloor())
+    }
+
+    // ── Limits on what a key set may ask for (review 2026-12-10) ──
+
+    func testAKeySetThatRequiresMoreSignaturesThanAreEverReadIsRefused() throws {
+        let keys = (0..<17).map { _ in TestSigner().pub }
+        let t = trust(store: newStore())
+        let message = assertSecurityRefusal { try t.applyKeySetUpdate(keySet(version: 1, keys: keys, required: 17)) }
+        XCTAssertTrue(message?.contains("at most 16 are read") == true, message ?? "accepted")
+        XCTAssertEqual(try t.keySetVersion(), 0)
+        XCTAssertEqual(try t.trustedKeys(), [a.pub])
+        // Sixteen is still taken.
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 2, keys: keys, required: 16)))
+        XCTAssertEqual(try t.requiredSignatures(), 16)
+    }
+
+    func testAStoredSetWithMoreThan32KeysDoesNotBringTheCompiledInKeysBack() throws {
+        let store = newStore()
+        // Signed by the recovery key, as an earlier library may have stored it.
+        try store.save("default", keySet(version: 4, keys: (0..<33).map { _ in TestSigner().pub }))
+
+        let t = trust(store: store)
+        XCTAssertEqual(try t.keySetVersion(), 4)
+        XCTAssertEqual(try t.trustedKeys(), [])
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok, "the compiled-in key does not come back")
+        // A set with a higher version ends it.
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 5, keys: [c.pub])))
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [c.entry(payload)]).ok)
+    }
+
+    func testAStoredSetThatRequiresMoreThan16SignaturesBlocksVerificationUntilANewerSet() throws {
+        let store = newStore()
+        try store.save("default", keySet(version: 4, keys: (0..<17).map { _ in TestSigner().pub }, required: 17))
+
+        let t = trust(store: store)
+        XCTAssertEqual(try t.keySetVersion(), 4)
+        XCTAssertEqual(try t.trustedKeys(), [])
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok)
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 5, keys: [c.pub])))
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [c.entry(payload)]).ok)
+    }
+
+    // ── Signatures kept from a vault "not modified" answer ──
+
+    func testOnlyTheVaultSignaturesThatVerifyOnTheirOwnAreNamedAtMostSixteenLookedAt() throws {
+        let t = trust(keys: [a.pub, b.pub], recoveryKeys: [])
+        let content = Data("x".utf8)
+        let canonical = ConfigSignatureVerifier.vaultCanonical(key: "flags", version: 3, plaintext: content)
+        let byA = a.entry(canonical), byB = b.entry(canonical), stranger = c.entry(canonical)
+        let otherVersion = a.entry(ConfigSignatureVerifier.vaultCanonical(key: "flags", version: 4, plaintext: content))
+        let junk = SignatureEntry(keyId: nil, signature: "AAAA")
+
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
+                                                    entries: [junk, byA, stranger, otherVersion, byB]), [byA, byB])
+        // An entry past the sixteenth is not looked at.
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
+                                                    entries: Array(repeating: junk, count: 16) + [byA]), [])
+        // v2 names the Config API.
+        let v2 = a.entry(ConfigSignatureVerifier.vaultCanonicalV2(configApiId: "prod", key: "flags", version: 3, plaintext: content))
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA, v2], serverScope: "prod"), [v2])
+    }
+
+    func testOneVaultSignaturePerKeyIsNamedHoweverOftenAKeySigned() throws {
+        let t = trust(keys: [a.pub, b.pub], recoveryKeys: [])
+        let content = Data("x".utf8)
+        let canonical = ConfigSignatureVerifier.vaultCanonical(key: "flags", version: 3, plaintext: content)
+        let byA = a.entry(canonical)
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
+                                                    entries: Array(repeating: byA, count: 16)), [byA], "the same signature sixteen times")
+        // ECDSA signatures differ every time: sixteen fresh ones by one key are still one key.
+        let fresh = (0..<16).map { _ in a.entry(canonical) }
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: fresh), [fresh[0]])
+        // A second key behind them still counts.
+        let byB = b.entry(canonical)
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
+                                                    entries: [byA, byA, a.entry(canonical), byB]), [byA, byB])
+    }
+
+    func testNoVaultSignatureIsNamedBelowTheKeySetFloor() throws {
+        let t = trust(store: newStore())
+        let content = Data("x".utf8)
+        let byA = a.entry(ConfigSignatureVerifier.vaultCanonical(key: "flags", version: 3, plaintext: content))
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA]), [byA])
+        t.setFloorProvider { KeySetFloor(version: 2, anchors: t.recoveryFingerprint()) }
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA]), [])
+    }
 }

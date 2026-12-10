@@ -524,6 +524,27 @@ class SignedConfigUpdateTest {
     }
 
     @Test
+    fun `the first offline start after the library update still misses a deleted key set`() = runTest {
+        // A build that also ships an RSA key: a library up to 2.17.1 recorded the key-set
+        // version under a fingerprint without it.
+        val rsa = Base64.getEncoder().encodeToString(
+            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public.encoded
+        )
+        fun build() = SignatureTrust("default", listOf(keyA.pub(), keyB.pub(), rsa), 1, listOf(recovery.pub()), 1, keyStore)
+        val honest = signed(payload(3, issuedAt = now), signer = keyB, keySet = keySet(2, listOf(keyB)))
+        assertEquals(UpdateResult.Updated(3), apply(honest, updater(trust = build())))
+        assertEquals(2, store.keySetVersionSeen())
+        store.setTrustAnchorsSeen(SignedConfigVerifier(build(), null) { now }.legacyAnchorsFingerprint())
+
+        // The set is removed from storage; the first start on the new library is offline.
+        deleteStoredKeySet()
+        offline()
+        val failed = restarted(build()).initializeAndUpdate() as InitResult.Failed
+        assertTrue(failed.reason, failed.reason.contains("signing-key set v2"))
+        assertNull("pinned clients refuse", provider.currentConfig)
+    }
+
+    @Test
     fun `a fresh install and a store that never met key sets are not held up`() = runTest {
         // Fresh install, recovery keys configured, no set published yet.
         val updater = updater(trust = trust(keys = listOf(keyA, keyB), withRecovery = true))
@@ -774,6 +795,30 @@ class SignedConfigUpdateTest {
         assertTrue(apply(signed(payload(6, issuedAt = now + 1))) is UpdateResult.Failed)
         assertNotNull(store.trustAnchorsSeen())
         assertEquals(7, store.getVersionWatermarks()["api.test"])
+    }
+
+    @Test
+    fun `the same build's fingerprint as an older library computed it resets nothing`() = runTest {
+        // A build that also ships an RSA key: libraries up to 2.17.1 left it out of the fingerprint.
+        val rsa = Base64.getEncoder().encodeToString(
+            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public.encoded
+        )
+        val trust = SignatureTrust("default", listOf(keyA.pub(), rsa), 1, emptyList(), 1, null as SigningKeyStore?)
+        val verifier = SignedConfigVerifier(trust, null) { now }
+        assertNotEquals(verifier.anchorsFingerprint(), verifier.legacyAnchorsFingerprint())
+
+        // b.test is dropped by the second config: only its watermark remembers version 5.
+        apply(signed(payload(5, issuedAt = now - 2 * hour, expiresAt = now + hour, hosts = mapOf("a.test" to 5, "b.test" to 5))), updater(trust = trust))
+        assertEquals(UpdateResult.Updated(6), apply(signed(payload(6, issuedAt = now - hour, expiresAt = now + hour, hosts = mapOf("a.test" to 6))), updater(trust = trust)))
+        // What a 2.17.1 library recorded for this same build.
+        store.setTrustAnchorsSeen(verifier.legacyAnchorsFingerprint())
+
+        // The library update alone: b.test still cannot come back lower, the watermarks are where they were.
+        val lower = apply(signed(payload(6, issuedAt = now, hosts = mapOf("a.test" to 6, "b.test" to 3))), updater(trust = trust)) as UpdateResult.Failed
+        assertTrue(lower.reason, lower.reason.contains("downgrade rejected for b.test"))
+        assertEquals(5, store.getVersionWatermarks()["b.test"])
+        assertEquals(now - hour, store.getCurrentIssuedAt())
+        assertEquals("today's fingerprint is recorded", verifier.anchorsFingerprint(), store.trustAnchorsSeen())
     }
 
     // ── A rollback only undoes what the health check judged (C6) ──────────

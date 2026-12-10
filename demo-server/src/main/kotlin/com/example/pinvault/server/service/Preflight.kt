@@ -2,7 +2,12 @@ package com.example.pinvault.server.service
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 
 /**
  * `--preflight`: would this version of the server start on this installation,
@@ -79,15 +84,47 @@ object Preflight {
         // PREFLIGHT_WORK_DIR: where the copy goes (the system temporary directory by default; a
         // container's /tmp may be a small tmpfs, so the sample host's script puts it under /data).
         val owner = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
-        val work = (ServerEnv.get("PREFLIGHT_WORK_DIR")?.let { File(it).apply { mkdirs() } }
-            ?.let { Files.createTempDirectory(it.toPath(), "pinvault-preflight", owner) }
-            ?: Files.createTempDirectory("pinvault-preflight", owner)).toFile()
+        val base = (ServerEnv.get("PREFLIGHT_WORK_DIR")?.let { File(it) } ?: File(System.getProperty("java.io.tmpdir"))).apply { mkdirs() }
+        // Every copy goes into ONE directory of this user's own (0700), never straight into a
+        // shared /tmp: there another user could name a link `pinvault-preflight…`, and the sweep
+        // below would follow it.
+        val root = try {
+            privateRoot(base.toPath())
+        } catch (e: IllegalStateException) {
+            findings += Finding(Level.FAIL, e.message ?: "The work directory is not safe to use.")
+            return findings
+        }
+        // A check that was killed (Ctrl-C, docker stop, out of memory) runs no `finally`: its copy —
+        // database, keystores, signing keys — stayed in the work directory, and in its backups.
+        // Copies older than an hour are such leftovers (a check takes seconds); a younger one may
+        // be another check running right now. Links are neither followed nor deleted through.
+        Files.newDirectoryStream(root, "$RUN_PREFIX*").use { runs ->
+            runs.filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+                .filter { System.currentTimeMillis() - Files.getLastModifiedTime(it, LinkOption.NOFOLLOW_LINKS).toMillis() > LEFTOVER_AGE_MS }
+                .forEach { leftover ->
+                    findings += if (deleteTree(leftover)) Finding(Level.WARN, "Removed the copy an interrupted check left behind: $leftover")
+                    else Finding(Level.FAIL, "A copy an interrupted check left behind (database, keystores, signing keys) could not be deleted: $leftover — delete it.")
+                }
+        }
+        val realDb = File(ServerEnv.get("DB_PATH") ?: "pinvault.db").absoluteFile
+        // Room for the copy, next to a live server that keeps writing there.
+        val needed = listOf(realDb, File(realDb.path + "-wal")).filter { it.isFile }.sumOf { it.length() } +
+            (File(ServerEnv.get("CERTS_DIR") ?: "certs").walkTopDown().filter { it.isFile }.sumOf { it.length() }) + FREE_SPACE_MARGIN
+        val free = root.toFile().usableSpace
+        if (free in 1 until needed) {
+            findings += Finding(Level.FAIL, "Not enough free space in $root for the copy the check needs (${needed / (1024 * 1024)} MB with a margin, " +
+                "${free / (1024 * 1024)} MB free); a copy there would leave the running server without room. Set PREFLIGHT_WORK_DIR to another disk.")
+            return findings
+        }
+        val workPath = Files.createTempDirectory(root, RUN_PREFIX, owner)
+        val work = workPath.toFile()
+        val cleanup = Thread { deleteTree(workPath) }
+        runCatching { Runtime.getRuntime().addShutdownHook(cleanup) }
         val stdout = System.out
         try {
             val copied = mutableListOf<String>()
 
             // ── The database and the dashboard's saved settings ─────────────
-            val realDb = File(ServerEnv.get("DB_PATH") ?: "pinvault.db").absoluteFile
             val db = File(work, "db/${realDb.name}").also { it.parentFile.mkdirs() }
             val existing = realDb.isFile
             if (existing) {
@@ -197,10 +234,42 @@ object Preflight {
             certsCopy = null
             ServerEnv.overrides = outerOverrides
             ServerEnv.overlay = outerOverlay
-            work.deleteRecursively()
+            if (!deleteTree(workPath)) {
+                findings += Finding(Level.FAIL, "The copy at ${work.path} (database, keystores, signing keys) could not be deleted completely — delete it.")
+            }
+            // Not while the JVM is already shutting down (it then runs the hook itself).
+            runCatching { Runtime.getRuntime().removeShutdownHook(cleanup) }
         }
         return findings
     }
+
+    private const val RUN_PREFIX = "run-"
+
+    /**
+     * `<base>/pinvault-preflight-<user>`: made 0700 if missing; refused when
+     * it is a link, is not a directory, belongs to another user or is open to
+     * others — whoever could write there could swap a copy's files for links.
+     */
+    private fun privateRoot(base: Path): Path {
+        val user = System.getProperty("user.name").orEmpty().filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "user" }
+        val root = base.resolve("pinvault-preflight-$user")
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            runCatching { Files.createDirectory(root, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))) }
+        }
+        check(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(root)) { "$root is not a directory of its own (a link?): the check does not use it." }
+        val ownerName = Files.getOwner(root, LinkOption.NOFOLLOW_LINKS).name
+        check(ownerName == System.getProperty("user.name")) { "$root belongs to $ownerName, not to this user: the check does not use it." }
+        val open = Files.getPosixFilePermissions(root, LinkOption.NOFOLLOW_LINKS) -
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE)
+        check(open.isEmpty()) { "$root is open to others ($open): the check does not use it. chmod 700 it." }
+        return root
+    }
+
+    /** Deletes [path] and everything under it without following links (a link is removed, not what it points to). */
+    @OptIn(ExperimentalPathApi::class)
+    private fun deleteTree(path: Path): Boolean = runCatching { path.deleteRecursively(); true }.getOrDefault(false)
+    private const val LEFTOVER_AGE_MS = 60L * 60 * 1000
+    private const val FREE_SPACE_MARGIN = 64L * 1024 * 1024
 
     /** A consistent copy of a live SQLite database (WAL included), opened read-only. */
     private fun backupDatabase(from: File, to: File) {

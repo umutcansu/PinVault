@@ -181,8 +181,20 @@ class CertificateService(
     @Volatile
     private var casSealed = false
 
-    /** No CA is generated after this ([casSealed]). Main calls it once the start-up block made what it makes. */
+    /**
+     * The client CA certificate in force from [sealCas] on. A `client-ca.jks`
+     * put in place under a running server (a CA staged for "Rotating the
+     * client CA") used to sign the next enrollment at once and rewrite the
+     * truststore, while the mTLS listeners kept the old truststore until some
+     * unrelated restart: the fleet's cut-over happened at an unplanned moment.
+     * It takes effect at the next start, like every CA change.
+     */
+    @Volatile
+    private var sealedClientCa: ByteArray? = null
+
+    /** No CA is generated after this ([casSealed]), and the client CA in use is fixed ([sealedClientCa]). Main calls it once the start-up block made what it makes. */
     fun sealCas() {
+        sealedClientCa = loadClientCa()?.second?.encoded
         casSealed = true
     }
 
@@ -1157,6 +1169,12 @@ class CertificateService(
      */
     fun ensureClientCa(): X509Certificate {
         loadClientCa()?.let { (_, cert) ->
+            sealedClientCa?.let { sealed ->
+                check(cert.encoded.contentEquals(sealed)) {
+                    "${clientCaFile.name} holds another CA than the one this server started with (SPKI now ${spkiSha256(cert.publicKey)}). " +
+                        "A client CA change takes effect at the next start: restart the server to switch, or put the file back."
+                }
+            }
             // The truststore entry is the CA in the file, always: a CA file put in place by hand
             // (a prepared new CA, see "Rotating the client CA") used to leave the listeners
             // trusting the old one, so nothing the new CA signed could connect.
@@ -1683,31 +1701,47 @@ class CertificateService(
          * @throws IllegalArgumentException for a key of any other kind.
          */
         fun signatureAlgorithm(key: java.security.Key): String = when (key) {
-            is java.security.interfaces.ECKey -> when (key.params.order.bitLength()) {
-                256 -> "SHA256withECDSA"
-                384 -> "SHA384withECDSA"
-                521 -> "SHA512withECDSA"
+            // By the curve's name, never by its size: brainpoolP256r1 and secp256k1 are 256-bit too.
+            is java.security.interfaces.ECKey -> when (namedCurve(key.params)) {
+                "P-256" -> "SHA256withECDSA"
+                "P-384" -> "SHA384withECDSA"
+                "P-521" -> "SHA512withECDSA"
                 else -> throw IllegalArgumentException(
-                    "an EC key on a ${key.params.order.bitLength()}-bit curve is not one this server signs certificates with (P-256, P-384 or P-521)"
+                    "an EC key on a ${key.params.order.bitLength()}-bit curve other than P-256, P-384 or P-521 is not one this server signs certificates with"
                 )
             }
-            is java.security.interfaces.RSAKey -> if (key.modulus.bitLength() >= 3072) "SHA384withRSA" else "SHA256withRSA"
+            is java.security.interfaces.RSAKey -> when {
+                key.modulus.bitLength() < MIN_RSA_BITS -> throw IllegalArgumentException(
+                    "an RSA key of ${key.modulus.bitLength()} bits is too short (at least $MIN_RSA_BITS)"
+                )
+                key.modulus.bitLength() >= 3072 -> "SHA384withRSA"
+                else -> "SHA256withRSA"
+            }
             else -> throw IllegalArgumentException(
                 "a key of kind ${key.algorithm} is not one this server signs certificates with (RSA, or EC on P-256, P-384 or P-521)"
             )
         }
 
-        /** `RSA 2048`, `EC P-384`, … for the dashboard and logs; the algorithm's name for anything else. */
-        fun keyKind(key: java.security.PublicKey): String = when (key) {
-            is java.security.interfaces.RSAKey -> "RSA ${key.modulus.bitLength()}"
-            is java.security.interfaces.ECKey -> when (val bits = key.params.order.bitLength()) {
-                256 -> if (key.params.curve.field.fieldSize == 256 && key.params.curve.a.signum() != 0) "EC P-256" else "EC 256-bit"
-                384 -> "EC P-384"
-                521 -> "EC P-521"
-                else -> "EC $bits-bit"
-            }
-            else -> key.algorithm
-        }
+        /** RSA keys shorter than this are refused wherever the server signs over one. */
+        const val MIN_RSA_BITS = 2048
+
+        /**
+         * `RSA 2048`, `EC P-384`, … for the dashboard, logs and approval cards:
+         * by the key's OIDs ([KeyKind]), so another 256-bit curve never reads
+         * as P-256. The algorithm's name for a key nothing else is known of.
+         */
+        fun keyKind(key: java.security.PublicKey): String =
+            KeyKind.of(key.encoded).takeIf { it.algorithm != "unknown" }?.label ?: key.algorithm
+
+        /** `P-256`, `P-384` or `P-521` when [params] are that curve's (compared in full); null for any other. */
+        fun namedCurve(params: java.security.spec.ECParameterSpec): String? =
+            listOf("secp256r1" to "P-256", "secp384r1" to "P-384", "secp521r1" to "P-521").firstOrNull { (jdk, _) ->
+                val named = java.security.AlgorithmParameters.getInstance("EC").apply {
+                    init(java.security.spec.ECGenParameterSpec(jdk))
+                }.getParameterSpec(java.security.spec.ECParameterSpec::class.java)
+                named.curve == params.curve && named.generator == params.generator &&
+                    named.order == params.order && named.cofactor == params.cofactor
+            }?.second
         /**
          * Password protecting the server's own keystores (`*.jks`), the client
          * truststore and the stored host client certificates. Sourced from the

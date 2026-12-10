@@ -192,6 +192,7 @@ services:
       # İmzalama anahtarı setleri: uygulamaya gömülü kurtarma anahtar(lar)ı.
       RECOVERY_PUBLIC_KEYS: ${RECOVERY_PUBLIC_KEYS:-}
       RECOVERY_REQUIRED_SIGNATURES: ${RECOVERY_REQUIRED_SIGNATURES:-}
+      APP_REQUIRED_SIGNATURES: ${APP_REQUIRED_SIGNATURES:-}
       # Sahadaki başka uygulama kuşakları (başka kurtarma anahtarı ya da eşik taşıyan sürümler):
       # <ad>:<anahtar>|<anahtar>:<kurtarma eşiği>[:<imza eşiği>];<ad>:…
       RECOVERY_GENERATIONS: ${RECOVERY_GENERATIONS:-}

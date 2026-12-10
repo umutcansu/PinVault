@@ -106,6 +106,25 @@ class ConfigApiBlockRulesTest {
     }
 
     @Test
+    fun `a block cannot ask for more signatures than are ever read`() {
+        val seventeen = List(17) { newKey() }
+        val signing = constructed(keys = seventeen, required = 17).configurationError()
+        assertTrue(signing, signing!!.contains("at most 16 signatures are read") && signing.contains("requiredSignatures(17)"))
+        assertNull(constructed(keys = seventeen, required = 16).configurationError())
+
+        val recovery = constructed(recovery = List(17) { newKey() }, requiredRecovery = 17).configurationError()
+        assertTrue(recovery, recovery!!.contains("at most 16 signatures are read") && recovery.contains("requiredRecoverySignatures(17)"))
+        assertNull(constructed(recovery = List(16) { newKey() }, requiredRecovery = 16).configurationError())
+
+        try {
+            builder().signaturePublicKeys(*seventeen.toTypedArray()).requiredSignatures(17).build()
+            fail("the builder refuses it too")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message, e.message!!.contains("at most 16 signatures are read"))
+        }
+    }
+
+    @Test
     fun `the builder still throws on the key rules`() {
         try {
             builder().signaturePublicKeys(key, secondKey).requiredSignatures(3).build()

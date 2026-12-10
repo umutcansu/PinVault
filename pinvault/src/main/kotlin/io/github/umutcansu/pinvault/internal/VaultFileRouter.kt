@@ -217,6 +217,13 @@ internal class VaultFileRouter(
                     guard?.refreshSignatures(
                         file, storage, storedVerifier(file), signatureEntries(response, client.block.serverScope)
                     )
+                    // The refresh found the stored copy unreadable and deleted it: not "current".
+                    if (guard != null && !storage.exists(file.key)) {
+                        return VaultFileResult.Failed(
+                            file.key,
+                            "Vault file '${file.key}': the stored copy did not open for this file and version and was deleted; the next fetch downloads it again."
+                        )
+                    }
                 }
                 return VaultFileResult.AlreadyCurrent(file.key, knownVersion)
             }
@@ -635,7 +642,11 @@ internal class VaultFileRouter(
         val client = clients[file.configApiId] ?: return null
         val trust = trustFor(file, client)?.takeIf { it.isEnabled } ?: return null
         val scope = client.block.serverScope
-        return StoredVerifier(schemeOf(scope), unavailable = trust::missingKeySetReason) { plaintext, version, entries ->
+        return StoredVerifier(
+            schemeOf(scope),
+            unavailable = trust::missingKeySetReason,
+            verifiedEntries = { plaintext, version, entries -> trust.vaultEntriesThatVerify(file.key, version, plaintext, entries, scope) }
+        ) { plaintext, version, entries ->
             if (entries.isEmpty()) {
                 "it carries no signature but a verifying key is configured"
             } else {

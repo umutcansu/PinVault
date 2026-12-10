@@ -14,8 +14,9 @@
 # setini yeni kütüphanedeki uygulamalar reddeder mi. Çıkış kodu 0 = hazır,
 # 1 = hazır değil (FAIL satırları ne yapılacağını söyler).
 #
-# Kopya /data/.preflight altında geçici bir klasöre alınır (container'ın /tmp'si
-# küçük olabilir) ve iş bitince silinir. Harici (command) imzalayıcıya her
+# Kopya /data/.preflight/pinvault-preflight-<kullanıcı>/ (yalnız sunucu kullanıcısının,
+# 0700) altında geçici bir klasöre alınır (container'ın /tmp'si küçük olabilir) ve iş
+# bitince silinir; yarıda kesilen bir kontrolün bıraktığını bir sonraki siler. Harici (command) imzalayıcıya her
 # açılıştaki gibi bir imza isteği gider; HSM'de anahtar üretilmez.
 #
 # Not: `docker compose build` imajı yeniler; çalışan container eski imajla devam

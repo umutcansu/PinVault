@@ -235,6 +235,65 @@ final class VaultFileGuardTests: XCTestCase {
         XCTAssertEqual(f.load(file("ts")), content)
     }
 
+    func testEntriesSentAlongWithOneGoodSignatureDoNotPushARecordedSignatureOutOfTheRecord() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let recorded = try XCTUnwrap(meta.signatures("ts")?.entries.first)
+
+        // One answer meets the threshold of one with the new key's signature, and fills the
+        // rest of the sixteen with entries that verify for nothing: a stranger's signatures and junk.
+        let stranger = TestSigner()
+        let good = SignatureEntry(keyId: nil, signature: nextSigner.vaultV1("ts", 3, content))
+        let filler = (0..<10).map { _ in SignatureEntry(keyId: nil, signature: stranger.vaultV1("ts", 3, content)) } +
+            (0..<5).map { SignatureEntry(keyId: nil, signature: "AAAA\($0)") }
+        api.answer(VaultFetchResponse(content: Data(), version: 3, notModified: true, signatures: [good] + filler))
+        guard case .alreadyCurrent = await f.fetch(file("ts")) else { return XCTFail() }
+
+        XCTAssertEqual(meta.signatures("ts")?.entries, [good, recorded],
+                       "only the entry that verifies is taken, the recorded one stays behind it")
+        // The new key goes again: the copy still reads by the signature on record.
+        XCTAssertEqual(fixture(blockTrusting(signer.pub)).load(file("ts")), content)
+        XCTAssertTrue(try storage.exists(key: "ts"))
+        XCTAssertTrue(removed.get().isEmpty)
+    }
+
+    func testOneGoodSignatureSentSixteenTimesDoesNotPushARecordedSignatureOutOfTheRecord() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let recorded = try XCTUnwrap(meta.signatures("ts")?.entries.first)
+
+        let good = SignatureEntry(keyId: nil, signature: nextSigner.vaultV1("ts", 3, content))
+        api.answer(VaultFetchResponse(content: Data(), version: 3, notModified: true, signatures: Array(repeating: good, count: 16)))
+        guard case .alreadyCurrent = await f.fetch(file("ts")) else { return XCTFail() }
+
+        XCTAssertEqual(meta.signatures("ts")?.entries, [good, recorded])
+        XCTAssertEqual(fixture(blockTrusting(signer.pub)).load(file("ts")), content)
+    }
+
+    func testACopyTheStoreDeletedBecauseItDidNotOpenIsAnIntegrityFailureAlsoOnNotModified() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+
+        // The server sends the new key's signature with "not modified"; reading the copy
+        // to check it finds one that does not open, and the store deletes it.
+        storage.dropOnLoad.set(true)
+        api.answer(notModified(3, signature: nextSigner.vaultV1("ts", 3, content)))
+        let result = await f.fetch(file("ts"))
+        storage.dropOnLoad.set(false)
+        guard case .failed = result else { return XCTFail("the fetch does not call a deleted copy current: \(result)") }
+
+        XCTAssertFalse(try storage.exists(key: "ts"))
+        XCTAssertEqual(removed.get().map(\.0), ["ts"], "the app hears of it")
+        XCTAssertEqual(f.status(file("ts")), .integrityFailed)
+        XCTAssertNil(meta.signatures("ts"), "no signatures are kept for a copy that is gone")
+    }
+
     func testAFetchedFileIsReadBackOnlyWhileItsStoredSignatureStillVerifies() async throws {
         let content = Data(utf8: "truststore")
         let f = fixture(block())

@@ -3,17 +3,20 @@ Main.kt: null, "", "ES256" -> com.example.pinvault.server.service.attestation.Pi
 route/HostRoutes.kt: val sslContext = javax.net.ssl.SSLContext.getInstance("TLS")
 route/VaultRoutes.kt: java.security.KeyFactory.getInstance("RSA")
 service/AndroidKeyAttestation.kt: const val KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17"
+service/CertificateService.kt: "P-256" -> "SHA256withECDSA"
+service/CertificateService.kt: "P-384" -> "SHA384withECDSA"
+service/CertificateService.kt: "P-521" -> "SHA512withECDSA"
 service/CertificateService.kt: .apply { initialize(java.security.spec.ECGenParameterSpec(keyOptions.clientCaCurve.jdkName)) }.generateKeyPair()
-service/CertificateService.kt: 256 -> "SHA256withECDSA"
-service/CertificateService.kt: 384 -> "SHA384withECDSA"
-service/CertificateService.kt: 521 -> "SHA512withECDSA"
 service/CertificateService.kt: KeyPairGenerator.getInstance("RSA").apply { initialize(keyOptions.serverCertKey.bits) }.generateKeyPair()
 service/CertificateService.kt: builder.build(JcaContentSignerBuilder(signatureAlgorithm(caKey)).build(caKey))  ×3
 service/CertificateService.kt: builder.build(JcaContentSignerBuilder(signatureAlgorithm(keyPair.private)).build(keyPair.private))  ×3
-service/CertificateService.kt: is java.security.interfaces.RSAKey -> if (key.modulus.bitLength() >= 3072) "SHA384withRSA" else "SHA256withRSA"
+service/CertificateService.kt: else -> "SHA256withRSA"
+service/CertificateService.kt: init(java.security.spec.ECGenParameterSpec(jdk))
 service/CertificateService.kt: java.security.KeyFactory.getInstance("RSA")
 service/CertificateService.kt: java.security.Signature.getInstance(algorithm).apply { initVerify(publicKey); update(probe) }.verify(signature)
+service/CertificateService.kt: key.modulus.bitLength() >= 3072 -> "SHA384withRSA"
 service/CertificateService.kt: keyPairGen.initialize(2048)
+service/CertificateService.kt: listOf("secp256r1" to "P-256", "secp384r1" to "P-384", "secp521r1" to "P-521").firstOrNull { (jdk, _) ->
 service/CertificateService.kt: org.bouncycastle.asn1.sec.SECObjectIdentifiers.secp256r1,
 service/CertificateService.kt: org.bouncycastle.asn1.sec.SECObjectIdentifiers.secp384r1
 service/CertificateService.kt: private const val CLIENT_AUTH_EKU = "1.3.6.1.5.5.7.3.2"

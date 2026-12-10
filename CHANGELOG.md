@@ -2,6 +2,26 @@
 
 ## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 
+- **Security review 2026-12-10 of everything after 2.17.1** (report
+  `qa-evidence/security-review-2026-12-10.md`, no high or medium finding). Server:
+  a vault "not modified" reads and signs the file only within the download slots
+  and signs an alias's own version; strict JSON types in a signing-key set
+  (`SigningKeySetService.shapeProblem`, also judged for the published set), at most
+  16 required signatures, 409 when a concurrent upload stored the version;
+  `APP_REQUIRED_SIGNATURES` for the default generation; no start with a recovery
+  key that is also a signer; the client CA fixed at start; key kinds by OID and RSA
+  ≥ 2048 where the server signs over an uploaded key; the approval card keeps every
+  signature entry's place; preflight sweeps leftovers, checks free space, reports a
+  failed delete and deletes its copy on shutdown. Libraries (Android and iOS): a 304
+  keeps only signatures that verify one by one, one per key (`vaultEntriesThatVerify`),
+  a copy dropped during the refresh is an integrity failure and the fetch answers
+  `Failed`, a stored set over 32 keys or
+  asking for more than 16 signatures blocks instead of falling back, blocks above 16
+  fail at start, the 2.17.1 fingerprint (`legacyAnchorsFingerprint`, iOS also
+  `legacyRecoveryFingerprint`) keeps watermarks and the key-set floor across the
+  upgrade (Android: also the key-set version on record, so the first offline start
+  still enforces a missing set). `signing-keys.sh sign` shows what it signs. E2E U06,
+  U05 (leftover copy).
 - **Server: a check before an upgrade.** `pinvault-demo-server --preflight`
   (sample-host: `./scripts/preflight.sh`, which builds the new image first) runs
   this version's start-up on a copy of the data (SQLite backup, saved settings,

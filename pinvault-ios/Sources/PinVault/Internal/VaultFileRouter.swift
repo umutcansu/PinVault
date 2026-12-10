@@ -215,6 +215,13 @@ final class VaultFileRouter: Sendable {
                     // the old key stops being trusted.
                     vaultGuard?.refreshSignatures(
                         file, storage, storedVerifier(file), offered: signatureEntries(response, client.block.serverScope))
+                    // The refresh found the stored copy unreadable and deleted it: not "current".
+                    if vaultGuard != nil, (try? storage.exists(key: file.key)) == false {
+                        return .failed(
+                            key: file.key,
+                            reason: "Vault file '\(file.key)': the stored copy did not open for this file and version and was deleted; the next fetch downloads it again."
+                        )
+                    }
                 }
                 return .alreadyCurrent(key: file.key, version: knownVersion)
             }
@@ -585,7 +592,12 @@ final class VaultFileRouter: Sendable {
         guard let client = clients[file.configApiId], let trust = trustFor(file, client), trust.isEnabled else { return nil }
         let scope = client.block.serverScope
         let key = file.key
-        return StoredVerifier(scheme: Self.schemeOf(scope)) { plaintext, version, entries in
+        return StoredVerifier(
+            scheme: Self.schemeOf(scope),
+            verifiedEntries: { plaintext, version, entries in
+                try trust.vaultEntriesThatVerify(key: key, version: version, plaintext: plaintext, entries: entries, serverScope: scope)
+            }
+        ) { plaintext, version, entries in
             if entries.isEmpty { return "it carries no signature but a verifying key is configured" }
             let verification = try trust.verifyVaultFile(key: key, version: version, plaintext: plaintext, entries: entries, serverScope: scope)
             return verification.ok ? nil : "signature verification failed — possible tampering.\(verification.detail)"

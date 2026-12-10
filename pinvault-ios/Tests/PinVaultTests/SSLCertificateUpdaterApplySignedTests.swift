@@ -160,6 +160,42 @@ final class SSLCertificateUpdaterApplySignedTests: XCTestCase {
         XCTAssertEqual(healed, .updated(newVersion: 6))
     }
 
+    func testAKeySetFloorAnOlderLibraryRecordedForTheSameRecoveryKeysStillHolds() async throws {
+        // Recovery keys that include a key of a kind the library does not verify with:
+        // libraries up to 2.17.1 left it out of the recovery fingerprint (the floor's epoch).
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "spki-classes", withExtension: "json", subdirectory: "Fixtures/parity"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
+        let ed25519 = try XCTUnwrap(cases.first { $0["name"] as? String == "Ed25519" }?["text"] as? String)
+        let mirror = WatermarkMirrorTests.MemoryMirror()
+        store = CertificateConfigStore(prefs: InMemoryPreferences(), mirror: mirror)
+        let now = self.now
+        store.clock = { now }
+        let t = SignatureTrust(configApiId: "default", builtInKeys: [keyA.pub], builtInThreshold: 1,
+                               recoveryKeys: [recovery.pub, ed25519], recoveryThreshold: 1, store: keyStore)
+        XCTAssertNotEqual(t.recoveryFingerprint(), t.legacyRecoveryFingerprint())
+        let floorStore = store!
+        t.setFloorProvider { try floorStore.keySetFloor() }
+
+        // A 2.17.1 library applied set v2 (it revoked key A) and recorded the floor; the set's
+        // own record is gone since (the container put back from before the rotation).
+        var values = mirror.values
+        values.floorVersion = 2
+        values.floorAnchors = t.legacyRecoveryFingerprint()
+        mirror.write(values)
+
+        let u = updater(trust: t)
+        let forged = await u.applySigned(signed(payload(5, issuedAt: now), signer: keyA))
+        guard case .failed(let reason, _) = forged else { return XCTFail("a revoked key's config was applied: \(forged)") }
+        XCTAssertTrue(reason.contains("older than"), reason)
+        XCTAssertEqual(try store.keySetFloor()?.version, 2, "the floor is not lowered")
+
+        // The set coming back lifts it; the floor is recorded under today's fingerprint.
+        let healed = await u.applySigned(signed(payload(6, issuedAt: now + 1), signer: keyB, keySet: keySet(2, [keyB])))
+        XCTAssertEqual(healed, .updated(newVersion: 6))
+        XCTAssertEqual(try store.keySetFloor(), KeySetFloor(version: 2, anchors: t.recoveryFingerprint()))
+    }
+
     // Kotlin `missingKeySet`: below the floor the stored config is taken out of
     // the sessions and kept; the set coming back with the same envelope loads it.
     func testBelowTheKeySetFloorTheStoredConfigIsUnloadedAndComesBackWithTheSet() async throws {

@@ -166,12 +166,20 @@ final class SignatureTrust: Sendable {
     /// this library verifies with its kind: a library that later learns a kind
     /// then computes the same value, and no update of the library alone resets
     /// what the device remembers.
-    func anchorsFingerprint() -> String {
+    func anchorsFingerprint() -> String { Self.anchorsText(builtInThreshold, builtInAll, recoveryThreshold, recoveryAll) }
+
+    /// ``anchorsFingerprint()`` as libraries up to 2.17.1 computed it: only the
+    /// keys they verified with (a compiled-in RSA or other non-EC key was left
+    /// out). A device whose stored fingerprint equals this one met the SAME
+    /// build, read by an older library: nothing is reset for it.
+    func legacyAnchorsFingerprint() -> String { Self.anchorsText(builtInThreshold, builtInKeys, recoveryThreshold, recoveryKeys) }
+
+    private static func anchorsText(_ signingThreshold: Int, _ signing: [String], _ recoveryThreshold: Int, _ recovery: [String]) -> String {
         var text = "pinvault-trust-anchors:v1\n"
-        text += "signing:\(builtInThreshold)\n"
-        for key in builtInAll.sorted() { text += key + "\n" }
+        text += "signing:\(signingThreshold)\n"
+        for key in signing.sorted() { text += key + "\n" }
         text += "recovery:\(recoveryThreshold)\n"
-        for key in recoveryAll.sorted() { text += key + "\n" }
+        for key in recovery.sorted() { text += key + "\n" }
         return Hashing.sha256Hex(Data(text.utf8))
     }
 
@@ -188,15 +196,21 @@ final class SignatureTrust: Sendable {
         // Without recovery keys no set is ever applied (version 0): no floor to read.
         if recoveryKeys.isEmpty { return false }
         guard let provider = floorProvider.get(), let floor = try provider() else { return false }
-        if let anchors = floor.anchors, anchors != recoveryFingerprint() { return false }
+        // The floor recorded by a library up to 2.17.1 for the same recovery keys is the same epoch.
+        if let anchors = floor.anchors, anchors != recoveryFingerprint(), anchors != legacyRecoveryFingerprint() { return false }
         return try keySetVersion() < floor.version
     }
 
     /// Fingerprint of the recovery keys and their threshold: what decides
     /// whether a stored signing-key set still verifies (the floor's epoch).
-    func recoveryFingerprint() -> String {
-        var text = "pinvault-recovery-anchors:v1\nrecovery:\(recoveryThreshold)\n"
-        for key in recoveryAll.sorted() { text += key + "\n" }
+    func recoveryFingerprint() -> String { Self.recoveryText(recoveryThreshold, recoveryAll) }
+
+    /// ``recoveryFingerprint()`` as libraries up to 2.17.1 computed it (verifying keys only).
+    func legacyRecoveryFingerprint() -> String { Self.recoveryText(recoveryThreshold, recoveryKeys) }
+
+    private static func recoveryText(_ threshold: Int, _ keys: [String]) -> String {
+        var text = "pinvault-recovery-anchors:v1\nrecovery:\(threshold)\n"
+        for key in keys.sorted() { text += key + "\n" }
         return Hashing.sha256Hex(Data(text.utf8))
     }
 
@@ -302,6 +316,32 @@ final class SignatureTrust: Sendable {
             ConfigSignatureVerifier.vaultCanonicalV2(configApiId: $0, key: key, version: version, plaintext: plaintext)
         } ?? ConfigSignatureVerifier.vaultCanonical(key: key, version: version, plaintext: plaintext)
         return try evaluate(canonical, entries)
+    }
+
+    /// The entries of `entries` that are each a valid signature of the vault
+    /// file by a key trusted now (the threshold is not asked): a caller that
+    /// keeps signatures keeps only these, so an answer that met the threshold
+    /// with one good signature cannot slip unverified entries in with it.
+    /// Empty below the key-set floor.
+    func vaultEntriesThatVerify(
+        key: String,
+        version: Int,
+        plaintext: Data,
+        entries: [SignatureEntry],
+        serverScope: String? = nil
+    ) throws -> [SignatureEntry] {
+        if try keySetBelowFloor() { return [] }
+        let canonical = serverScope.map {
+            ConfigSignatureVerifier.vaultCanonicalV2(configApiId: $0, key: key, version: version, plaintext: plaintext)
+        } ?? ConfigSignatureVerifier.vaultCanonical(key: key, version: version, plaintext: plaintext)
+        let keys = try currentSet()?.keys ?? builtInKeys
+        // One entry per key: the same good signature sent sixteen times, or sixteen
+        // fresh ones by one key, must not fill the record either.
+        var used = Set<String>()
+        return entries.prefix(Self.maxEntries).filter { entry in
+            guard let key = validSigners(canonical, [entry], keys.filter { !used.contains($0) }).first else { return false }
+            return used.insert(key).inserted
+        }
     }
 
     private func evaluate(_ payload: String, _ entries: [SignatureEntry]) throws -> Verification {
@@ -463,7 +503,10 @@ final class SignatureTrust: Sendable {
         }
         let raw = (parsed.keys ?? []).compactMap { $0 }
         if raw.count > Self.maxSetKeys {
-            throw Self.rejected("Signing-key set rejected — more than \(Self.maxSetKeys) keys.")
+            // After the recovery signatures verified: a stored set refused here blocks
+            // verification until a newer one, never falls back to the compiled-in keys
+            // (2.17.1 left blank entries out of the count, so such a set may be on record).
+            throw KeyListRefused(version: parsed.version, message: "Signing-key set rejected — more than \(Self.maxSetKeys) keys.")
         }
         // Every entry is read by one rule (`SpkiKeys`). A key that is no key
         // refuses the set. A well-formed key of a kind this library does not
@@ -491,6 +534,12 @@ final class SignatureTrust: Sendable {
         // A set can raise the number of signatures a config needs, never lower
         // it below what the app itself demands.
         let required = max(builtInThreshold, parsed.requiredSignatures ?? 1)
+        if required > Self.maxEntries {
+            throw KeyListRefused(
+                version: parsed.version,
+                message: "Signing-key set rejected — it requires \(required) signatures, but at most \(Self.maxEntries) are read."
+            )
+        }
         if required > keys.count {
             throw KeyListRefused(
                 version: parsed.version,

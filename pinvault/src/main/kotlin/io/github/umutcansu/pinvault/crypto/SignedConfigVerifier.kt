@@ -46,6 +46,9 @@ internal class SignedConfigVerifier(
     /** See [SignatureTrust.anchorsFingerprint]. */
     fun anchorsFingerprint(): String = trust.anchorsFingerprint()
 
+    /** See [SignatureTrust.legacyAnchorsFingerprint]. */
+    fun legacyAnchorsFingerprint(): String = trust.legacyAnchorsFingerprint()
+
     /** See [SignatureTrust.rememberKeySetVersion]. */
     fun rememberKeySetVersion(provider: () -> Int?) = trust.rememberKeySetVersion(provider)
 

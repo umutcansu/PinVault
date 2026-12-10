@@ -291,9 +291,12 @@ class ChangeDescriber(
                 val classes = texts("keys").map { com.example.pinvault.server.service.signing.SigningKeys.keyClassOf(it).label }
                 // Each generation of apps in the field, and whether it would take this set: the upload's own check.
                 val payloadText = (json?.get("payload") as? JsonPrimitive)?.takeIf { it.isString }?.content
-                val entries = (json?.get("signatures") as? JsonArray)?.mapNotNull { entry ->
-                    ((entry as? JsonObject)?.get("signature") as? JsonPrimitive)?.takeIf { it.isString }
-                        ?.let { com.example.pinvault.server.model.SignatureEntry(signature = it.content) }
+                // Every entry keeps its place: devices read the first 16 entries, so an entry
+                // that is not a signature still takes one of them (an empty one verifies nothing).
+                val entries = (json?.get("signatures") as? JsonArray)?.map { entry ->
+                    com.example.pinvault.server.model.SignatureEntry(
+                        signature = ((entry as? JsonObject)?.get("signature") as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                    )
                 }.orEmpty()
                 val verdicts = if (payloadText != null && set != null) keySetVerdicts?.invoke(payloadText, entries).orEmpty() else emptyList()
                 val refusing = verdicts.filter { it.problem != null }

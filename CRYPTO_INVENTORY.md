@@ -258,8 +258,11 @@ see SECURE_OPERATIONS "Secrets in recorded traffic".
 
 "By the key" is one rule (`CertificateService.signatureAlgorithm`): the digest
 that goes with the signing key — EC P-256 with SHA-256, P-384 with SHA-384,
-P-521 with SHA-512; RSA below 3072 bits with SHA-256, from 3072 with SHA-384.
-A key of any other kind is refused by name. With the keys the server makes by
+P-521 with SHA-512 (the curve compared in full, never by its size: another
+256-bit curve is refused); RSA from 2048 to below 3072 bits with SHA-256, from
+3072 with SHA-384; RSA below 2048 bits is refused (2026-12-10). A key of any
+other kind is refused by name. Key kinds shown on cards and in the setup report
+are read by OID (`KeyKind`). With the keys the server makes by
 default nothing changed; a self-signed certificate over an *uploaded* RSA
 3072+ or P-384 key is signed with SHA-384 from its next renewal on.
 

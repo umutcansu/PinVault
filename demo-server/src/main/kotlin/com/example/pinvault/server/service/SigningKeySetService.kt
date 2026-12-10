@@ -43,7 +43,9 @@ class SigningKeySetService(
     recoveryKeys: List<String>,
     private val recoveryThreshold: Int = 1,
     /** The generations `RECOVERY_GENERATIONS` names, after `default` ([recoveryKeys], when it has any). */
-    moreGenerations: List<Generation> = emptyList()
+    moreGenerations: List<Generation> = emptyList(),
+    /** `requiredSignatures` compiled into the `default` generation's apps (`APP_REQUIRED_SIGNATURES`). */
+    defaultSignatureThreshold: Int = 1
 ) {
     /**
      * The recovery keys and thresholds compiled into one family of app
@@ -66,14 +68,17 @@ class SigningKeySetService(
             require(recoveryThreshold in 1..this.keys.size) {
                 "recovery generation '$name': ${this.keys.size} key(s) cannot give $recoveryThreshold signature(s)"
             }
-            require(signatureThreshold in 1..MAX_SET_KEYS) { "recovery generation '$name': a signature threshold of $signatureThreshold" }
+            // Devices read at most MAX_SIGNATURE_ENTRIES signatures: an app that asks for more verifies nothing.
+            require(signatureThreshold in 1..MAX_SIGNATURE_ENTRIES) {
+                "recovery generation '$name': a signature threshold of $signatureThreshold (devices read at most $MAX_SIGNATURE_ENTRIES signatures)"
+            }
         }
     }
 
     /** `default` first when it has keys, then the named ones in the order given. */
     val generations: List<Generation> =
         (recoveryKeys.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
-            ?.let { listOf(Generation(DEFAULT_GENERATION, it, recoveryThreshold)) } ?: emptyList()) + moreGenerations
+            ?.let { listOf(Generation(DEFAULT_GENERATION, it, recoveryThreshold, defaultSignatureThreshold)) } ?: emptyList()) + moreGenerations
 
     init {
         val names = generations.map { it.name.lowercase() }
@@ -82,6 +87,21 @@ class SigningKeySetService(
 
     /** Every generation's recovery keys: none of them may also sign configs. */
     private val recoveryPublicKeys: List<Pair<String, PublicKey>> = generations.flatMap { it.keys }.distinctBy { it.first }
+
+    init {
+        // Devices ignore a recovery key that is also one of their signing keys
+        // (SignatureTrust): a set this server counted as signed by it would reach
+        // them with one signature too few, and they would refuse it and every
+        // config that carries it.
+        val signerKeys = signing.signers.map { runCatching { SigningKeys.canonical(it.publicKeyBase64) }.getOrDefault(it.publicKeyBase64) }
+        recoveryPublicKeys.firstOrNull { it.first in signerKeys }?.let { (key, _) ->
+            val signer = signing.signers.first { runCatching { SigningKeys.canonical(it.publicKeyBase64) }.getOrNull() == key }
+            throw IllegalArgumentException(
+                "Recovery key ${SigningKeys.keyIdOf(key).take(12)}… is also the key of signer '${signer.name}'. Devices ignore a " +
+                    "recovery key that signs configs, so the sets it signs would not count there: keep recovery keys offline and apart."
+            )
+        }
+    }
 
     /** The `default` generation, for the fields that have always described "the" recovery keys. */
     private val defaultGeneration: Generation? = generations.firstOrNull { it.name == DEFAULT_GENERATION }
@@ -141,6 +161,10 @@ class SigningKeySetService(
         if (!enabled) return emptyList()
         val set = store.latest() ?: return emptyList()
         val next = set.version + 1
+        shapeProblem(set.payload)?.let { problem ->
+            return listOf(SetProblem(SetProblem.REFUSED_ENTRY, "The published signing-key set v${set.version} has a field devices read " +
+                "differently: $problem Android and iOS may disagree on it: publish version $next with plain JSON types.", set.version))
+        }
         val parsed = parse(set.payload)
             ?: return listOf(SetProblem(SetProblem.REFUSED_ENTRY, "The published signing-key set v${set.version} does not read as a set " +
                 "(a key that is not a JSON string, broken JSON). Devices refuse it and every config that carries it: publish version $next.", set.version))
@@ -208,6 +232,8 @@ class SigningKeySetService(
                 signed < generation.recoveryThreshold ->
                     "$signed of ${generation.recoveryThreshold} required recovery signature(s) are valid" +
                         (if (digestHint(payload, signatures, generation.keys)) " (a signature made with another digest than SHA-256 does not count)" else "") + "."
+                required > MAX_SIGNATURE_ENTRIES ->
+                    "its apps would need $required signatures on every config, but devices read at most $MAX_SIGNATURE_ENTRIES."
                 required > parsed.keys.size ->
                     "its apps need $required signature(s) on every config, but the set lists ${parsed.keys.size} key(s)."
                 activeListed < required ->
@@ -328,6 +354,7 @@ class SigningKeySetService(
         // Recovery signatures first, generation by generation: what follows reads a
         // payload nobody may have vouched for.
         recoveryProblem(wire.payload, wire.signatures)?.let { throw Rejected(it) }
+        shapeProblem(wire.payload)?.let { throw Rejected(it) }
         val parsed = parse(wire.payload) ?: throw Rejected("The payload is not a signing-key set.")
         if (parsed.type != TYPE) throw Rejected("type must be \"$TYPE\".")
         if (parsed.version <= 0) throw Rejected("version must be positive.")
@@ -355,6 +382,9 @@ class SigningKeySetService(
         if (parsed.requiredSignatures < 1) throw Rejected("requiredSignatures must be at least 1 (got ${parsed.requiredSignatures}).")
         if (parsed.requiredSignatures > parsed.keys.size) {
             throw Rejected("requiredSignatures ${parsed.requiredSignatures} exceeds the ${parsed.keys.size} listed key(s).")
+        }
+        if (parsed.requiredSignatures > MAX_SIGNATURE_ENTRIES) {
+            throw Rejected("requiredSignatures ${parsed.requiredSignatures}: devices read at most $MAX_SIGNATURE_ENTRIES signatures, so nothing would verify.")
         }
         // A set may say which Config APIs it is for; a block with `serverScope`
         // refuses one that does not list its own. Every Config API here relays
@@ -396,7 +426,7 @@ class SigningKeySetService(
             )
         }
 
-        store.add(
+        val stored = store.add(
             StoredKeySet(
                 version = parsed.version,
                 payload = wire.payload,
@@ -405,6 +435,8 @@ class SigningKeySetService(
                 uploadedAt = Instant.now().toString()
             )
         )
+        // INSERT OR IGNORE: another upload of the same version got there first.
+        if (!stored) throw Rejected("version ${parsed.version} was stored by another upload just now; nothing was changed.", conflict = true)
         val keyIds = parsed.keys.map(SigningKeys::keyIdOf)
         val warnings = signing.signers.filter { it.keyId !in keyIds }.map {
             "Active signer '${it.name}' (${it.keyId.take(12)}…) is not in this set: devices that apply it " +
@@ -463,6 +495,46 @@ class SigningKeySetService(
         val scopes: List<String> = emptyList()
     )
 
+    /**
+     * The payload's fields as JSON types devices decode without guessing:
+     * `version` and `requiredSignatures` unquoted whole numbers, `keys` and
+     * `configApiIds` arrays of strings, `type` and `configApiId` strings.
+     * Android (Gson) reads `2.0` as 2 and `"5"` as 5, iOS refuses both, and
+     * [parse] used to read anything it could not as the default: one set,
+     * three answers. Null when every field present has its type.
+     */
+    fun shapeProblem(payload: String): String? {
+        val obj = try {
+            Json.parseToJsonElement(payload) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return "The payload is not a JSON object."
+        fun prim(name: String) = obj[name] as? kotlinx.serialization.json.JsonPrimitive
+        fun wholeNumber(name: String, required: Boolean): String? {
+            val element = obj[name] ?: return if (required) "$name is missing." else null
+            val p = element as? kotlinx.serialization.json.JsonPrimitive
+            return if (p == null || p.isString || !Regex("^-?[0-9]{1,9}$").matches(p.content)) {
+                "$name must be a whole number written without quotes, decimal point or exponent (got ${element.toString().take(24)})."
+            } else null
+        }
+        fun stringArray(name: String): String? {
+            val element = obj[name] ?: return null
+            val array = element as? kotlinx.serialization.json.JsonArray ?: return "$name must be an array of strings."
+            return if (array.all { (it as? kotlinx.serialization.json.JsonPrimitive)?.isString == true }) null
+            else "$name must be an array of strings."
+        }
+        fun string(name: String): String? {
+            val element = obj[name] ?: return null
+            return if (prim(name)?.isString == true) null else "$name must be a string."
+        }
+        return wholeNumber("version", required = true)
+            ?: wholeNumber("requiredSignatures", required = false)
+            ?: string("type")
+            ?: string("configApiId")
+            ?: (if (obj["keys"] == null) "keys is missing." else stringArray("keys"))
+            ?: stringArray("configApiIds")
+    }
+
     private fun parse(payload: String): Parsed? = try {
         val obj = Json.parseToJsonElement(payload) as JsonObject
         Parsed(
@@ -503,7 +575,8 @@ class SigningKeySetService(
                 signing = signing,
                 recoveryKeys = env["RECOVERY_PUBLIC_KEYS"]?.split(',').orEmpty(),
                 recoveryThreshold = recoveryThresholdFromEnv(env),
-                moreGenerations = generationsFromEnv(env)
+                moreGenerations = generationsFromEnv(env),
+                defaultSignatureThreshold = appRequiredSignaturesFromEnv(env)
             )
 
         /**
@@ -546,6 +619,20 @@ class SigningKeySetService(
             val names = generations.map { it.name.lowercase() }
             if (names.distinct().size != names.size) bad("a name is used twice")
             return generations
+        }
+
+        /**
+         * `APP_REQUIRED_SIGNATURES`: the `requiredSignatures` compiled into the
+         * apps of the `default` generation (unset = 1). A set cannot lower it,
+         * so the server must not relay a set that lists fewer keys, or fewer of
+         * its own signers, than those apps demand. A value that does not parse
+         * stops the start.
+         */
+        fun appRequiredSignaturesFromEnv(env: Map<String, String> = com.example.pinvault.server.service.ServerEnv.all()): Int {
+            val raw = env["APP_REQUIRED_SIGNATURES"]?.trim().orEmpty()
+            if (raw.isEmpty()) return 1
+            return raw.toIntOrNull()?.takeIf { it in 1..MAX_SIGNATURE_ENTRIES }
+                ?: error("APP_REQUIRED_SIGNATURES must be a whole number from 1 to $MAX_SIGNATURE_ENTRIES — the requiredSignatures your app is built with (got '${raw.take(16)}')")
         }
 
         /**

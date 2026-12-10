@@ -159,6 +159,44 @@ final class WatermarkMirrorTests: XCTestCase {
         XCTAssertEqual(try first.keySetFloor(), KeySetFloor(version: 0, anchors: "r2"))
     }
 
+    func testAFloorRecordedUnderTheLegacyRecoveryFingerprintIsTheSameEpoch() throws {
+        let mirror = MemoryMirror()
+        let store = CertificateConfigStore(prefs: InMemoryPreferences(), mirror: mirror)
+        // As a library up to 2.17.1 recorded it for the same recovery keys.
+        store.recordKeySetFloor(keySetVersion: 3, recoveryAnchors: "r-legacy")
+        store.recordKeySetFloor(keySetVersion: 1, recoveryAnchors: "r", sameEpochAs: "r-legacy")
+        XCTAssertEqual(try store.keySetFloor(), KeySetFloor(version: 3, anchors: "r"), "kept, and recorded under today's fingerprint")
+        // Anything else is still another epoch.
+        store.recordKeySetFloor(keySetVersion: 0, recoveryAnchors: "r2", sameEpochAs: "r-legacy")
+        XCTAssertEqual(try store.keySetFloor(), KeySetFloor(version: 0, anchors: "r2"))
+    }
+
+    func testRenamingTheTrustAnchorsLowersNothing() throws {
+        let mirror = MemoryMirror()
+        let store = CertificateConfigStore(prefs: InMemoryPreferences(), mirror: mirror)
+        try store.setTrustAnchorsSeen("legacy")
+        try store.save(config(4, issuedAt: 4_000))
+        let before = mirror.values
+        XCTAssertEqual(before.anchors, "legacy")
+        XCTAssertEqual(before.versions["a.com"], 4)
+
+        try store.renameTrustAnchors(from: "legacy", to: "today")
+        XCTAssertEqual(try store.trustAnchorsSeen(), "today")
+        XCTAssertEqual(mirror.values.anchors, "today")
+        XCTAssertEqual(mirror.values.versions, before.versions)
+        XCTAssertEqual(mirror.values.issuedAt, before.issuedAt)
+        // The sync that follows sees the same anchors in the copy: nothing is lowered then either.
+        store.reconcileMirror(keySetVersion: 0, anchors: "today")
+        XCTAssertEqual(mirror.values.versions, before.versions)
+
+        // A copy recorded under other anchors is not renamed (the store's own record is).
+        try store.setTrustAnchorsSeen("other")
+        let other = mirror.values
+        try store.renameTrustAnchors(from: "legacy", to: "today")
+        XCTAssertEqual(try store.trustAnchorsSeen(), "today")
+        XCTAssertEqual(mirror.values, other)
+    }
+
     func testAnUnreadableCopyIsNeitherTrustedNorOverwritten() throws {
         final class Broken: WatermarkMirror, @unchecked Sendable {
             var writes = 0

@@ -78,14 +78,17 @@ class VaultFileSignatureTest {
         return "pinvault-vault-file:v1:$key:$version:$hex"
     }
 
-    private fun ApplicationTestBuilder.configureApp(withSigner: Boolean = true) {
+    private fun ApplicationTestBuilder.configureApp(
+        withSigner: Boolean = true,
+        downloadSlots: com.example.pinvault.server.service.ConcurrencyLimiter? = com.example.pinvault.server.service.ConcurrencyLimiter(4)
+    ) {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         routing {
             // Vault administration is served by the management listener only.
             scopedVaultAdminRoutes(vaultFileStore, distStore, tokenStore, tokenService, publicKeyStore = publicKeyStore)
             vaultRoutes(testApi, vaultFileStore, distStore, tokenStore,
                 publicKeyStore, tokenService, encryptionService,
-                if (withSigner) signingService else null)
+                if (withSigner) signingService else null, downloadSlots = downloadSlots)
         }
     }
 
@@ -217,6 +220,48 @@ class VaultFileSignatureTest {
         // A client that does not ask gets none, as before.
         val old = client.get("/api/v1/vault/ts5?version=$current") { header("X-PinVault-Features", "redelivery,multisig,keyset") }
         assertNull(old.headers["X-Vault-Signature"])
+    }
+
+    @Test
+    fun `a not modified answer opens and signs the file only within the download slots`() = testApplication {
+        // No slot free for this address (as when four downloads are running from it).
+        configureApp(downloadSlots = com.example.pinvault.server.service.ConcurrencyLimiter(0))
+        val content = "slot-bound".toByteArray()
+        client.put("/api/v1/config-apis/$testApi/vault/ts7?policy=public") {
+            setBody(content); contentType(ContentType.Application.OctetStream)
+        }
+        val current = vaultFileStore.get(testApi, "ts7")!!.version
+        // Cold cache: the file would have to be read and signed. Without a slot the
+        // answer is a plain "not modified" (before: read and signed regardless).
+        val cold = client.get("/api/v1/vault/ts7?version=$current") { header("X-PinVault-Features", "keykinds") }
+        assertEquals(HttpStatusCode.NotModified, cold.status)
+        assertNull(cold.headers["X-Vault-Signature"])
+        assertNull(cold.headers["X-Vault-Signature-V2"])
+        // A download (also refused without a slot) is the same rule.
+        assertEquals(HttpStatusCode.TooManyRequests, client.get("/api/v1/vault/ts7?version=0").status)
+    }
+
+    @Test
+    fun `an alias gets the signatures of its own version on a not modified answer`() = testApplication {
+        configureApp()
+        val content = "aliased-bytes".toByteArray()
+        client.put("/api/v1/config-apis/$testApi/vault/ts8?policy=public") {
+            setBody(content); contentType(ContentType.Application.OctetStream)
+        }
+        // Bump the file so its version differs from the alias's own counter.
+        client.put("/api/v1/config-apis/$testApi/vault/ts8?policy=public") {
+            setBody(content); contentType(ContentType.Application.OctetStream)
+        }
+        val alias = vaultFileStore.setAlias(testApi, "ts8-current", "ts8")
+        assertTrue(alias.version != vaultFileStore.get(testApi, "ts8")!!.version, "the test needs two different counters")
+        // Cold cache: before, the alias name was looked up as a file (null) and the
+        // file's version compared with the alias's — no signature ever came.
+        val resp = client.get("/api/v1/vault/ts8-current?version=${alias.version}") { header("X-PinVault-Features", "keykinds") }
+        assertEquals(HttpStatusCode.NotModified, resp.status)
+        assertEquals(alias.version.toString(), resp.headers["X-Vault-Version"])
+        assertTrue(signingService.verify(canonical("ts8-current", alias.version, content), resp.headers["X-Vault-Signature"]!!),
+            "signed over the alias's name and version, as the 200 is")
+        assertTrue(signingService.verify(canonicalV2(testApi, "ts8-current", alias.version, content), resp.headers["X-Vault-Signature-V2"]!!))
     }
 
     @Test

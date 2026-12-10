@@ -116,6 +116,38 @@ file carry the feature `keykinds` in `X-PinVault-Features`: the client skips
 a signing key of a kind it does not know in a signing-key set instead of
 refusing the set. Nothing has to be done with it today.
 
+**Security review 2026-12-10 (fixed before release).**
+
+- *Server:* a signing-key set upload is refused when `version` or
+  `requiredSignatures` is not an unquoted whole number, or `keys` /
+  `configApiIds` not an array of strings (Android read `2.0` as 2, iOS refused
+  it, the server read 1); when `requiredSignatures` is above 16 (devices read
+  16 signatures); and with 409 when another upload stored the same version
+  first. `APP_REQUIRED_SIGNATURES` (default 1) is the `requiredSignatures` your
+  apps of the `default` generation are built with: set it when that is more
+  than 1, so the server refuses a set those apps would refuse. The server does
+  not start when a recovery key is also one of its signers' keys (devices
+  ignore such a recovery key). A `client-ca.jks` replaced while the server
+  runs is no longer used until the next start (enrollment answers an error
+  meanwhile). An uploaded RSA key under 2048 bits is refused, and a key kind
+  on an approval card is read by its OID (another 256-bit curve no longer
+  reads as P-256). A vault "not modified" signs only within the download
+  limits and signs an alias's own version. The preflight removes copies an
+  interrupted check left (older than an hour), checks free space first and
+  reports a copy it could not delete.
+- *Libraries:* a "not modified" vault answer keeps only the signatures that
+  verify one by one, one per key; when the store found the copy unreadable
+  during that answer, the fetch returns `Failed` (it said `AlreadyCurrent`). A stored signing-key set over 32 keys, or one asking for
+  more than 16 signatures, blocks verification until a newer set instead of
+  falling back to the compiled-in keys; a block with `requiredSignatures` or
+  `requiredRecoverySignatures` above 16 fails at start. An app with a
+  compiled-in key of a kind the library does not verify with (RSA, Ed25519)
+  keeps its replay watermarks — and on iOS its key-set floor — across this
+  upgrade.
+- *Scripts:* `signing-keys.sh sign` shows the set (version, keys, threshold,
+  Config APIs) and asks before signing when run in a terminal (`-y` skips the
+  question).
+
 **Apps: a `Connection` event reports its own host's version.** Nothing to change in code. A `Connection` event's `pinVersion` (and the
 `pinVersion` of the reporter's handshake report) is now the version of that
 host's entry, no longer the config's highest version: telemetry or alerts that

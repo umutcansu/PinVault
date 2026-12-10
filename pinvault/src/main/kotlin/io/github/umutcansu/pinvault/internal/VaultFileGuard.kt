@@ -27,6 +27,13 @@ internal class StoredVerifier(
      * handed out nor deleted — it may be perfectly good.
      */
     val unavailable: () -> String? = { null },
+    /**
+     * The entries that are each a valid signature by a key trusted now
+     * (threshold not asked). What a refresh keeps: unverified entries never
+     * reach the record. Null = every entry offered with a passing [verify]
+     * (tests that build a verifier by hand).
+     */
+    val verifiedEntries: ((plaintext: ByteArray, version: Int, signatures: List<SignatureEntry>) -> List<SignatureEntry>)? = null,
     val verify: (plaintext: ByteArray, version: Int, signatures: List<SignatureEntry>) -> String?
 )
 
@@ -227,14 +234,26 @@ internal class VaultFileGuard(
             storage.load(file.key)
         } catch (_: Exception) {
             null
-        } ?: return@quietly
+        }
+        if (bytes == null) {
+            // The store dropped a copy that did not open for this file and version:
+            // the same integrity failure a read reports, not a silent "absent".
+            if (!storage.exists(file.key)) {
+                integrityFailed(file, "Vault file '${file.key}' did not open for this file and version. The stored copy was deleted; fetch it again.")
+            }
+            return@quietly
+        }
         val problem = verifier.verify(bytes, recorded.version, fresh)
         if (problem != null) {
             Timber.w("Vault file '%s': the signatures sent with \"not modified\" do not verify for the stored copy — keeping the ones on record (%s)", file.key, problem)
             return@quietly
         }
-        val offeredSignatures = fresh.map { it.signature }.toSet()
-        val merged = (fresh + recorded.entries.filter { it.signature !in offeredSignatures }).take(MAX_RECORDED_SIGNATURES)
+        // Only entries that verify each on their own are kept, ahead of the recorded ones.
+        // The answer as a whole met the threshold, but one good signature must not carry
+        // made-up entries into the record and push out a recorded one a later rotation needs.
+        val good = verifier.verifiedEntries?.invoke(bytes, recorded.version, fresh) ?: fresh
+        val offeredSignatures = good.map { it.signature }.toSet()
+        val merged = (good + recorded.entries.filter { it.signature !in offeredSignatures }).take(MAX_RECORDED_SIGNATURES)
         meta.saveSignatures(file.key, StoredSignatures(recorded.version, recorded.scheme, merged))
         Timber.i("Vault file '%s': %d signature(s) on record after \"not modified\"", file.key, merged.size)
     }

@@ -94,7 +94,7 @@ internal class SSLCertificateUpdater(
         // This updater keeps the record of the signing-key set version last
         // seen in force (syncKeySetEpoch); the block's trust — which verifies
         // vault files as well — reads it from here (see missingKeySet).
-        verifier?.let { v -> v.rememberKeySetVersion { configStore.keySetVersionSeenUnder(v.anchorsFingerprint()) } }
+        verifier?.let { v -> v.rememberKeySetVersion { configStore.keySetVersionSeenUnder(v.anchorsFingerprint(), v.legacyAnchorsFingerprint()) } }
     }
 
     /**
@@ -624,6 +624,9 @@ internal class SSLCertificateUpdater(
         when (configStore.trustAnchorsSeen()) {
             anchors -> return
             null -> configStore.setTrustAnchorsSeen(anchors)
+            // The same build read by a library up to 2.17.1 (it left non-EC keys out):
+            // nothing the app trusts changed, so nothing is reset.
+            verifier.legacyAnchorsFingerprint() -> configStore.setTrustAnchorsSeen(anchors)
             else -> {
                 Timber.w("The app's compiled-in signing keys changed — replay watermarks reset")
                 // With the set in force NOW as the version on record: a set

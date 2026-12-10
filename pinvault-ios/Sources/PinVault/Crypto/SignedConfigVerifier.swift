@@ -60,6 +60,12 @@ final class SignedConfigVerifier: Sendable {
     /// See ``SignatureTrust/anchorsFingerprint()``.
     func anchorsFingerprint() -> String { trust.anchorsFingerprint() }
 
+    /// See ``SignatureTrust/legacyAnchorsFingerprint()``.
+    func legacyAnchorsFingerprint() -> String { trust.legacyAnchorsFingerprint() }
+
+    /// See ``SignatureTrust/legacyRecoveryFingerprint()``.
+    func legacyRecoveryFingerprint() -> String { trust.legacyRecoveryFingerprint() }
+
     func keySetBelowFloor() throws -> Bool { try trust.keySetBelowFloor() }
 
     func recoveryFingerprint() -> String { trust.recoveryFingerprint() }

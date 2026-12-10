@@ -547,6 +547,43 @@ final class SignedConfigUpdateTests: XCTestCase {
         XCTAssertEqual(try store.getVersionWatermarks()["api.test"], 7)
     }
 
+    func testTheSameBuildsFingerprintAsAnOlderLibraryComputedItResetsNothing() async throws {
+        // A build that also ships an RSA key: libraries up to 2.17.1 left it out of the fingerprint.
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "spki-classes", withExtension: "json", subdirectory: "Fixtures/parity"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
+        let rsa = try XCTUnwrap(cases.first { $0["name"] as? String == "RSA 2048" }?["text"] as? String)
+        let mirror = WatermarkMirrorTests.MemoryMirror()
+        store = CertificateConfigStore(prefs: prefs, mirror: mirror)
+        let now = self.now
+        store.clock = { now }
+        let trust = SignatureTrust(configApiId: "default", builtInKeys: [keyA.pub, rsa], builtInThreshold: 1,
+                                   recoveryKeys: [], recoveryThreshold: 1, store: nil)
+        let legacy = trust.legacyAnchorsFingerprint()
+        XCTAssertNotEqual(trust.anchorsFingerprint(), legacy)
+
+        // b.test is dropped by the second config: only its watermark remembers version 5.
+        await apply(signed(payload(5, issuedAt: now - 2 * hour, expiresAt: now + hour, hosts: [("a.test", 5), ("b.test", 5)])), with: updater(trust: trust))
+        let second = await apply(signed(payload(6, issuedAt: now - hour, expiresAt: now + hour, hosts: [("a.test", 6)])), with: updater(trust: trust))
+        XCTAssertEqual(second, .updated(newVersion: 6))
+        // What a 2.17.1 library recorded for this same build, in the store and in the Keychain copy.
+        try prefs.edit().putString(CertificateConfigStore.keyTrustAnchors, legacy).commit()
+        var values = mirror.values
+        values.anchors = legacy
+        mirror.write(values)
+
+        // The library update alone: b.test still cannot come back lower, nothing was lowered.
+        let lower = await apply(signed(payload(6, issuedAt: now, hosts: [("a.test", 6), ("b.test", 3)])), with: updater(trust: trust))
+        guard case .failed(let reason, _) = lower else { return XCTFail("\(lower)") }
+        XCTAssertTrue(reason.contains("downgrade rejected for b.test"), reason)
+        XCTAssertEqual(try store.getVersionWatermarks()["b.test"], 5)
+        XCTAssertEqual(try store.getCurrentIssuedAt(), now - hour)
+        XCTAssertEqual(try store.trustAnchorsSeen(), trust.anchorsFingerprint(), "today's fingerprint is recorded")
+        XCTAssertEqual(mirror.values.anchors, trust.anchorsFingerprint())
+        XCTAssertEqual(mirror.values.versions["b.test"], 5, "the Keychain copy is not lowered")
+        XCTAssertEqual(mirror.values.issuedAt, now - hour)
+    }
+
     // MARK: A rollback only undoes what the health check judged (C6)
 
     func testAFailedHealthCheckDoesNotRollBackANewerConfigAppliedMeanwhile() async throws {

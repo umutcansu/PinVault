@@ -55,6 +55,32 @@ final class ConfigApiBlockTests: XCTestCase {
         XCTAssertTrue(none.contains("0 of the 1 configured"), none)
     }
 
+    // A config, a vault file and a key set are checked against their first 16
+    // signatures: a block that needs more would start and verify nothing.
+    func testABlockCannotAskForMoreSignaturesThanAreEverRead() throws {
+        let url = "https://config.example.com/"
+        let seventeen = (0..<17).map { _ in TestSigner().pub }
+        func error(keys: [String], required: Int = 1, recovery: [String] = [], requiredRecovery: Int = 1) -> String? {
+            ConfigApiBlock(id: "api", configUrl: url, bootstrapPins: pins, signaturePublicKeys: keys, requiredSignatures: required,
+                           recoveryPublicKeys: recovery, requiredRecoverySignatures: requiredRecovery).configurationError()
+        }
+        let signing = try XCTUnwrap(error(keys: seventeen, required: 17))
+        XCTAssertTrue(signing.contains("at most 16 signatures are read") && signing.contains("requiredSignatures(17)"), signing)
+        XCTAssertNil(error(keys: seventeen, required: 16))
+
+        let recovery = try XCTUnwrap(error(keys: [key], recovery: seventeen, requiredRecovery: 17))
+        XCTAssertTrue(recovery.contains("at most 16 signatures are read") && recovery.contains("requiredRecoverySignatures(17)"), recovery)
+        XCTAssertNil(error(keys: [key], recovery: Array(seventeen.prefix(16)), requiredRecovery: 16))
+
+        // The builder refuses both too.
+        assertInvalidConfiguration("at most 16 signatures are read") {
+            _ = try ConfigApiBlock.Builder("api", url: url).bootstrapPins(self.pins).signaturePublicKeys(seventeen).requiredSignatures(17).build()
+        }
+        assertInvalidConfiguration("at most 16 signatures are read") {
+            _ = try self.builder().recoveryPublicKeys(seventeen).requiredRecoverySignatures(17).build()
+        }
+    }
+
     // The initializer has no checks and its keys default to none: such a block
     // used to start — in a release build too — and run unsigned without ever
     // having said so (security review 2026-11-14, R-01).

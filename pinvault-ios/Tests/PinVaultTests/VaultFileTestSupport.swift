@@ -145,7 +145,16 @@ final class MemVaultStore: VaultStorageProvider, @unchecked Sendable {
         }
     }
 
-    func load(key: String) throws -> Data? { state.get().blobs[key] }
+    /// True: a read finds a copy that does not open, and the store deletes it (as the encrypted stores do).
+    let dropOnLoad = Locked(false)
+
+    func load(key: String) throws -> Data? {
+        if dropOnLoad.get() {
+            try clear(key: key)
+            return nil
+        }
+        return state.get().blobs[key]
+    }
     func getVersion(key: String) throws -> Int { state.get().versions[key] ?? 0 }
     func exists(key: String) throws -> Bool { state.get().blobs[key] != nil }
 

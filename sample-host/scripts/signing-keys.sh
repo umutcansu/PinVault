@@ -22,7 +22,7 @@
 #       -a: setin geçerli olduğu Config API kimlikleri (uygulamadaki serverScope). Sunucunun
 #       HER Config API'si yazılır; yazılırsa başka bir kurulumun seti bu cihazlarca kabul
 #       edilmez. Kurtarma anahtarını kurulumlar arasında ASLA paylaşmayın.
-#   ./scripts/signing-keys.sh sign keyset-v2.json -s recovery-2   # var olan set dosyasına imza ekle
+#   ./scripts/signing-keys.sh sign keyset-v2.json -s recovery-2   # var olan set dosyasına imza ekle (içeriği gösterir, onay sorar; -y sormaz)
 #       Kurtarma anahtarları ayrı kişilerdeyse (ör. uygulamanın eski ve yeni sürümlerinin
 #       anahtarları) set elden ele imzalanır; içeriği değişmez, yalnızca imza eklenir.
 #   ./scripts/signing-keys.sh upload keyset-v2.json   # PUT /api/v1/signing-keyset
@@ -217,19 +217,40 @@ case "${cmd}" in
         fi
         ;;
     sign)
-        file="${1:?Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya]}"; shift
-        signers="" out=""
+        file="${1:?Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya] [-y]}"; shift
+        signers="" out="" yes=""
         while [ $# -gt 0 ]; do
             case "$1" in
                 -s) signers="$2"; shift 2 ;;
                 -o) out="$2"; shift 2 ;;
+                -y) yes=1; shift ;;
                 *) die "Bilinmeyen seçenek: $1" ;;
             esac
         done
         [ -f "${file}" ] || die "Dosya yok: ${file}"
-        [ -n "${signers}" ] || die "Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya]"
+        [ -n "${signers}" ] || die "Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya] [-y]"
         # İmzalanan şey dosyadaki payload metninin kendisidir: yeniden kurulmaz, bir baytı değişmez.
         payload="$(jq -er '.payload | select(type == "string")' "${file}")" || die "${file} bir anahtar seti dosyası değil (payload yok)."
+        # Kurtarma imzası telefonlara "bu anahtarlara güvenin" demektir: imzacı neyi
+        # imzaladığını görür. Set elden ele dolaşırken bir öncekinin değiştirmediği
+        # buradan anlaşılır.
+        {
+            echo "İmzalanacak set (${file}):"
+            printf '%s' "${payload}" | jq -r '"  sürüm             : \(.version)",
+                "  gereken imza      : \(.requiredSignatures // 1)",
+                "  Config API        : \((.configApiIds // [.configApiId // empty]) | if length == 0 then "(adlandırılmamış!)" else join(", ") end)",
+                "  anahtarlar (\(.keys | length)):"' 2>/dev/null || die "Payload okunamadı: JSON değil."
+            while IFS= read -r k; do
+                [ -n "${k}" ] || { echo "    (boş giriş!)"; continue; }
+                echo "    $(key_id "${k}" 2>/dev/null || echo '?')  $(curve_of "${k}")"
+            done < <(printf '%s' "${payload}" | jq -r '.keys[]')
+            echo "  mevcut imzalar    : $(jq '.signatures | length' "${file}")"
+        } >&2
+        if [ -z "${yes}" ] && [ -t 0 ]; then
+            printf 'Bu seti imzalıyor musunuz? [e/H] ' >&2
+            read -r answer
+            case "${answer}" in e|E|evet|Evet|y|Y|yes) ;; *) die "İmzalanmadı." ;; esac
+        fi
         wire="$(cat "${file}")"
         added=0
         IFS=',' read -r -a signer_refs <<<"${signers}"

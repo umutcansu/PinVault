@@ -22,7 +22,8 @@ protocol UpdaterConfigStore: AnyObject, Sendable {
     func trustAnchorsSeen() throws -> String?
     func setTrustAnchorsSeen(_ fingerprint: String) throws
     func reconcileMirror(keySetVersion: Int, anchors: String)
-    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String)
+    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String, sameEpochAs legacy: String?)
+    func renameTrustAnchors(from old: String, to new: String) throws
 }
 
 extension CertificateConfigStore: UpdaterConfigStore {}
@@ -530,7 +531,8 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         // only when the store's own record moves (a lowering it missed is made now).
         defer {
             configStore.reconcileMirror(keySetVersion: inForce, anchors: verifier.anchorsFingerprint())
-            configStore.recordKeySetFloor(keySetVersion: inForce, recoveryAnchors: verifier.recoveryFingerprint())
+            configStore.recordKeySetFloor(keySetVersion: inForce, recoveryAnchors: verifier.recoveryFingerprint(),
+                                          sameEpochAs: verifier.legacyRecoveryFingerprint())
         }
         guard let resetFor = try configStore.keySetVersionSeen() else {
             // First time this store meets key sets: nothing to compare with.
@@ -570,6 +572,11 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             return
         case nil:
             try configStore.setTrustAnchorsSeen(anchors)
+        case verifier.legacyAnchorsFingerprint()?:
+            // The same build read by a library up to 2.17.1 (it left non-EC keys out):
+            // nothing the app trusts changed, so nothing is reset — neither here nor in
+            // the Keychain copy.
+            try configStore.renameTrustAnchors(from: verifier.legacyAnchorsFingerprint(), to: anchors)
         default:
             Self.log.w("The app's compiled-in signing keys changed — replay watermarks reset")
             // With the set in force NOW as the version on record (Kotlin the

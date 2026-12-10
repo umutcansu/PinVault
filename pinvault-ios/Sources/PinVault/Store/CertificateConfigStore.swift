@@ -564,12 +564,14 @@ final class CertificateConfigStore: Sendable {
     /// Records the key set in force into the floor: raised, never lowered,
     /// except under other recovery keys (`recoveryAnchors`), which decide
     /// whether a stored set still verifies — then a new epoch starts at it.
-    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String) {
+    /// `sameEpochAs`: the same recovery keys' fingerprint as a library up to
+    /// 2.17.1 recorded it — not another epoch.
+    func recordKeySetFloor(keySetVersion: Int, recoveryAnchors: String, sameEpochAs legacy: String? = nil) {
         Self.mirrorLock.lock()
         defer { Self.mirrorLock.unlock() }
         guard var mirrored = clockMirror.read() else { return }
         let before = mirrored
-        if let recorded = mirrored.floorAnchors, recorded != recoveryAnchors {
+        if let recorded = mirrored.floorAnchors, recorded != recoveryAnchors, recorded != legacy {
             mirrored.floorVersion = keySetVersion
         } else {
             mirrored.floorVersion = max(keySetVersion, mirrored.floorVersion ?? keySetVersion)
@@ -616,6 +618,18 @@ final class CertificateConfigStore: Sendable {
     func setTrustAnchorsSeen(_ fingerprint: String) throws {
         try prefs.edit().putString(Self.keyTrustAnchors, fingerprint).commit()
         lowerMirror(keySetVersion: nil, anchors: fingerprint)
+    }
+
+    /// Records `new` as the trust anchors where `old` (the same build's
+    /// fingerprint as a library up to 2.17.1 computed it) is on record, in the
+    /// store and in the Keychain copy, without lowering anything.
+    func renameTrustAnchors(from old: String, to new: String) throws {
+        try prefs.edit().putString(Self.keyTrustAnchors, new).commit()
+        Self.mirrorLock.lock()
+        defer { Self.mirrorLock.unlock() }
+        guard var mirrored = mirror.read(), mirrored.anchors == old else { return }
+        mirrored.anchors = new
+        mirror.write(mirrored)
     }
 
     /// Lowers the Keychain copy for a newer key set or other anchors; records them either way.
