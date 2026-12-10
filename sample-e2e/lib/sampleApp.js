@@ -115,8 +115,19 @@ class SampleApp {
     const swipe = (direction) => () => this.device.swipeVertical(direction);
     const recover = [() => this.dismissIme(), swipe('down'), ...Array(4).fill(swipe('up')), ...Array(4).fill(swipe('down'))];
     let recovery = 0;
+    let dumpError = null;
     while (Date.now() < deadline) {
-      last = this.node(name);
+      // Uygulama ana iş parçacığında meşgulken (ör. 2.0.9 sürümü sunucunun P12'sini
+      // Android 9'da ~14 sn açarken) uiautomator dökümü alamıyor: bu "henüz yok"
+      // sayılır ve süre dolana kadar beklenir; kaydırma da yapılmaz.
+      try {
+        last = this.node(name);
+        dumpError = null;
+      } catch (e) {
+        dumpError = e;
+        await sleep(1500);
+        continue;
+      }
       if (last && predicate(last)) return last;
       if (!last && recovery < recover.length) {
         recover[recovery]();
@@ -124,6 +135,7 @@ class SampleApp {
       }
       await sleep(700);
     }
+    if (dumpError) throw dumpError;
     throw new Error(`Mobil: "${what}" beklenen duruma gelmedi.\nSon metin:\n${last ? last.text : '(görünüm yok)'}`);
   }
 
@@ -211,15 +223,37 @@ class SampleApp {
   // ── Dokunma ──────────────────────────────────────────────────────────
 
   async tapButton(name) {
-    const node = await this.waitFor(name, (n) => n.enabled, { what: `${name} etkin` });
-    this.device.tapNode(node);
+    this.device.tapNode(await this.settledNode(name));
   }
 
-  /** [name] görünmüyorsa ekranı hızlı fiskelerle en üste kaydırır (en çok beş fiske). */
+  /**
+   * [name] etkin ve yerinde duruyorken düğümü: iki döküm arasında sınırları
+   * değişmeyene kadar bekler. Kaydırmadan sonra ekran bir süre kaymaya devam
+   * ediyor; eski dökümün koordinatına dokunmak alttaki başka bir öğeye denk
+   * geliyordu.
+   */
+  async settledNode(name) {
+    let node = await this.waitFor(name, (n) => n.enabled, { what: `${name} etkin` });
+    for (let i = 0; i < 10; i++) {
+      await sleep(250);
+      const again = this.node(name);
+      if (again && again.enabled && again.bounds.join(',') === node.bounds.join(',')) return again;
+      node = again && again.enabled ? again : await this.waitFor(name, (n) => n.enabled, { what: `${name} etkin` });
+    }
+    return node;
+  }
+
+  /**
+   * [name] görünmüyorsa ekranı uzun sürüklemelerle en üste kaydırır (en çok sekiz).
+   * Hızlı fiske (80 ms) olmaz: Android 9 o kısa hareketi başladığı yerdeki öğeye
+   * dokunma sayıyordu ve ayarlarda requireUnlockedDevice kutusu işaretleniyordu
+   * (X03 ve ardından gelenler: emülatörün yazılım Keystore'u o bayrakla
+   * atestasyonlu anahtar üretirken çöküyor).
+   */
   async scrollToTopUnless(name) {
-    for (let i = 0; i < 5 && !this.node(name); i++) {
-      this.device.swipeVertical('up', 0.6, 80);
-      await sleep(600);
+    for (let i = 0; i < 8 && !this.node(name); i++) {
+      this.device.swipeVertical('up', 0.6, 300);
+      await sleep(500);
     }
   }
 
@@ -247,7 +281,7 @@ class SampleApp {
   }
 
   async setChecked(name, value) {
-    const node = await this.waitFor(name, (n) => n.enabled, { what: `${name} etkin` });
+    const node = await this.settledNode(name);
     if (node.checked !== value) this.device.tapNode(node);
     await this.waitFor(name, (n) => n.checked === value, { what: `${name} = ${value}` });
   }
@@ -372,7 +406,7 @@ class SampleApp {
   async applyMode(mode) {
     // Mod seçenekleri ayarlar ekranının en üstünde; bir önceki "Uygula" ekranı en alta
     // (sonuç kutusuna) kaydırmış olabilir. Ayarlar ekranı uzadıkça yavaş kaydırmalar
-    // oraya yetişmiyordu (B01, B02, C03): görünmüyorsa önce hızlı fiskelerle en üste çık.
+    // oraya yetişmiyordu (B01, B02, C03): görünmüyorsa önce uzun sürüklemelerle en üste çık.
     await this.scrollToTopUnless(MODE_RADIOS[mode]);
     await this.tapButton(MODE_RADIOS[mode]);
     return this.press('applyButton', RESULT.settings, `mod ${mode} uygulandı`, 90_000);
