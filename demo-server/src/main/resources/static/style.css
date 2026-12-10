@@ -937,6 +937,7 @@ body.pv-loading { cursor: progress; }
 /* Vault text editor (CodeMirror 5, static/vendor/codemirror): the dashboard's dark colours */
 .vault-cm .CodeMirror { height: 380px; border: 1px solid #334155; border-radius: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; }
 .vault-cm-view .CodeMirror { height: auto; }
+.vault-cm-upload .CodeMirror { height: 220px; }
 .vault-cm-view .CodeMirror-scroll { max-height: 60vh; }
 .cm-s-pinvault.CodeMirror { background: #0f172a; color: #e2e8f0; }
 .cm-s-pinvault .CodeMirror-gutters { background: #0f172a; border-right: 1px solid #1e293b; }

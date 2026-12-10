@@ -147,7 +147,12 @@ async function renderApiVaultTab(apiId) {
         <form data-action-submit="uploadVaultFile" data-arg0="${esc(apiId)}">
           <div class="form-group" id="vault-text-group" style="margin:0 0 12px 0;display:none">
             <label class="form-label">${t('vaultUploadTextLabel')}</label>
-            <textarea id="vault-upload-text" rows="3" placeholder="${t('vaultUploadTextPlaceholder')}" class="form-input" style="width:100%;resize:vertical;font-family:inherit"></textarea>
+            <div style="color:#64748b;font-size:11px;margin-bottom:6px;line-height:1.4">${t('vaultUploadTextHint')}</div>
+            <div id="vault-upload-text" class="vault-cm vault-cm-upload"></div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+              <div id="vault-upload-status" class="vault-edit-status" style="margin:0;flex:1"></div>
+              <button type="button" class="btn btn-secondary" id="vault-upload-format" style="display:none;padding:4px 12px;font-size:12px" data-action="formatVaultUpload">${t('vaultEditFormat')}</button>
+            </div>
           </div>
           <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
             <div class="form-group" style="margin:0">
@@ -469,6 +474,10 @@ function vaultFormatJson(text, eol) {
   return out;
 }
 
+function vaultCmMode(kind) {
+  return kind === 'json' ? { name: 'javascript', json: true } : kind === 'xml' ? 'xml' : null;
+}
+
 /** Puts an editor (or a read-only view) of [text] into [host]. Returns the CodeMirror, or null when it is not loaded. */
 function vaultMountEditor(host, text, kind, readOnly) {
   host.textContent = '';
@@ -486,7 +495,7 @@ function vaultMountEditor(host, text, kind, readOnly) {
   const crlfOnly = text.includes('\r\n') && !/\r(?!\n)|(^|[^\r])\n/.test(text);
   return CodeMirror(host, {
     value: text,
-    mode: kind === 'json' ? { name: 'javascript', json: true } : kind === 'xml' ? 'xml' : null,
+    mode: vaultCmMode(kind),
     theme: 'pinvault',
     lineSeparator: crlfOnly ? '\r\n' : '\n',
     lineNumbers: true,
@@ -507,15 +516,28 @@ function vaultEditorText() {
 
 /** The line under the editor: whether the JSON / XML in it is well-formed, and where it is not. */
 function vaultEditorCheck() {
-  const status = document.getElementById('vault-edit-status');
-  if (!status || !vaultEditorKind) return null;
-  const name = vaultEditorKind.toUpperCase();
-  const problem = vaultTextProblem(vaultEditorKind, vaultEditorText());
+  return vaultShowCheck(document.getElementById('vault-edit-status'), vaultEditorKind, vaultEditorText());
+}
+
+/** Writes into [status] whether [text] is well-formed [kind]; returns the problem (null when well-formed or no kind). */
+function vaultShowCheck(status, kind, text) {
+  if (!status || !kind) return null;
+  const name = kind.toUpperCase();
+  const problem = vaultTextProblem(kind, text);
   status.className = 'vault-edit-status ' + (problem ? 'bad' : 'ok');
   status.textContent = !problem ? t('vaultEditKindOk', name)
     : problem.line ? t('vaultEditKindBad', name, problem.line, problem.column)
     : t('vaultEditKindBadNoPlace', name);
   return problem;
+}
+
+/** Re-indents the JSON in [cm], keeping its BOM, line ends and last line end. */
+function vaultFormatCm(cm) {
+  const text = cm.getValue();
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const eol = cm.lineSeparator();
+  const tail = /\r?\n$/.test(text) ? eol : '';
+  cm.setValue(bom + vaultFormatJson(text.slice(bom.length), eol) + tail);
 }
 
 /** Before a save: text that is not well-formed JSON / XML is saved only after the admin says so. */
@@ -527,12 +549,69 @@ function vaultEditorSaveOk() {
 function formatVaultEdit() {
   if (!vaultEditorCm || vaultEditorKind !== 'json') return;
   if (vaultEditorCheck()) { toast(t('vaultEditFormatBad'), 'error'); return; }
-  const text = vaultEditorCm.getValue();
-  const bom = text.startsWith('﻿') ? '﻿' : '';
-  const eol = vaultEditorCm.lineSeparator();
-  const tail = /\r?\n$/.test(text) ? eol : '';
-  vaultEditorCm.setValue(bom + vaultFormatJson(text.slice(bom.length), eol) + tail);
+  vaultFormatCm(vaultEditorCm);
   vaultEditorCheck();
+}
+
+// ── The upload card's "Text" tab: the same editor for a new file ──
+// Mounted when the tab is first shown (CodeMirror cannot measure a hidden box).
+// The kind follows the name typed next to it and how the text starts.
+
+function vaultUploadCmNow() {
+  return document.querySelector('#vault-upload-text .CodeMirror')?.CodeMirror || null;
+}
+
+function vaultUploadText() {
+  const cm = vaultUploadCmNow();
+  if (cm) return cm.getValue();
+  return document.querySelector('#vault-upload-text textarea')?.value ?? '';
+}
+
+function mountVaultUploadEditor() {
+  const host = document.getElementById('vault-upload-text');
+  if (!host) return;
+  if (!host.dataset.mounted) {
+    host.dataset.mounted = '1';
+    const cm = vaultMountEditor(host, '', '', false);
+    let timer = null;
+    const later = () => { clearTimeout(timer); timer = setTimeout(vaultUploadCheck, 250); };
+    if (cm) cm.on('change', later); else host.querySelector('textarea')?.addEventListener('input', later);
+    document.getElementById('vault-upload-key')?.addEventListener('input', later);
+  }
+  const cm = vaultUploadCmNow();
+  if (cm) { cm.refresh(); cm.focus(); } else host.querySelector('textarea')?.focus();
+  vaultUploadCheck();
+}
+
+function clearVaultUploadText() {
+  const cm = vaultUploadCmNow();
+  if (cm) cm.setValue('');
+  const area = document.querySelector('#vault-upload-text textarea');
+  if (area) area.value = '';
+  vaultUploadCheck();
+}
+
+/** Colours the text by its kind and says under it whether it is well-formed. */
+function vaultUploadCheck() {
+  const status = document.getElementById('vault-upload-status');
+  if (!status) return null;
+  const text = vaultUploadText();
+  const kind = vaultTextKind((document.getElementById('vault-upload-key')?.value || '').trim(), text);
+  const cm = vaultUploadCmNow();
+  const host = document.getElementById('vault-upload-text');
+  if (cm && host && host.dataset.kind !== kind) { host.dataset.kind = kind; cm.setOption('mode', vaultCmMode(kind)); }
+  const fmt = document.getElementById('vault-upload-format');
+  if (fmt) fmt.style.display = cm && kind === 'json' && text.trim() ? '' : 'none';
+  if (!kind || !text.trim()) { status.className = 'vault-edit-status'; status.textContent = ''; return null; }
+  return vaultShowCheck(status, kind, text);
+}
+
+function formatVaultUpload() {
+  const cm = vaultUploadCmNow();
+  if (!cm) return;
+  if (vaultUploadCheck()) { toast(t('vaultEditFormatBad'), 'error'); return; }
+  vaultFormatCm(cm);
+  vaultUploadCheck();
 }
 
 /** Loads the file's text into the editor card. The version it was read at goes with every save. */
@@ -636,7 +715,7 @@ async function uploadVaultFile(e, apiId) {
   e.preventDefault();
   const key = document.getElementById('vault-upload-key').value.trim();
   const file = document.getElementById('vault-upload-file').files[0];
-  const text = document.getElementById('vault-upload-text')?.value || '';
+  const text = file ? '' : vaultUploadText();
   const policy = document.getElementById('vault-upload-policy')?.value || 'token';
   const encryption = document.getElementById('vault-upload-encryption')?.value || 'plain';
   const expires = document.getElementById('vault-upload-expires')?.value || '';
@@ -648,6 +727,10 @@ async function uploadVaultFile(e, apiId) {
   if (file) {
     body = await file.arrayBuffer();
   } else if (text.trim() !== '') {
+    // Asked only when the name says JSON / XML: plain text that happens to start
+    // with "[", "{" or "<" (an .ini section, an HTML fragment) uploads without a question.
+    const named = vaultTextKind(key, '');
+    if (named && vaultTextProblem(named, text) && !confirm(t('vaultUploadInvalidConfirm', named.toUpperCase()))) return;
     body = new TextEncoder().encode(text);
   } else {
     toast(t('vaultUploadNeedContent'), 'error');
