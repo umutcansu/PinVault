@@ -81,6 +81,13 @@ cases are `parity/spki-classes.json`.
   compressed, of the wrong length or not on the curve.
 - **A key of another kind (unknown):** everything else that is well formed —
   RSA, Ed25519, another named curve, an algorithm nobody knows yet.
+- **Help, not a rule (server only).** For a malformed key that is a P-256,
+  P-384 or P-521 key written with a compressed point or explicit parameters,
+  `signing/KeyForms` (BouncyCastle) works out the same key in the standard form
+  for error messages, the setup wizard and `--preflight`
+  (`signing-keys.sh normalize` does it with OpenSSL 3). It decides nothing:
+  such a key is still refused everywhere until the operator puts the standard
+  text in its place.
 
 The canonical text of a key is the Base64 of its DER bytes on one line.
 

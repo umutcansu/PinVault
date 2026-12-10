@@ -227,6 +227,17 @@ With `NOTIFY_WEBHOOK_SECRET` every delivery carries `X-PinVault-Timestamp` (Unix
 
 ## Runbooks
 
+### Upgrading the server
+
+Before the new version serves anything, ask it whether it can:
+
+1. Get the new version (`git pull` in the sample host).
+2. `./scripts/preflight.sh` — builds the new image and runs its start-up on a copy of the current data (`pinvault-demo-server --preflight` elsewhere, with the new server and the current environment). The running server keeps running; no port is opened and no file of the installation changes. An external `command` signer is asked for one signature, as at every start; no key is generated in an HSM.
+3. Fix every `FAIL`: a start it would refuse (the start's own message: a signing or recovery key the devices do not read is named with its standard form — `./scripts/signing-keys.sh normalize <key>` gives the same), a signing key it would have to make on an existing installation (the key file is not where `SIGNING_KEY_PATH` says), or a published signing-key set the apps on the new library refuse — publish the next version (offline, with the recovery keys) **before** the app update reaches devices. Read every `WARN`: a CA it would make, a client truststore it would point at the CA in `client-ca.jks` (devices whose certificates the other CA issued enroll again), a key in the set that older apps may refuse.
+4. `docker compose up -d --build` once the check says `ready`.
+
+The setup wizard keeps showing a problem with the published set ("Published key set") while it lasts, and the server logs it at every start.
+
 ### Planned signing-key rotation (key sets enabled)
 
 1. Bring the new key up **next to** the old one: `CONFIG_SIGNERS=local,local:next`, or add `pkcs11` or `command`. Every config now carries both signatures.

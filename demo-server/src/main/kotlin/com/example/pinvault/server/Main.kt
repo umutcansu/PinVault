@@ -69,9 +69,14 @@ import java.io.File
 import java.io.FileInputStream
 import java.security.KeyStore
 
-fun main() {
+fun main(args: Array<String>) {
     // Before anything loads the TLS classes: they read these once.
     com.example.pinvault.server.service.TlsHardening.apply()
+    // `--preflight`: the start-up checks of this version against a copy of the
+    // data, before an upgrade; nothing is listened on, the data is not touched.
+    if ("--preflight" in args) {
+        kotlin.system.exitProcess(com.example.pinvault.server.service.Preflight.run { startServer(preflight = true) })
+    }
     // Settings saved from the dashboard (setup wizard) fill in what the
     // environment leaves empty. If they stop the server from starting, they
     // are set aside with the reason and the process exits: the next start
@@ -139,7 +144,16 @@ internal var managementListening: () -> Unit = {}
 internal fun managementBindAddress(configured: String?): String =
     configured?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1"
 
-private fun startServer() {
+/**
+ * What a `--preflight` start reports once every start-up check has run
+ * (null in a normal start, which goes on to listen).
+ */
+internal class PreflightFindings(
+    val keySetProblems: List<com.example.pinvault.server.service.SigningKeySetService.SetProblem>,
+    val signers: List<String>
+)
+
+internal fun startServer(preflight: Boolean = false): PreflightFindings? {
     // Before anything is read, written or listened on: no start without admin
     // keys (unless ALLOW_ANONYMOUS_ADMIN — it used to be noticed only after the
     // device listeners were already up), and none with the passwords that are
@@ -428,7 +442,8 @@ private fun startServer() {
             add(certService.serverCaFile())
             add(certService.serverCaBackupFile())
             add(certService.recoveryKeystoreFile())
-            hostStore.getAll().mapNotNull { it.keystorePath }.forEach { path ->
+            // A --preflight start reads a copy of certs/: a host keystore is taken from there, never from the real path.
+            hostStore.getAll().mapNotNull { it.keystorePath }.mapNotNull { com.example.pinvault.server.service.Preflight.mapPath(it) }.forEach { path ->
                 add(File(path))
                 add(File(path.removeSuffix(".jks") + ".backup.jks"))
             }
@@ -487,6 +502,12 @@ private fun startServer() {
     certService.sealCas()
     // From now on a start that finds one of these missing refuses to run.
     keyGuard.record(signingKeyItems + certificateItems)
+    if (preflight) {
+        return PreflightFindings(
+            keySetProblems = signingKeySetService.publishedSetProblems(),
+            signers = signingService.signers.map { "${it.name}: ${it.keyClass.label}, ${it.digest.hash}" }
+        )
+    }
 
     // Server TLS pin'lerini oku/kaydet
     val serverPinsFile = File("certs/$serverCertId.pins")
@@ -1404,7 +1425,8 @@ private fun startServer() {
                     integrityMode = integrityMode.name.lowercase(),
                     configTtlSeconds = com.example.pinvault.server.service.ServerEnv.get("CONFIG_TTL_SECONDS")?.toLongOrNull() ?: 86_400,
                     publicHost = com.example.pinvault.server.route.parsePublicHost(com.example.pinvault.server.service.ServerEnv.get("SETUP_PUBLIC_HOST")),
-                    publicPorts = com.example.pinvault.server.route.parsePublicPorts(com.example.pinvault.server.service.ServerEnv.get("SETUP_PUBLIC_PORTS"))
+                    publicPorts = com.example.pinvault.server.route.parsePublicPorts(com.example.pinvault.server.service.ServerEnv.get("SETUP_PUBLIC_PORTS")),
+                    keySetProblems = runCatching { signingKeySetService.publishedSetProblems() }.getOrDefault(emptyList())
                 )
             }
 
@@ -1712,6 +1734,7 @@ private fun startServer() {
         // Raised by the engine after its connectors are bound.
         it.monitor.subscribe(io.ktor.server.application.ServerReady) { managementListening() }
     }.start(wait = true)
+    return null
 }
 
 /**

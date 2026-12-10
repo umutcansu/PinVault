@@ -2,6 +2,22 @@
 
 ## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
 
+- **Server: a check before an upgrade.** `pinvault-demo-server --preflight`
+  (sample-host: `./scripts/preflight.sh`, which builds the new image first) runs
+  this version's start-up on a copy of the data (SQLite backup, saved settings,
+  `certs/`, local signing keys; `PREFLIGHT_WORK_DIR`, deleted afterwards) up to
+  where a normal start listens: nothing listened on, no webhook, no HSM key
+  generated, the data not touched. It reports what a start would refuse (in the
+  start's own words), a key or CA it would make, a client truststore it would
+  point at another CA, and what devices hold against the published signing-key
+  set; exit 1 on any `FAIL`. The published set is judged by one rule
+  (`SigningKeySetService.publishedSetProblems`) for the start-up log, the signing
+  status (`keySet.problems`), the setup wizard (new item "Published key set":
+  fail when apps on this release refuse it, warn when only older apps may) and
+  the check. A key the devices do not read is named with its standard form when
+  the same key can be written in one (`signing/KeyForms`, messages only;
+  `signing-keys.sh normalize`). A command signer's Base64 output may come in
+  lines. Tests `PreflightTest`, `KeyFormsTest`; E2E U05.
 - **Server: the runtime JDK can be chosen; on JDK 27 every listener speaks the
   post-quantum hybrid key exchange.** `PINVAULT_RUNTIME_IMAGE` (sample-host
   `.env`; demo-server compose build arg `RUNTIME_IMAGE`) picks the JRE image;

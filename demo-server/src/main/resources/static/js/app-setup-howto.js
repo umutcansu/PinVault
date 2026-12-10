@@ -77,6 +77,12 @@ Object.assign(i18n.tr, {
     '.env\'e yalnızca public yarıyı yaz: `RECOVERY_PUBLIC_KEYS=<Base64>`. Özel yarı sunucuya hiç gelmez: sunucuyu ele geçiren imza anahtarını döndüremez.',
     'Doğrula: bu satır HAZIR; 3. adımda "İmza anahtarı döndürme (recoveryPublicKeys)" kutusu açılır ve 4. adımdaki koda girer.'
   ],
+  setuph_published_key_set: [
+    'Sağdaki kutuda telefonların reddedeceği her anahtar yazılı; başka biçimde yazılmış bir anahtarın standart biçimi de orada (`scripts/signing-keys.sh normalize <anahtar>` aynısını verir).',
+    'Kurtarma anahtarının durduğu çevrimdışı makinede sıradaki sürümü yap, her anahtar standart biçimde: `scripts/signing-keys.sh keyset -v <sıradaki> -k server,… -s <kurtarma anahtarı> -a <Config API kimlikleri> -o set.json`.',
+    'Seti sunucuya yükle: `scripts/signing-keys.sh upload set.json`. Bunu uygulama güncellemesi telefonlara ulaşmadan önce yap.',
+    'Doğrula: bu satır listeden kalkar; `scripts/preflight.sh` "ready" der.'
+  ],
   setuph_config_ttl: [
     'Aşağıdaki Ayarlar kartında "Config ömrü (saniye)" → en çok 86400 (1 gün) → Kaydet.',
     'Doğrula: telefon imzalı config\'i en fazla bu kadar geçerli sayar; Config API\'yi engelleyen biri cihazı bundan uzun süre eski pin\'lerde tutamaz.'
@@ -254,6 +260,12 @@ Object.assign(i18n.en, {
     'On a machine that is not connected to the internet: `scripts/offline-keygen.sh` (only that file and openssl are needed). The recovery key\'s private half stays there, encrypted with a passphrase; only the public half is printed.',
     'Put only the public half into .env: `RECOVERY_PUBLIC_KEYS=<Base64>`. The private half never reaches the server: whoever takes over the server cannot rotate the signing key.',
     'Verify: this row is READY; in step 3 the "Signing-key rotation (recoveryPublicKeys)" box becomes available and goes into the code in step 4.'
+  ],
+  setuph_published_key_set: [
+    'The box on the right lists every key phones would refuse; for a key written another way it also gives the standard form (`scripts/signing-keys.sh normalize <key>` gives the same).',
+    'On the offline machine that holds the recovery key, make the next version with every key in the standard form: `scripts/signing-keys.sh keyset -v <next> -k server,… -s <recovery key> -a <Config API ids> -o set.json`.',
+    'Upload it: `scripts/signing-keys.sh upload set.json`. Do this before the app update reaches phones.',
+    'Verify: this row leaves the list; `scripts/preflight.sh` says "ready".'
   ],
   setuph_config_ttl: [
     'In the Settings card below, "Config lifetime (seconds)" → at most 86400 (1 day) → Save.',

@@ -92,7 +92,8 @@ object SigningKeys {
     fun decodePublicKey(text: String): PublicKey {
         val key = SpkiKeys.read(text)
         require(key.keyClass.isSigningKey) {
-            "not an EC P-256, P-384 or P-521 public key with a named curve and an uncompressed point (${key.keyClass.label})"
+            "not an EC P-256, P-384 or P-521 public key with a named curve and an uncompressed point (${key.keyClass.label}). " +
+                KeyForms.advice(text)
         }
         return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(key.canonical)))
     }
@@ -128,7 +129,7 @@ object SigningKeys {
 
     /**
      * What an external signer printed, as the signatures it may mean: Base64
-     * or raw bytes, in DER or in the fixed-width r||s form (IEEE P1363) some
+     * (on one line or several) or raw bytes, in DER or in the fixed-width r||s form (IEEE P1363) some
      * KMS and PKCS#11 tools emit. Every candidate comes back as minimal DER,
      * the only form devices verify.
      *
@@ -142,7 +143,8 @@ object SigningKeys {
      */
     fun signatureCandidates(output: ByteArray, keyClass: KeyClass): List<ByteArray> {
         val field = fieldBytes(keyClass)
-        val text = String(output, Charsets.ISO_8859_1).trim()
+        // Base64 may come in lines (`openssl base64` breaks at 64 characters, `base64` on Linux at 76).
+        val text = String(output, Charsets.ISO_8859_1).filterNot { it == '\n' || it == '\r' || it == ' ' || it == '\t' }
         val decoded = try {
             if (text.isNotEmpty() && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }) {
                 Base64.getDecoder().decode(text)

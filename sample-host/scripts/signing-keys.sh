@@ -17,6 +17,7 @@
 #   ./scripts/signing-keys.sh gen next-1 --curve P-384  # eğri: P-256 (varsayılan) ya da P-384
 #   ./scripts/signing-keys.sh pub recovery-1          # Base64 X.509 public key
 #   ./scripts/signing-keys.sh server-keys             # sunucunun şu an imzaladığı anahtarlar
+#   ./scripts/signing-keys.sh normalize <anahtar>     # başka biçimde yazılmış anahtarın standart biçimi
 #   ./scripts/signing-keys.sh keyset -v 2 -k server,backup-1 -s recovery-1 -a default-tls,sample-mtls -o keyset-v2.json
 #       -a: setin geçerli olduğu Config API kimlikleri (uygulamadaki serverScope). Sunucunun
 #       HER Config API'si yazılır; yazılırsa başka bir kurulumun seti bu cihazlarca kabul
@@ -135,6 +136,25 @@ case "${cmd}" in
         ;;
     pub)
         pub_of "${1:?Kullanım: $0 pub <ad|dosya>}"; echo
+        ;;
+    normalize)
+        # Sıkıştırılmış nokta ya da açık parametrelerle yazılmış bir P-256/P-384/P-521
+        # anahtarını cihazların okuduğu tek biçime çevirir (adlı eğri, sıkıştırılmamış
+        # nokta): aynı anahtar, başka yazılış. Başka eğri ya da tür için biçim yoktur.
+        ref="${1:?Kullanım: $0 normalize <Base64 | .pub | PEM dosyası>}"
+        if [ -f "${ref}" ]; then text="$(cat "${ref}")"; else text="${ref}"; fi
+        body="$(printf '%s\n' "${text}" | grep -v -e '^-----' | tr -d ' \t\r\n')"
+        out="$(printf '%s' "${body}" | openssl base64 -d -A 2>/dev/null \
+            | openssl ec -pubin -inform DER -conv_form uncompressed -param_enc named_curve -pubout -outform DER 2>/dev/null \
+            | openssl base64 -A)" || true
+        [ -n "${out}" ] || die "Okunamadı: EC public key değil, bu eğri desteklenmiyor (cihazlar P-256, P-384, P-521 okur; yeni anahtar gerekir) ya da açık parametreli bir anahtar ve bu openssl onu çeviremiyor (OpenSSL 3 gerekir; LibreSSL çeviremez)."
+        size="$(printf '%s' "${out}" | openssl base64 -d -A | wc -c | tr -d ' ')"
+        case "$(curve_of "${out}"):${size}" in
+            P-256:91|P-384:120|P-521:158) ;;
+            *) die "Standart biçime çevrilemedi (eğri: $(curve_of "${out}")). Açık parametreli bir anahtar için OpenSSL 3 gerekir (LibreSSL çeviremez); sunucunun hata mesajı da standart biçimi yazar." ;;
+        esac
+        [ "${out}" = "${body}" ] && echo "Zaten standart biçimde." >&2
+        echo "${out}"
         ;;
     server-keys)
         server_keys

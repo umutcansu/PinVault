@@ -92,34 +92,92 @@ class SigningKeySetService(
     val enabled: Boolean get() = generations.isNotEmpty()
 
     init {
-        // A set published by an earlier version of the server may list a key
-        // the devices' key reader refuses today (a compressed point, a curve
-        // written as explicit parameters): upgraded apps then refuse the set
-        // and every config response that carries it.
+        // The set in force was published by an earlier version of the server, or
+        // checked against the generations of its day: say at start what apps of
+        // this release (or of a generation added since) would make of it.
         if (enabled) {
-            val stored = runCatching { store.latest() }.getOrNull()
-            val refused = stored?.let { parse(it.payload) }?.keys.orEmpty().filter { runCatching { SigningKeys.decodePublicKey(it) }.isFailure }
-            if (refused.isNotEmpty()) {
-                org.slf4j.LoggerFactory.getLogger(SigningKeySetService::class.java).error(
-                    "The published signing-key set v{} lists {} key(s) the device libraries no longer read ({}…). Apps on a current " +
-                        "library refuse this set and every config that carries it. Publish version {} with each key in its standard " +
-                        "form (EC P-256 / P-384 / P-521, named curve, uncompressed point).",
-                    stored!!.version, refused.size, refused.first().take(16), stored.version + 1
-                )
-            }
-            // The set in force was checked against the generations of its day. A
-            // generation added since (a release with new recovery keys) may refuse
-            // it, and with it every config response: say so before that release ships.
-            stored?.let { set ->
-                verdicts(set.payload, set.signatures).filter { it.problem != null }.forEach { verdict ->
-                    org.slf4j.LoggerFactory.getLogger(SigningKeySetService::class.java).error(
-                        "The published signing-key set v{} is not acceptable to recovery generation '{}': {} Apps of that generation " +
-                            "refuse the set and every config that carries it. Publish version {} signed for every generation.",
-                        set.version, verdict.generation, verdict.problem, set.version + 1
-                    )
-                }
+            val log = org.slf4j.LoggerFactory.getLogger(SigningKeySetService::class.java)
+            runCatching { publishedSetProblems() }.getOrDefault(emptyList()).forEach { problem ->
+                if (problem.kind == SetProblem.OLD_APPS) log.warn(problem.message) else log.error(problem.message)
             }
         }
+    }
+
+    /**
+     * One thing devices would hold against the published set. [kind]:
+     * [REFUSED_ENTRY] and [TOO_FEW_USABLE] — apps on this release refuse the
+     * set and every config that carries it; [GENERATION] — the apps of one
+     * recovery generation do; [OLD_APPS] — apps on PinVault 2.16.0 or older
+     * may (current apps skip the key). [standardForm]: the same key in the
+     * form devices read, when one exists.
+     */
+    @Serializable
+    data class SetProblem(
+        val kind: String,
+        val message: String,
+        val version: Int,
+        /** Position of the key in the set's `keys` (0-based), for a problem with one key. */
+        val entry: Int? = null,
+        val standardForm: String? = null
+    ) {
+        val refusedByCurrentApps: Boolean get() = kind == REFUSED_ENTRY || kind == TOO_FEW_USABLE || kind == GENERATION
+
+        companion object {
+            const val REFUSED_ENTRY = "refused_entry"
+            const val TOO_FEW_USABLE = "too_few_usable"
+            const val GENERATION = "generation"
+            const val OLD_APPS = "old_apps"
+        }
+    }
+
+    /**
+     * What devices hold against the set in force, read with the devices' own
+     * key rule ([com.example.pinvault.server.service.signing.SpkiKeys]): the
+     * ONE answer for the start-up log, the signing status, the setup wizard
+     * and the pre-upgrade check. Empty when no set is published (or key sets
+     * are off).
+     */
+    fun publishedSetProblems(): List<SetProblem> {
+        if (!enabled) return emptyList()
+        val set = store.latest() ?: return emptyList()
+        val next = set.version + 1
+        val parsed = parse(set.payload)
+            ?: return listOf(SetProblem(SetProblem.REFUSED_ENTRY, "The published signing-key set v${set.version} does not read as a set " +
+                "(a key that is not a JSON string, broken JSON). Devices refuse it and every config that carries it: publish version $next.", set.version))
+        val out = mutableListOf<SetProblem>()
+        val usable = mutableSetOf<String>()
+        parsed.entries.forEachIndexed { index, entry ->
+            val read = com.example.pinvault.server.service.signing.SpkiKeys.read(entry)
+            val where = "The published signing-key set v${set.version}, key ${index + 1} of ${parsed.entries.size}"
+            when {
+                entry.isBlank() -> out += SetProblem(SetProblem.REFUSED_ENTRY,
+                    "$where, is empty. Apps on this release refuse a set with an empty entry, and every config that carries it: " +
+                        "publish version $next without it before the app update reaches devices.", set.version, index)
+                read.keyClass == com.example.pinvault.server.service.signing.KeyClass.MALFORMED -> {
+                    val standard = com.example.pinvault.server.service.signing.KeyForms.standardFormOf(entry)
+                    out += SetProblem(SetProblem.REFUSED_ENTRY,
+                        "$where, is not in the form devices read (${entry.take(16)}…). Apps on this release refuse the set and every config " +
+                            "that carries it: publish version $next before the app update reaches devices. " +
+                            com.example.pinvault.server.service.signing.KeyForms.advice(entry), set.version, index, standard)
+                }
+                read.keyClass == com.example.pinvault.server.service.signing.KeyClass.UNKNOWN -> out += SetProblem(SetProblem.OLD_APPS,
+                    "$where, is of a kind the devices do not verify with (${entry.take(16)}…). Current apps skip it; apps on PinVault " +
+                        "2.16.0 or older may refuse the set and every config that carries it.", set.version, index)
+                else -> usable += read.canonical!!
+            }
+        }
+        if (usable.size < parsed.requiredSignatures) {
+            out += SetProblem(SetProblem.TOO_FEW_USABLE,
+                "The published signing-key set v${set.version} asks for ${parsed.requiredSignatures} signature(s) but lists ${usable.size} key(s) " +
+                    "devices can use. Apps on this release refuse it and every config that carries it: publish version $next.", set.version)
+        }
+        verdicts(set.payload, set.signatures).filter { it.problem != null }.forEach { verdict ->
+            out += SetProblem(SetProblem.GENERATION,
+                "The published signing-key set v${set.version} is not acceptable to recovery generation '${verdict.generation}': " +
+                    "${verdict.problem} Apps of that generation refuse the set and every config that carries it. Publish version $next " +
+                    "signed for every generation.", set.version)
+        }
+        return out
     }
 
     /** What one generation of apps makes of a set. [problem] null = accepted. */
@@ -207,7 +265,9 @@ class SigningKeySetService(
         val uploadedBy: String? = null,
         val uploadedAt: String? = null,
         /** Every generation of apps this server answers to; [recoveryKeyIds] and [recoveryRequiredSignatures] are `default`'s. */
-        val generations: List<GenerationStatus> = emptyList()
+        val generations: List<GenerationStatus> = emptyList(),
+        /** What devices hold against the set in force ([publishedSetProblems]). */
+        val problems: List<SetProblem> = emptyList()
     )
 
     @Serializable
@@ -229,7 +289,7 @@ class SigningKeySetService(
     fun status(): Status {
         val latest = if (enabled) store.latest() else null
         val parsed = latest?.let { parse(it.payload) }
-        val keyIds = parsed?.keys?.map(SigningKeys::keyIdOf).orEmpty()
+        val keyIds = parsed?.keys?.mapNotNull { runCatching { SigningKeys.keyIdOf(it) }.getOrNull() }.orEmpty()
         val current = latest?.let { set -> verdicts(set.payload, set.signatures).associateBy { it.generation } }
         return Status(
             enabled = enabled,
@@ -252,7 +312,8 @@ class SigningKeySetService(
                     satisfiedByCurrentSet = verdict?.let { it.problem == null },
                     problem = verdict?.problem
                 )
-            }
+            },
+            problems = runCatching { publishedSetProblems() }.getOrDefault(emptyList())
         )
     }
 
@@ -396,6 +457,8 @@ class SigningKeySetService(
 
     private data class Parsed(
         val type: String?, val version: Int, val keys: List<String>, val requiredSignatures: Int,
+        /** The `keys` entries as written, in order (no canonical form, nothing merged): what [publishedSetProblems] reads. */
+        val entries: List<String> = emptyList(),
         /** The Config APIs the payload names (`configApiId` and `configApiIds`); empty = none. */
         val scopes: List<String> = emptyList()
     )
@@ -408,6 +471,9 @@ class SigningKeySetService(
             // Every entry is kept: a device refuses a set with an entry that is no key (an empty one too).
             keys = obj["keys"]?.jsonArray?.map { it.jsonPrimitive.content }
                 ?.map { runCatching { SigningKeys.canonical(it) }.getOrDefault(it) }?.distinct().orEmpty(),
+            entries = obj["keys"]?.jsonArray?.map { element ->
+                (element as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: error("not a string")
+            }.orEmpty(),
             requiredSignatures = obj["requiredSignatures"]?.jsonPrimitive?.intOrNull ?: 1,
             scopes = (listOfNotNull((obj["configApiId"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content) +
                 (obj["configApiIds"] as? kotlinx.serialization.json.JsonArray)?.map { it.jsonPrimitive.content }.orEmpty())

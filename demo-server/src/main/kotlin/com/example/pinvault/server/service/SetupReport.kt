@@ -23,6 +23,36 @@ object SetupReport {
      */
     data class Check(val id: String, val level: Level, val current: String, val fix: String?)
 
+    /**
+     * The published signing-key set as devices read it: null when nothing is
+     * held against it (or no set is published). [Level.FAIL] when apps on this
+     * release (or of one recovery generation) refuse it, [Level.WARN] when
+     * only older apps may. Not an `.env` line: the fix is a new set, made
+     * offline with the recovery key(s) and uploaded.
+     */
+    fun publishedKeySet(problems: List<SigningKeySetService.SetProblem>): Check? {
+        if (problems.isEmpty()) return null
+        val version = problems.first().version
+        val refused = problems.any { it.refusedByCurrentApps }
+        val standard = problems.mapNotNull { p -> p.standardForm?.let { "#   key ${(p.entry ?: 0) + 1}: $it" } }
+        val fix = buildString {
+            problems.forEach { append("# ").append(it.message).append('\n') }
+            append("# Make version ${version + 1} offline with the recovery key(s), every key in the form devices read:\n")
+            if (standard.isNotEmpty()) {
+                append("# the same keys in their standard form —\n")
+                standard.forEach { append(it).append('\n') }
+            }
+            append("./scripts/signing-keys.sh keyset -v ${version + 1} -k server,… -s <recovery> -a <config-api-ids> -o keyset-v${version + 1}.json\n")
+            append("./scripts/signing-keys.sh upload keyset-v${version + 1}.json")
+        }
+        return Check(
+            "published_key_set",
+            if (refused) Level.FAIL else Level.WARN,
+            "v$version: " + (if (refused) "refused by current apps" else "older apps may refuse it") + " (${problems.size} problem(s))",
+            fix
+        )
+    }
+
     fun checks(env: Map<String, String>): List<Check> {
         fun v(name: String) = env[name]?.trim().orEmpty()
         fun mode(name: String, default: String) = v(name).lowercase().ifEmpty { default }

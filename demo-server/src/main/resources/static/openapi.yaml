@@ -1457,6 +1457,15 @@ paths:
           signers the set does NOT list (devices that applied the set reject
           configs signed only by them), and `generations`: each family of app
           releases and whether it would accept the published set.
+        * `keySet.problems` — what devices hold against the published set, read
+          with the devices' key rule: `kind` `refused_entry` (an empty entry or a
+          key not in the standard form — apps on this release refuse the set and
+          every config that carries it; `standardForm` gives the same key in the
+          form devices read when one exists), `too_few_usable`, `generation` (one
+          recovery generation refuses it) or `old_apps` (a key of a kind devices
+          do not verify with: current apps skip it, apps on 2.16.0 or older may
+          refuse the set); `entry` is the key's 0-based position. Empty when
+          nothing is held against it.
 
         Registered on: **management** only.
       security:
@@ -1598,7 +1607,11 @@ paths:
         read from the environment: each item has an `id`, a `level` (`ok`, `warn`,
         `fail`), what the server runs with now (`current`, words only — never a
         secret) and, when it is not `ok`, the `.env` line(s) that fix it (`fix`). The
-        server never changes its environment through this endpoint.
+        server never changes its environment through this endpoint. One item is not
+        read from the environment: `published_key_set` appears only when devices hold
+        something against the published signing-key set (`fail` when apps on this
+        release refuse it, `warn` when only older apps may); its `fix` describes the
+        next set to make offline and upload.
 
         The rest are the public values an app's PinVault configuration is made of:
         Config APIs (`id`, `port`, `publicPort`, `mode`, `running`), the bootstrap pins and the host

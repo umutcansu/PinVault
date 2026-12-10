@@ -43,7 +43,9 @@ data class SetupFacts(
      */
     val publicHost: String? = null,
     /** `SETUP_PUBLIC_PORTS`: listening port → the port phones reach it at; absent = the same. */
-    val publicPorts: Map<Int, Int> = emptyMap()
+    val publicPorts: Map<Int, Int> = emptyMap(),
+    /** What devices hold against the published signing-key set (`SigningKeySetService.publishedSetProblems`). */
+    val keySetProblems: List<com.example.pinvault.server.service.SigningKeySetService.SetProblem> = emptyList()
 ) {
     fun publicPort(port: Int): Int = publicPorts[port] ?: port
 
@@ -61,7 +63,7 @@ fun Route.setupRoutes(env: () -> Map<String, String>, facts: () -> SetupFacts) {
         val f = facts()
         val body = buildJsonObject {
             putJsonArray("checks") {
-                SetupReport.checks(env()).forEach { c ->
+                (SetupReport.checks(env()) + listOfNotNull(SetupReport.publishedKeySet(f.keySetProblems))).forEach { c ->
                     add(buildJsonObject {
                         put("id", c.id)
                         put("level", c.level.name.lowercase())

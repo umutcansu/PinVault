@@ -27,6 +27,7 @@ Object.assign(i18n.tr, {
   setup_demo_secrets: 'Demo parolaları', setup_demo_secrets_why: 'Keystore, vault ve imza anahtarı parolaları kaynak koddaki demo değerlerle çalışıyor.',
   setup_signers: 'Config imzalayıcıları', setup_signers_why: 'Pin\'leri imzalayan anahtar çalınırsa saldırgan istediği pin\'i yayınlar. En az iki imzalayıcı, biri bu diskte olmayan.',
   setup_recovery_keys: 'Kurtarma anahtarları', setup_recovery_keys_why: 'İmza anahtarını uygulama güncellemesi olmadan döndürmek ve iptal etmek için.',
+  setup_published_key_set: 'Yayınlanmış anahtar seti', setup_published_key_set_why: 'Telefonların okumadığı bir anahtar ya da boş giriş varsa güncellenen uygulamalar seti ve onu taşıyan her config\'i reddeder. Uygulama güncellemesinden önce yeni sürümü yayınlayın.',
   setup_config_ttl: 'Config ömrü', setup_config_ttl_why: 'Config API\'yi engelleyen biri cihazı en fazla bu süre eski pin\'lerde tutabilir.',
   setup_live_check: 'Canlı sertifika kontrolü', setup_live_check_why: 'Host\'un sunmadığı pin\'leri yayınlamayı engeller.',
   setup_enrollment_mode: 'Kayıt modu', setup_enrollment_mode_why: 'open modunda cihaz kimliği söyleyen herkes kayıt olur.',
@@ -181,6 +182,7 @@ Object.assign(i18n.en, {
   setup_demo_secrets: 'Demo passwords', setup_demo_secrets_why: 'Keystore, vault and signing key passwords are the demo values from the source code.',
   setup_signers: 'Config signers', setup_signers_why: 'Whoever steals the key that signs pins can publish any pin. At least two signers, one not on this disk.',
   setup_recovery_keys: 'Recovery keys', setup_recovery_keys_why: 'Rotate and revoke the signing key without an app update.',
+  setup_published_key_set: 'Published key set', setup_published_key_set_why: 'With a key phones do not read, or an empty entry, updated apps refuse the set and every config that carries it. Publish the next version before the app update.',
   setup_config_ttl: 'Config lifetime', setup_config_ttl_why: 'Someone blocking the Config API can hold a device on old pins for at most this long.',
   setup_live_check: 'Live certificate check', setup_live_check_why: 'Refuses to publish pins the host does not serve.',
   setup_enrollment_mode: 'Enrollment mode', setup_enrollment_mode_why: 'In open mode anyone naming a device id enrolls.',
@@ -291,7 +293,8 @@ function copySetupText(which) {
 function setupEnvText() {
   // Plain text (copied, or shown through esc()), never markup.
   // Only what the Settings card cannot change.
-  return (setupData.checks || []).filter(c => c.fix && !setupFixInPanel(c.fix)).map(c => '# ' + t('setup_' + c.id) + '\n' + c.fix).join('\n\n');
+  // The published key set is fixed with a new set made offline, not with an .env line.
+  return (setupData.checks || []).filter(c => c.fix && c.id !== 'published_key_set' && !setupFixInPanel(c.fix)).map(c => '# ' + t('setup_' + c.id) + '\n' + c.fix).join('\n\n');
 }
 
 function drawSetup() {

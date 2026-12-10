@@ -6,6 +6,22 @@ reference for the multi-Config-API DSL. The full list of changes is in
 
 ## Upgrading from 2.17.1 to the next release (unreleased)
 
+**Check before you upgrade the server.** The new server can run its start-up on
+a copy of your data and say whether it would start and whether devices would
+still accept what it serves, without listening on a port or changing a file:
+
+    # sample-host, after pulling the new version:
+    ./scripts/preflight.sh
+    # any other deployment, with the NEW server and the CURRENT environment:
+    pinvault-demo-server --preflight
+
+It prints `OK` / `WARN` / `FAIL` lines and exits 1 when something must be fixed
+first. Everything below that can stop a start or make devices refuse the
+published signing-key set shows up there, with what to do; a key in another
+form is given in its standard form (`./scripts/signing-keys.sh normalize
+<key>` does the same). The dashboard's setup wizard shows a problem with the
+published set as "Published key set" once the new server runs.
+
 **A signing or recovery key that is not in the standard form stops being a
 key.** One rule now reads public keys on the server and in both libraries
 (`CRYPTO_INVENTORY.md`, "What a key is"): an EC key on P-256, P-384 or P-521,
@@ -69,7 +85,9 @@ is one more signing call per start.
 one signature (two positive, minimally written integers, nothing after it);
 r||s must be exactly twice the curve's field size. `openssl dgst -sign`, the
 cloud KMS clients and PKCS#11 tools print one of the two. Output that carried
-extra bytes after a DER signature is refused now.
+extra bytes after a DER signature is refused now (devices refused such a
+signature already). Base64 output may now come in several lines
+(`openssl base64`, `base64` on Linux).
 
 **Server: `RECOVERY_REQUIRED_SIGNATURES` is compared with the different keys
 in `RECOVERY_PUBLIC_KEYS`.** The same key listed twice counted as two; a

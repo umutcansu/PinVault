@@ -69,6 +69,9 @@ service/signing/ConfigSigner.kt: SHA384("sha384", "SHA384withECDSA", "SHA-384"),
 service/signing/ConfigSigner.kt: SHA512("sha512", "SHA512withECDSA", "SHA-512");
 service/signing/ConfigSigner.kt: Signature.getInstance(digest.jca).run {
 service/signing/ConfigSigner.kt: return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(key.canonical)))
+service/signing/KeyForms.kt: SECObjectIdentifiers.secp256r1 to "secp256r1",
+service/signing/KeyForms.kt: SECObjectIdentifiers.secp384r1 to "secp384r1",
+service/signing/KeyForms.kt: SECObjectIdentifiers.secp521r1 to "secp521r1"
 service/signing/LocalFileSigner.kt: gen.initialize(ECGenParameterSpec(curve.jdkName))
 service/signing/LocalFileSigner.kt: val cipher = Cipher.getInstance("AES/GCM/NoPadding")  ×2
 service/signing/LocalFileSigner.kt: val gen = KeyPairGenerator.getInstance("EC")

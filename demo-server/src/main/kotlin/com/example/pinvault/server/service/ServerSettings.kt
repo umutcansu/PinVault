@@ -23,8 +23,17 @@ object ServerEnv {
     @Volatile
     var overlay: Map<String, String> = emptyMap()
 
+    /**
+     * Values that win over the environment and the saved settings, set only
+     * by the pre-upgrade check ([Preflight]) so a start reads a copy of the
+     * data. A blank value means "unset". Empty in a normal run.
+     */
+    @Volatile
+    var overrides: Map<String, String> = emptyMap()
+
     /** `System.getenv(name)`, or the saved value when the environment leaves it empty. */
     fun get(name: String): String? {
+        overrides[name]?.let { return it.ifBlank { null } }
         val env = System.getenv(name)
         if (!env.isNullOrBlank()) return env
         return overlay[name] ?: env
@@ -33,9 +42,10 @@ object ServerEnv {
     /** The environment with the saved values filled in where it is empty. */
     fun all(): Map<String, String> {
         val env = System.getenv()
-        if (overlay.isEmpty()) return env
+        if (overlay.isEmpty() && overrides.isEmpty()) return env
         val merged = LinkedHashMap(env)
         overlay.forEach { (k, v) -> if (env[k].isNullOrBlank()) merged[k] = v }
+        overrides.forEach { (k, v) -> if (v.isBlank()) merged.remove(k) else merged[k] = v }
         return merged
     }
 
