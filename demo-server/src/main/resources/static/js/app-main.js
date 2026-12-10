@@ -38,17 +38,16 @@ function setVaultUploadMode(mode) {
   const fileGroup = document.getElementById('vault-file-group');
   const textGroup = document.getElementById('vault-text-group');
   const fileInput = document.getElementById('vault-upload-file');
-  const textInput = document.getElementById('vault-upload-text');
   if (fileGroup) fileGroup.style.display = isText ? 'none' : '';
   if (textGroup) textGroup.style.display = isText ? '' : 'none';
   // Clear the inactive input so a stale value can't be submitted by accident.
   if (isText && fileInput) fileInput.value = '';
-  if (!isText && textInput) textInput.value = '';
+  if (!isText) clearVaultUploadText();
   const fileBtn = document.getElementById('vault-tab-file');
   const textBtn = document.getElementById('vault-tab-text');
   if (fileBtn) fileBtn.className = 'btn ' + (isText ? 'btn-secondary' : 'btn-primary');
   if (textBtn) textBtn.className = 'btn ' + (isText ? 'btn-primary' : 'btn-secondary');
-  if (isText && textInput) textInput.focus();
+  if (isText) mountVaultUploadEditor();
 }
 // Localized one-line description for the selected vault encryption mode.
 function vaultEncDesc(v) {
@@ -73,7 +72,7 @@ const _actionHandlers = {
   renewCertAuto, renewCertUpload, revokeClientCert, revokeVaultToken, runHealthCheck,
   renewBootstrapCert, rotateBootstrapToBackup, rotateHostToBackup,
   addOfflinePin, removeOfflinePin, toggleOfflineRotate, rotateToOffline,
-  saveDefaultAcl, saveInlinePins, savePins, saveTrustRoots, saveVaultFilePolicy, saveVaultFileInfo, saveVaultEdit, saveVaultEditAs, openVaultEditor, formatVaultEdit,
+  saveDefaultAcl, saveInlinePins, savePins, saveTrustRoots, saveVaultFilePolicy, saveVaultFileInfo, saveVaultEdit, saveVaultEditAs, openVaultEditor, formatVaultEdit, formatVaultUpload,
   addVaultAlias, retargetVaultAlias, deleteVaultAlias, viewVaultVersion, restoreVaultVersion, selectHost,
   selectHostInApi, setLang,
   setVaultEnabled, setVaultStatusFilter, showAddConfigApi, showAddHost, showCertUploadForm,

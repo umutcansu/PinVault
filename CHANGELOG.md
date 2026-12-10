@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now
+## Unreleased — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 
 - **Server: a check before an upgrade.** `pinvault-demo-server --preflight`
   (sample-host: `./scripts/preflight.sh`, which builds the new image first) runs
@@ -207,6 +207,26 @@
   library's rule (`PinChain.issuerProblem`, as the live check and the chain
   scan): a stored pin of a served certificate that is not a CA the leaf
   chains to used to count as a match and no longer does.
+- **Libraries: a connection event reports the version of its own host**
+  (GitHub issue #5). `PinVaultConnectionEvent.Connection.pinVersion` (Android
+  and iOS) and the `pinVersion` of the reporter's handshake report were the
+  config's number, the highest version of all its hosts. With several hosts in
+  one Config API every event carried the same number, so a pin rotation of a
+  host below the top could not be seen on that host's dashboard page, and the
+  reporter's duplicate filter did not start over for it. Now it is the version
+  of the entry that decided the handshake (exact, `host:port` or wildcard);
+  `0` for an entry without a version (static and bootstrap pins, which used to
+  report a static config's own `version`) and when only a managed trust root
+  covered the host. The type and the wire format are unchanged; dashboards
+  show smaller numbers for devices on the new library, and the sample apps'
+  event line `pin vN` now names the host's version. `ConfigUpdate.newVersion`
+  is still the config's number (documented in GUIDE). E2E E10 and I09 wait for
+  the host's version.
+- **Dashboard: the Config API's version and the devices' version column say
+  what they count.** A hint on the Config API's `v…` says it is the highest
+  host version (adding a host may leave it unchanged, removing the
+  highest-versioned host lowers it); one on the device tables of a host page
+  says that apps on 2.17.1 or older report the Config API's number there.
 
 ## 2.17.1 — 2026-12-09 — 2.17.0 on every channel; server vault file migrations renumbered
 

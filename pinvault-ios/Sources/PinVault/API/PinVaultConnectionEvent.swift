@@ -13,7 +13,11 @@ public enum PinVaultConnectionEvent: Sendable, Equatable, Hashable {
 
     /// A TLS handshake whose server certificate was checked against the pins.
     /// `actualPin` is the SPKI hash the server presented; `expectedPins` what
-    /// the host's entry accepts. `pinVersion` 0 = no config loaded yet.
+    /// the host's entry accepts. `pinVersion` is the version of this host's entry
+    /// (exact, `host:port` or wildcard) in the active config; 0 when the entry has
+    /// no version (static and bootstrap pins) or no entry names the host (a managed
+    /// trust root covered it). Until 2.17.1 it was the config's
+    /// number, the highest version of all its hosts.
     case connection(
         hostname: String,
         success: Bool,

@@ -116,6 +116,14 @@ file carry the feature `keykinds` in `X-PinVault-Features`: the client skips
 a signing key of a kind it does not know in a signing-key set instead of
 refusing the set. Nothing has to be done with it today.
 
+**Apps: a `Connection` event reports its own host's version.** Nothing to change in code. A `Connection` event's `pinVersion` (and the
+`pinVersion` of the reporter's handshake report) is now the version of that
+host's entry, no longer the config's highest version: telemetry or alerts that
+compared it with `ConfigUpdate.newVersion` or with the Config API's number
+should compare it with the host's version instead. It is `0` for a host only a
+managed trust root covers, and for an entry without a version: static and
+bootstrap pins, which reported a static config's own `version` before.
+
 ## Upgrading from 2.17.0 to 2.17.1
 
 Nothing to change in apps: the libraries and bridges are those of 2.17.0,

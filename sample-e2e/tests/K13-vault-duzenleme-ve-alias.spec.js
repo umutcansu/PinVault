@@ -22,6 +22,9 @@ const FILE = 'k13-ayar';
 const COPY = 'k13-ayar-2';
 const COPY2 = 'k13-ayar-3';
 const JSONF = 'k13-ayar.json';
+const UPJSON = 'k13-yukleme.json';
+const UPXML = 'k13-yukleme.xml';
+const UPINI = 'k13-yukleme-ini';
 const ALIAS = 'k13-guncel';
 const LABEL = 'Mağaza ayarı';
 
@@ -309,6 +312,65 @@ test('Kurulum: vault metin dosyası panelde düzenlenir, farklı kaydedilir ve a
       expect((await deviceFetch(JSONF)).text).toBe('{"renk":}');
     });
 
+    await test.step('Web + cihaz: yeni dosya Metin sekmesindeki düzenleyiciyle yüklenir; JSON / XML denetlenir', async () => {
+      const status = page.locator('#vault-upload-status');
+      const submit = page.locator('form[data-action-submit="uploadVaultFile"] button[type="submit"]');
+      const openText = async () => {
+        await dashboard.openConfigApiTab(API, 'vault');
+        await page.locator('#vault-tab-text').click();
+        await expect(page.locator('#vault-upload-text .CodeMirror')).toBeVisible();
+      };
+
+      // JSON: adı .json; renklendirilir, geçerli der, Biçimlendir yükleneni değiştirir.
+      await openText();
+      await page.fill('#vault-upload-key', UPJSON);
+      await page.selectOption('#vault-upload-policy', 'public');
+      await dashboard.typeVaultUploadText('{"renk":"mavi","liste":[1,2],"bos":{}}');
+      await expect(status).toHaveText('JSON geçerli');
+      await expect(page.locator('#vault-upload-text .cm-property').first()).toBeVisible();
+      await page.locator('#vault-upload-format').click();
+      const formatted = '{\n  "renk": "mavi",\n  "liste": [\n    1,\n    2\n  ],\n  "bos": {}\n}';
+      await expect.poll(() => dashboard.vaultUploadEditorText()).toBe(formatted);
+      await dashboard.snap('Yükleme düzenleyicisi: JSON biçimlendirildi');
+      await submit.click();
+      await expect(dashboard.vaultFileRow(UPJSON)).toBeVisible();
+      expect((await deviceFetch(UPJSON)).text).toBe(formatted);
+
+      // Sekme değişince yazılan metin kalmaz: Dosya'ya geçip dönünce düzenleyici boş.
+      await openText();
+      await dashboard.typeVaultUploadText('[1]');
+      await page.locator('#vault-tab-file').click();
+      await page.locator('#vault-tab-text').click();
+      await expect.poll(() => dashboard.vaultUploadEditorText()).toBe('');
+      await expect(status).toHaveText('');
+
+      // XML: tür adından gelir; yarım metinde yeri yazar, Biçimlendir yok, Yükle önce sorar.
+      await page.fill('#vault-upload-key', UPXML);
+      await page.selectOption('#vault-upload-policy', 'public');
+      await dashboard.typeVaultUploadText('<ayar><renk>mavi</renk>');
+      await expect(status).toContainText('XML geçersiz: satır 1');
+      await expect(page.locator('#vault-upload-format')).toBeHidden();
+      await expect(page.locator('#vault-upload-text .cm-tag').first()).toBeVisible();
+      await attachText(testInfo, 'Yarım XML uyarısı', await status.innerText());
+      await dashboard.snap('Yükleme düzenleyicisi: yarım XML');
+      await submit.click(); // onay kutusu sorar; test "Tamam" der
+      await expect.poll(() => dashboard.lastDialog()).toContain('geçerli bir XML değil');
+      await expect(dashboard.vaultFileRow(UPXML)).toBeVisible();
+      expect((await deviceFetch(UPXML)).text).toBe('<ayar><renk>mavi</renk>');
+
+      // Adı JSON / XML demeyen düz metin "[" ile başlasa da soru sorulmadan yüklenir.
+      await openText();
+      await page.fill('#vault-upload-key', UPINI);
+      await page.selectOption('#vault-upload-policy', 'public');
+      await dashboard.typeVaultUploadText('[bolum]\nx=1');
+      await expect(status).toContainText('JSON geçersiz'); // satır yine bilgi verir
+      const asked = dashboard.dialogs.length;
+      await submit.click();
+      await expect(dashboard.vaultFileRow(UPINI)).toBeVisible();
+      expect(dashboard.dialogs.length).toBe(asked);
+      expect((await deviceFetch(UPINI)).text).toBe('[bolum]\nx=1');
+    });
+
     await test.step('Web: Yeni Token cihaz kimliğini pencerede sorar ve nereden alınacağını yazar', async () => {
       await openDetail(JSONF);
       await expect(page.locator(`#tk-device-${JSONF.replace('.', '\\.')}`)).toHaveCount(0); // başlıktaki kutu kalktı
@@ -338,7 +400,7 @@ test('Kurulum: vault metin dosyası panelde düzenlenir, farklı kaydedilir ve a
     });
   } finally {
     await fresh.api(`${aliasApi}/${ALIAS}`, { method: 'DELETE' }).catch(() => {});
-    for (const key of [FILE, COPY, COPY2, JSONF]) {
+    for (const key of [FILE, COPY, COPY2, JSONF, UPJSON, UPXML, UPINI]) {
       await fresh.api(`${vaultApi}/${key}`, { method: 'DELETE' }).catch(() => {});
     }
     await page.close();

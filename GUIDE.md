@@ -249,6 +249,16 @@ PinVaultConfig.Builder()
     .build()
 ```
 
+Two different numbers: a `Connection` event's `pinVersion` is the version of
+that host's own entry (exact, `host:port` or wildcard; `0` for an entry without
+a version, such as static and bootstrap pins, and when only a managed trust
+root covered the host). A `ConfigUpdate`'s `newVersion` is the config's
+number, the **highest** version of all its hosts: adding a host may leave it
+unchanged, a change to a host below the top does not move it, and removing the
+highest-versioned host lowers it. To see whether a change to one host reached a
+device, look at that host's `pinVersion`. (Up to 2.17.1, `pinVersion` was the
+config's number too.)
+
 If your backend is the bundled PinVault demo-server (or a fork keeping
 the `/api/v1/connection-history/{client-report,config-update-report}`
 schemas), there is a one-line opt-in helper:
