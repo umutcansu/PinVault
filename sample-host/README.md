@@ -302,6 +302,7 @@ DOCKER_CONFIG=/tmp/docker-anon docker pull eclipse-temurin:17-jre-noble
 
 ```bash
 docker compose up -d --build                 # başlat / yeniden derle
+./scripts/preflight.sh                       # yükseltmeden önce: yeni sürüm bu veriyle açılır mı (aşağıda "Sürüm yükseltme")
 docker compose logs -f pinvault-host         # log
 docker compose ps                            # durum
 ./scripts/smoke-test.sh                      # doğrulama
@@ -315,6 +316,7 @@ docker compose ps                            # durum
 ./scripts/env-override.sh reset              # .env değerlerine dön
 ./scripts/export-server-key.sh               # TLS anahtarını PEM olarak dışa aktar (E2E'deki saldırgan proxy için)
 ./scripts/signing-keys.sh …                 # anahtar seti imzalama/yükleme; demo için yedek/kurtarma anahtarı
+./scripts/signing-keys.sh normalize <anahtar> # başka biçimde yazılmış anahtarın standart biçimi
 ./scripts/add-admin.sh <ad> --apply         # kişisel yönetici anahtarı (ADMIN_KEYS)
 ./scripts/softhsm-init.sh [enable|show]      # PKCS#11 yolunu denemek için SoftHSM (gerçek HSM değil)
 docker compose down                          # durdur
@@ -494,6 +496,8 @@ Sunucunun kendisi de her açılışta kontrol eder (`entrypoint.sh`); `.env` kur
 - **İmza anahtarı değiştirmek ya da çalınan birini iptal etmek:** çevrimdışı makinede kurtarma anahtarıyla bir anahtar seti imzalanır (`signing-keys.sh keyset -v N -k <public key'ler> -s /yol/recovery-1.pem -o keyset-vN.json`; openssl parolayı sorar), dosya sunucuya getirilir ve `ADMIN_KEY=… ./scripts/signing-keys.sh upload keyset-vN.json` ile yüklenir. Sunucuya gelen yalnızca imzalı settir.
 - **Bir imzalayıcı kaybolursa:** yedek anahtarın public yarısı uygulamada zaten güvenilen anahtarlar arasındadır. Yedek anahtar yeni imzalayıcı olarak devreye alınır (tercihen HSM/KMS'e aktarılarak); son çare olarak `signing-keys.sh install --emergency /takili-disk/backup-1.pem` onu sunucunun yerel imzalayıcısı yapar (`--emergency` olmadan üretim profilinde çalışmaz; yerindeki anahtarın kopyası `data/signing-key.pem.<tarih>.bak` olarak kalır). O andan sonra o anahtar artık çevrimdışı değildir: yeni bir yedek üretip bir anahtar setiyle duyur.
 - Yedekle: `data/` (veritabanı, sunucu ve istemci CA anahtarları) ve `.env`. İkisi de gizlidir.
+- **Sürüm yükseltme:** yeni sürümü çek (`git pull`), `./scripts/preflight.sh` çalıştır. Betik yeni imajı derler ve açılışı verinin bir kopyası üzerinde koşturur; çalışan container'a ve verinin kendisine dokunmaz. `FAIL` satırları açılışın reddedeceği bir ayarı ya da güncellenen uygulamaların reddedeceği yayınlanmış bir anahtar setini söyler (başka biçimde yazılmış bir anahtarın standart biçimi de yazılır); hepsi düzelince `docker compose up -d --build`. Ayrıntı: SECURE_OPERATIONS.md "Upgrading the server".
+- **Uygulama birden çok imza istiyorsa** (`requiredSignatures(2)` …): `.env`'e `APP_REQUIRED_SIGNATURES=2` yaz. Sunucu bu uygulamaların reddedeceği bir anahtar setini (daha az anahtar ya da imzalayıcı listeleyen) yayınlamaz.
 - **Ortam değişkenleri `docker` grubuna açıktır.** `.env`'deki parolalar, `API_KEY`, `PKCS11_PIN` container'a ortam değişkeni olarak geçer; makinede `docker inspect pinvault-host` çalıştırabilen herkes (root ve `docker` grubundaki her kullanıcı) hepsini düz metin görür. `docker` grubu root yetkisi demektir: oraya yalnızca sunucuyu yönetenleri ekle. Sonraki adım olarak gizli değerler dosyadan okunmalı (`*_FILE` değişkenleri ya da Docker/Compose secrets); sunucu şu an bunu yalnızca `ADMIN_KEYS_FILE` için destekler.
 
 ### Donanım belgesi iptal listesi
