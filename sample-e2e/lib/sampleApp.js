@@ -281,6 +281,10 @@ class SampleApp {
   }
 
   async setChecked(name, value) {
+    // The settings screen grew past two screens: a box near the top could stay above the
+    // view when the screen opened lower down (A31, 2026-12-11). Look from the top first;
+    // waitFor still scrolls down for a box below the fold.
+    await this.scrollToTopUnless(name);
     const node = await this.settledNode(name);
     if (node.checked !== value) this.device.tapNode(node);
     await this.waitFor(name, (n) => n.checked === value, { what: `${name} = ${value}` });
