@@ -223,7 +223,7 @@ class ConfigSigningService(
          * A digest setting is `sha256` (the default: every released library
          * verifies it, on every curve) or `curve`, the digest of the key's
          * curve (SHA-384 with P-384, SHA-512 with P-521). Apps built with a
-         * library up to 2.16.0 refuse anything but SHA-256, so `curve` is for a
+         * library up to 2.17.1 refuse anything but SHA-256, so `curve` is for a
          * key whose holder signs with nothing else (a cloud KMS binds a P-384
          * key to SHA-384), once no such app is left. A curve setting never
          * touches a key that exists. A named signer's curve and digest do not
@@ -261,7 +261,7 @@ class ConfigSigningService(
                 if (signer.digest != SignatureDigest.SHA256) {
                     println(
                         "ConfigSigningService: WARNING — signer '${signer.name}' signs with ${signer.digest.hash}. Apps built with a PinVault " +
-                            "library up to 2.16.0 refuse these signatures" +
+                            "library up to 2.17.1 refuse these signatures" +
                             (if (index == 0) ", and it is the primary: the single-signature fields older clients read carry them" else "") +
                             ". Keep sha256 unless the key's holder cannot sign with it."
                     )

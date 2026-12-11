@@ -1463,7 +1463,7 @@ paths:
           every config that carries it; `standardForm` gives the same key in the
           form devices read when one exists), `too_few_usable`, `generation` (one
           recovery generation refuses it) or `old_apps` (a key of a kind devices
-          do not verify with: current apps skip it, apps on 2.16.0 or older may
+          do not verify with: current apps skip it, apps on 2.17.1 or older may
           refuse the set); `entry` is the key's 0-based position. Empty when
           nothing is held against it.
 
@@ -9174,7 +9174,7 @@ components:
           description: >
             The digest this signer signs with: `sha256` unless its digest setting
             (`SIGNING_KEY_DIGEST`, `PKCS11_DIGEST`, `SIGNER_DIGEST`) is `curve`.
-            Apps built with a library up to 2.16.0 verify `sha256` only.
+            Apps built with a library up to 2.17.1 verify `sha256` only.
 
     SignatureCacheStats:
       type: object

@@ -125,7 +125,7 @@ own.
 - **In a signing-key set** a key of an unknown kind is skipped: it signs
   nothing, and the set is taken when it has as many keys the library verifies
   with as it requires. A malformed key refuses the set. Libraries up to
-  2.16.0 refuse a set that holds any key that is not EC, and the config
+  2.17.1 refuse a set that holds any key that is not EC, and the config
   response it arrived in; a client that skips says so with the `keykinds`
   feature (`X-PinVault-Features`).
 - **The server** accepts and publishes only sets whose keys are all signing
@@ -159,7 +159,7 @@ app built with a different P-384 key refuses to start. Android 7 (API 24),
 Android 9 (API 28) and the iOS simulator.
 
 A P-384 key held where the signer insists on SHA-384 (AWS KMS, Google Cloud
-KMS) works with libraries that verify SHA-384, not with 2.16.0 and older:
+KMS) works with libraries that verify SHA-384, not with 2.17.1 and older:
 `SIGNER_DIGEST=curve` on the server, and no such app left in the field.
 
 An app release that carries other recovery keys is a *generation*
@@ -167,7 +167,7 @@ An app release that carries other recovery keys is a *generation*
 generation's recovery keys signed it and its compiled-in number of
 signatures can be met. SECURE_OPERATIONS "Leaving P-256" has the steps.
 
-### Releases up to 2.16.0: what each platform did with a key
+### Releases up to 2.17.1: what each platform did with a key
 
 Before the reader was shared, each platform asked its own provider. "reads" =
 the key was taken as a signing key, "verifies" = a valid SHA-256 signature by
@@ -312,8 +312,8 @@ key.
 |---|---|
 | Signing key P-256 → P-384 | A second signer on P-384 (`SIGNING_KEY_CURVE_NEXT=P-384`), the new public key in the app (an app release, or a key set for devices that already run). SECURE_OPERATIONS "Leaving P-256" |
 | Recovery keys P-256 → P-384 | An app release with the new keys, declared to the server as a generation; a published key set signed for both generations before that release ships |
-| Signing with SHA-384 | A signer's digest setting `curve` with a P-384 key. Libraries after 2.16.0 verify it; 2.16.0 and older refuse it |
-| A signing key that is not EC | A library release that verifies with it. Libraries after 2.16.0 skip such a key in a key set; 2.16.0 and older refuse the set |
+| Signing with SHA-384 | A signer's digest setting `curve` with a P-384 key. Libraries from 2.18.0 verify it; 2.17.1 and older refuse it |
+| A signing key that is not EC | A library release that verifies with it. Libraries from 2.18.0 skip such a key in a key set; 2.17.1 and older refuse the set |
 | Server CA or client CA on P-384 | `SERVER_CA_CURVE` / `CLIENT_CA_CURVE` on a new installation. On one that runs: a new server CA means new pins in the app, a new client CA means devices enroll again (and its pin in the app first, where `clientCaPins` is set) |
 | The server's TLS keys on RSA 3072 | `SERVER_CERT_KEY=rsa-3072` and two rotations; for the Config API's own certificate an app release in between (its pins are compiled in) |
 | Hybrid key exchange | A TLS stack that offers it on both ends; PinVault does not choose groups |

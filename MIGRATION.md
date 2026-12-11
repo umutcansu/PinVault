@@ -25,7 +25,7 @@ published set as "Published key set" once the new server runs.
 **A signing or recovery key that is not in the standard form stops being a
 key.** One rule now reads public keys on the server and in both libraries
 (`CRYPTO_INVENTORY.md`, "What a key is"): an EC key on P-256, P-384 or P-521,
-the curve given by name, the point uncompressed. Until 2.16.0 each platform
+the curve given by name, the point uncompressed. Until 2.17.1 each platform
 asked its own provider, and they did not agree: Android (depending on its
 version) and the server also took a compressed point, a curve written as
 explicit parameters, P-224 or secp256k1; iOS never did. A key that

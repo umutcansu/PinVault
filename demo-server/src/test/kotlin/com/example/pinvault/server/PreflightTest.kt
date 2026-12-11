@@ -167,7 +167,7 @@ class PreflightTest {
         publish(listOf(serverKey(), Base64.getEncoder().encodeToString(rsa.public.encoded)))
         val findings = check(mapOf("RECOVERY_PUBLIC_KEYS" to recoveryPub))
         assertEquals(emptyList(), findings.fails(), findings.joinToString("\n"))
-        assertTrue(findings.warns().single().text.contains("2.16.0 or older"))
+        assertTrue(findings.warns().single().text.contains("2.17.1 or older"))
     }
 
     @Test

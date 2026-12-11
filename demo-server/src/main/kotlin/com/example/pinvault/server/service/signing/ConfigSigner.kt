@@ -235,7 +235,7 @@ object SigningKeys {
 /**
  * The digest of a signature. SHA-256 is what every released library verifies,
  * on every curve; the curve's own digest (SHA-384 with P-384, SHA-512 with
- * P-521) is verified by libraries after 2.16.0 only.
+ * P-521) is verified by libraries from 2.18.0 on only.
  */
 enum class SignatureDigest(val setting: String, val jca: String, val hash: String) {
     SHA256("sha256", "SHA256withECDSA", "SHA-256"),
@@ -259,7 +259,7 @@ enum class SignatureDigest(val setting: String, val jca: String, val hash: Strin
  * belongs to the key's curve. Two values and no pair that cannot be: the
  * digest follows the key, also when "regenerate" puts it on another curve.
  * `curve` is for a key whose holder signs with nothing else (a cloud KMS
- * binds a P-384 key to SHA-384); apps built with a library up to 2.16.0
+ * binds a P-384 key to SHA-384); apps built with a library up to 2.17.1
  * refuse those signatures.
  */
 enum class DigestSetting(val setting: String) {

@@ -115,7 +115,7 @@
   every released library on every curve) or `curve`, the digest of the key's
   curve, for a key whose holder signs with nothing else (AWS and Google KMS
   bind a P-384 key to SHA-384); `SIGNER_INPUT=digest` then sends that digest.
-  Apps on a library up to 2.16.0 refuse such signatures; for them
+  Apps on a library up to 2.17.1 refuse such signatures; for them
   `SIGNER_INPUT=digest-padded` (P-384 / P-521 key, `SIGNER_DIGEST=sha256`)
   sends the SHA-256 digest zero-padded to the curve's digest length, which a
   KMS signs into a SHA-256 signature every released library verifies. **External

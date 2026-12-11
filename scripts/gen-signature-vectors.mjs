@@ -84,7 +84,7 @@ const ed = crypto.generateKeyPairSync('ed25519');
  * a config could name by mistake or on purpose: no platform takes one as a
  * signing key, and `signature` (SHA-256, DER, by the key's own private half)
  * must not verify under it anywhere. Before the key reader was shared
- * (releases up to 2.16.0) the platforms did not agree on these; CRYPTO_INVENTORY.md
+ * (releases up to 2.17.1) the platforms did not agree on these; CRYPTO_INVENTORY.md
  * has what each did.
  */
 const keys = [

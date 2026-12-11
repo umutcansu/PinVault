@@ -2,7 +2,7 @@
 // ne yapıyor.
 //
 // P-256'dan çıkış ve ileride kuantum sonrası imza, anahtar setine yeni türde
-// anahtarlar koyacak. Sahada uzun süre 2.16.0 ve öncesiyle derlenmiş uygulamalar
+// anahtarlar koyacak. Sahada uzun süre 2.17.1 ve öncesiyle derlenmiş uygulamalar
 // kalacak. Bu senaryo onların sınırını telefonda gösterir:
 //   1. Set {birincil, yedek, P-384} → eski uygulama UYGULAR: P-384 bir EC
 //      anahtarı, 2.16.0 onu tanır (P-384 imza anahtarına geçişin ilk adımı bu

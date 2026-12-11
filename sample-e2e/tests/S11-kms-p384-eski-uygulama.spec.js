@@ -2,7 +2,7 @@
 // atıyor (SIGNER_INPUT=digest-padded).
 //
 // AWS ve Google KMS bir P-384 anahtarla yalnız 48 baytlık (SHA-384 uzunluğunda)
-// özet imzalar; 2.16.0 ve öncesiyle derlenmiş uygulamalar ise yalnız SHA-256
+// özet imzalar; 2.17.1 ve öncesiyle derlenmiş uygulamalar ise yalnız SHA-256
 // imzasını sayar. digest-padded ile sunucu KMS'e SHA-256 özetini, önüne 16 sıfır
 // bayt ekleyerek 48 bayt olarak verir. ECDSA özeti bir sayı olarak okur ve öndeki
 // sıfırlar o sayıyı değiştirmez: KMS "SHA-384 özeti" imzaladığını sanır, çıkan imza

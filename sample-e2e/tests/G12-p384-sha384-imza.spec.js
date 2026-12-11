@@ -1,6 +1,6 @@
 // G12 — P-384 anahtarla, SHA-384 özetiyle atılmış config imzası.
 //
-// Kütüphane 2.16.0'a kadar her eğride yalnız SHA-256'yı doğruluyordu. Bir
+// Kütüphane 2.17.1'e kadar her eğride yalnız SHA-256'yı doğruluyordu. Bir
 // P-384 anahtarı yalnız SHA-384 ile imzalatan bir imzalayıcıda (bulut anahtar
 // servisleri böyle olabilir) tutan kurulum, sahadaki uygulamalara imza
 // atamazdı. Artık P-384 için SHA-384 de (P-521 için SHA-512 de) kabul

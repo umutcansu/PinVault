@@ -1,6 +1,6 @@
 // S07 — Anahtar setinde kütüphanenin tanımadığı türde bir anahtar.
 //
-// Kütüphane 2.16.0'a kadar, anahtar setinde EC olmayan tek bir anahtar görünce
+// Kütüphane 2.17.1'e kadar, anahtar setinde EC olmayan tek bir anahtar görünce
 // setin tamamını ve onunla gelen config cevabını reddediyordu: sunucu ileride
 // yeni türde bir imza anahtarı yayınladığı gün sahadaki uygulamalar pin
 // güncellemesi alamaz olurdu. Artık tanımadığı türdeki anahtarı ATLIYOR (o

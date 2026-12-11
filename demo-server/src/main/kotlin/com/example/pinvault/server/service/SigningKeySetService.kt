@@ -127,7 +127,7 @@ class SigningKeySetService(
      * One thing devices would hold against the published set. [kind]:
      * [REFUSED_ENTRY] and [TOO_FEW_USABLE] — apps on this release refuse the
      * set and every config that carries it; [GENERATION] — the apps of one
-     * recovery generation do; [OLD_APPS] — apps on PinVault 2.16.0 or older
+     * recovery generation do; [OLD_APPS] — apps on PinVault 2.17.1 or older
      * may (current apps skip the key). [standardForm]: the same key in the
      * form devices read, when one exists.
      */
@@ -186,7 +186,7 @@ class SigningKeySetService(
                 }
                 read.keyClass == com.example.pinvault.server.service.signing.KeyClass.UNKNOWN -> out += SetProblem(SetProblem.OLD_APPS,
                     "$where, is of a kind the devices do not verify with (${entry.take(16)}…). Current apps skip it; apps on PinVault " +
-                        "2.16.0 or older may refuse the set and every config that carries it.", set.version, index)
+                        "2.17.1 or older may refuse the set and every config that carries it.", set.version, index)
                 else -> usable += read.canonical!!
             }
         }
@@ -461,7 +461,7 @@ class SigningKeySetService(
             val signed = validRecoverySigners(payload, signatures, generation.keys)
             if (signed >= generation.recoveryThreshold) continue
             val hint = if (digestHint(payload, signatures, generation.keys)) {
-                " A signature made with another digest than SHA-256 does not count: apps on a library up to 2.16.0 would not count it (signing-keys.sh signs with SHA-256)."
+                " A signature made with another digest than SHA-256 does not count: apps on a library up to 2.17.1 would not count it (signing-keys.sh signs with SHA-256)."
             } else ""
             return if (generations.size == 1) {
                 "$signed of ${generation.recoveryThreshold} required recovery signature(s) are valid.$hint"

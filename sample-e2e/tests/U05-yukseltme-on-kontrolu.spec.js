@@ -13,7 +13,7 @@
 //   - yayınlanmış sette boş giriş: panelin kurulum ekranında "Yayınlanmış anahtar
 //     seti" HAZIR DEĞİL, durum ucunda sorun, açılış günlüğünde ERROR, ön kontrolde
 //     FAIL; sıradaki sürüm yayınlanınca hepsi kalkar;
-//   - sette RSA anahtar: yalnız UYARI (bu sürümün uygulamaları atlar, 2.16.0 ve
+//   - sette RSA anahtar: yalnız UYARI (bu sürümün uygulamaları atlar, 2.17.1 ve
 //     öncesi reddedebilir), ön kontrol yine hazır.
 // Bozuk setler sunucunun yükleme kapısından geçmez (yükleme reddeder); daha eski
 // bir sunucunun yayınlamış olabileceği seti canlandırmak için container
@@ -261,7 +261,7 @@ test('Sunucu+Web+Terminal: yükseltmeden önce ön kontrol — verinin kopyasın
       await openSetup();
       const row = check('published_key_set');
       await expect(row).toHaveAttribute('data-setup-level', 'warn', { timeout: 30_000 });
-      await expect(row).toContainText('2.16.0 or older');
+      await expect(row).toContainText('2.17.1 or older');
       await dashboard.snapCard(`tr[data-setup-check="published_key_set"]`, 'Kurulum Sihirbazı: RSA anahtar yalnız eski uygulamalar için uyarı');
       const r = await runPreflight(testInfo, `preflight.sh — yayınlanmış set v${v} RSA anahtarlı`, recoveryEnv,
         `RECOVERY_PUBLIC_KEYS=$(cat …/lab-recovery.pub) ./scripts/preflight.sh`);
