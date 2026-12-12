@@ -1,5 +1,5 @@
 {
-  "_about": "Config intake decisions the Android library (ssl/ConfigIntakeRules.kt) and the iOS library (TLS/ConfigIntakeRules.swift) must share. Times are Unix epoch ms. window: problem is null, missing_times, issued_ahead, expired, window_too_long or expires_too_far. versions: watermark null = a host never seen; problem is null, first_too_high, downgrade or jump.",
+  "_about": "Config intake decisions the Android library (ssl/ConfigIntakeRules.kt) and the iOS library (TLS/ConfigIntakeRules.swift) must share. Times are Unix epoch ms. window: problem is null, missing_times, issued_ahead, expired, window_too_long or expires_too_far. versions: watermark null = a host never seen; problem is null, first_too_high, downgrade or jump. keySets (review 2026-12-12, A3): current = the version of the signing-key set in force (0 = compiled-in keys, none applied yet); problem is null (apply it), not_newer (keep the current one) or jump (refused: more than 1,000,000 above the set in force; the first set is exempt). The server refuses such an upload the same way.",
   "window": [
     {
       "name": "a signed config issued a second ago, valid for a day",
@@ -245,6 +245,68 @@
       "watermark": 1,
       "version": 2147483647,
       "problem": "jump"
+    }
+  ],
+  "keySets": [
+    {
+      "name": "the first set, a small version",
+      "current": 0,
+      "version": 1,
+      "problem": null
+    },
+    {
+      "name": "the first set may carry a date-style version",
+      "current": 0,
+      "version": 20261201,
+      "problem": null
+    },
+    {
+      "name": "the first set, the largest version the server stores",
+      "current": 0,
+      "version": 999999999,
+      "problem": null
+    },
+    {
+      "name": "the next version",
+      "current": 5,
+      "version": 6,
+      "problem": null
+    },
+    {
+      "name": "exactly 1,000,000 above",
+      "current": 5,
+      "version": 1000005,
+      "problem": null
+    },
+    {
+      "name": "one more than 1,000,000 above",
+      "current": 5,
+      "version": 1000006,
+      "problem": "jump"
+    },
+    {
+      "name": "to the 32-bit ceiling",
+      "current": 2,
+      "version": 2147483647,
+      "problem": "jump"
+    },
+    {
+      "name": "after a date-style first set, the next day",
+      "current": 20261201,
+      "version": 20261202,
+      "problem": null
+    },
+    {
+      "name": "the same version again",
+      "current": 7,
+      "version": 7,
+      "problem": "not_newer"
+    },
+    {
+      "name": "an older version",
+      "current": 7,
+      "version": 3,
+      "problem": "not_newer"
     }
   ]
 }

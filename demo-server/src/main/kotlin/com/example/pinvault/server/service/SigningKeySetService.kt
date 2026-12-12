@@ -140,13 +140,15 @@ class SigningKeySetService(
         val entry: Int? = null,
         val standardForm: String? = null
     ) {
-        val refusedByCurrentApps: Boolean get() = kind == REFUSED_ENTRY || kind == TOO_FEW_USABLE || kind == GENERATION
+        val refusedByCurrentApps: Boolean get() = kind == REFUSED_ENTRY || kind == TOO_FEW_USABLE || kind == GENERATION || kind == VERSION_JUMP
 
         companion object {
             const val REFUSED_ENTRY = "refused_entry"
             const val TOO_FEW_USABLE = "too_few_usable"
             const val GENERATION = "generation"
             const val OLD_APPS = "old_apps"
+            /** More than [MAX_KEY_SET_VERSION_JUMP] above the set before it: devices that held that one refuse it. */
+            const val VERSION_JUMP = "version_jump"
         }
     }
 
@@ -194,6 +196,14 @@ class SigningKeySetService(
             out += SetProblem(SetProblem.TOO_FEW_USABLE,
                 "The published signing-key set v${set.version} asks for ${parsed.requiredSignatures} signature(s) but lists ${usable.size} key(s) " +
                     "devices can use. Apps on this release refuse it and every config that carries it: publish version $next.", set.version)
+        }
+        store.all().getOrNull(1)?.let { previous ->
+            keySetVersionProblem(previous.version, set.version)?.let { problem ->
+                out += SetProblem(SetProblem.VERSION_JUMP,
+                    "The published signing-key set v${set.version} follows v${previous.version}: $problem Publishing a higher version " +
+                        "does not fix this — devices that hold v${previous.version} need an app update (or a reinstall) to take a set again.",
+                    set.version)
+            }
         }
         verdicts(set.payload, set.signatures).filter { it.problem != null }.forEach { verdict ->
             out += SetProblem(SetProblem.GENERATION,
@@ -362,6 +372,11 @@ class SigningKeySetService(
         if (parsed.version <= current) {
             throw Rejected("version ${parsed.version} is not above the current set's version $current.")
         }
+        // The libraries' rule (ConfigIntakeRules.keySetVersionProblem, Fixtures/parity/config-intake.json
+        // "keySets"): a device refuses a set more than 1,000,000 above the one it holds, and versions never
+        // go back down — one stray version would leave every device on the old set for good
+        // (review 2026-12-12, A3). The first set is exempt: date-style versions are in the field.
+        keySetVersionProblem(current, parsed.version)?.let { throw Rejected(it) }
         if (parsed.keys.isEmpty()) throw Rejected("the set lists no signing keys.")
         // The same limit devices apply (SignatureTrust): a set they would
         // refuse must not be relayed to them.
@@ -562,6 +577,21 @@ class SigningKeySetService(
     }
 
     companion object {
+        /** The most a set's version may rise above the set in force (ConfigIntakeRules.MAX_VERSION_JUMP on the devices). */
+        const val MAX_KEY_SET_VERSION_JUMP = 1_000_000L
+
+        /**
+         * Why devices holding the set [current] (0 = none applied yet) would not take
+         * [version], or null: `not newer`, or a rise of more than [MAX_KEY_SET_VERSION_JUMP].
+         */
+        fun keySetVersionProblem(current: Int, version: Int): String? = when {
+            version <= current -> "version $version is not above v$current."
+            current > 0 && version.toLong() - current > MAX_KEY_SET_VERSION_JUMP ->
+                "version $version is more than ${"%,d".format(MAX_KEY_SET_VERSION_JUMP)} above v$current, which devices refuse " +
+                    "(versions never go back down)."
+            else -> null
+        }
+
         const val TYPE = "pinvault-signing-keys"
 
         /** Mirrors the library's SignatureTrust limits. */

@@ -453,4 +453,26 @@ class RecoveryGenerationsTest {
         assertEquals(SigningKeySetService.SetProblem.REFUSED_ENTRY, problem.kind)
         assertTrue(problem.message.contains("given twice"), problem.message)
     }
+
+    // ── Review 2026-12-12, A3: a stray version leaves devices behind ─────
+
+    @Test
+    fun `a set more than a million versions above the current one is refused, the first one is not`() {
+        val signing = signing()
+        val recovery = keyPair()
+        val store = SigningKeySetStore(db)
+        val service = SigningKeySetService(store, signing, recoveryKeys = listOf(recovery.pub()))
+        val keys = signing.signers.map { it.publicKeyBase64 }
+        assertEquals(20261201, service.upload(set(payload(20261201, keys), recovery), "alice").version, "a date-style first set")
+        val e = assertFailsWith<SigningKeySetService.Rejected> { service.upload(set(payload(20261201 + 1_000_001, keys), recovery), "alice") }
+        assertTrue(e.message!!.contains("more than 1,000,000"), e.message)
+        assertEquals(20261202, service.upload(set(payload(20261202, keys), recovery), "alice").version)
+
+        // Published by an older server: named, with what it means.
+        val stray = payload(999999999, keys)
+        store.add(com.example.pinvault.server.store.StoredKeySet(999999999, stray, listOf(SignatureEntry(signature = recovery.sign(stray))), "old", "2026-11-01T00:00:00Z"))
+        val problem = service.publishedSetProblems().single { it.kind == SigningKeySetService.SetProblem.VERSION_JUMP }
+        assertTrue(problem.refusedByCurrentApps)
+        assertTrue(problem.message.contains("does not fix this"), problem.message)
+    }
 }
