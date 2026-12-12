@@ -186,7 +186,9 @@ internal fun <T> inTransaction(conn: Connection, block: () -> T): T {
         val result = block()
         if (!conn.autoCommit) conn.commit()
         return result
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        // Throwable, not Exception: on an Error (OutOfMemoryError …) the
+        // `autoCommit = true` below would otherwise COMMIT the open transaction.
         runCatching { conn.rollback() }
         throw e
     } finally {

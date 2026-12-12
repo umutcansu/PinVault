@@ -49,6 +49,25 @@ class ConnectionPoolTest {
         assertTrue(db.connectionsOpened() - before <= 1, "opened ${db.connectionsOpened() - before} for 100 sequential calls")
     }
 
+    /**
+     * Review 2026-12-12, A4: `inTransaction` rolled back only on an Exception.
+     * An Error unwound into `finally`, whose `autoCommit = true` COMMITS an open
+     * transaction under JDBC — half a transaction landed.
+     */
+    @Test
+    fun `an Error inside a transaction rolls it back instead of committing half of it`() {
+        class Boom : Error("boom")
+        assertFailsWith<Boom> {
+            db.immediateConnection().use { conn ->
+                inTransaction(conn) {
+                    conn.createStatement().use { it.executeUpdate("INSERT INTO t(v) VALUES('half')") }
+                    throw Boom()
+                }
+            }
+        }
+        assertEquals(0, count(), "nothing of the transaction is kept")
+    }
+
     @Test
     fun `a transaction left open is rolled back when the connection comes back`() {
         val c = db.connection()
