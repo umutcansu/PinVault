@@ -549,6 +549,8 @@ final class DynamicSSLManager: @unchecked Sendable {
     /// an unpinned session would answer pinned requests with responses that
     /// never crossed a pinned connection), no credential storage (the client
     /// identity is never stored where another session's default handling finds it),
+    /// no `URLProtocol` of the app's (it would answer the request instead of the
+    /// pinned connection),
     /// no `http://` request and no redirect from `https` into `http`
     /// (OkHttp `followSslRedirects`, off here where OkHttp defaults to on).
     func applyTo(
@@ -609,15 +611,16 @@ final class DynamicSSLManager: @unchecked Sendable {
         }
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
+        // Strip any URLProtocol (IOS-7) — on the app's own configuration too
+        // (review 2026-12-12, F5): a custom protocol handles the request itself, so
+        // no TLS handshake, no pin check and no TrustCheckWatch, and it sees the
+        // PinVault-Token the interceptors attached. The built-in http(s) handling stays.
+        configuration.protocolClasses = []
         if libraryOwned {
             configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
             configuration.httpCookieStorage = nil
             configuration.httpCookieAcceptPolicy = .never
             configuration.httpShouldSetCookies = false
-            // Strip any injected URLProtocol (IOS-7): a custom protocol registered
-            // on the template (or globally) would handle the request itself and the
-            // pinned delegate would never run. The built-in http(s) handling stays.
-            configuration.protocolClasses = []
         }
     }
 

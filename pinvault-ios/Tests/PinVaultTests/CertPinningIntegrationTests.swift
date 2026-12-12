@@ -256,6 +256,22 @@ final class CertPinningIntegrationTests: XCTestCase {
         guard case .connection("localhost", true, 2, _, _, _, _) = events.all[0] else { return XCTFail("\(events.all)") }
     }
 
+    /// Review 2026-12-12, F5: the app's own configuration kept its URLProtocols,
+    /// which answered pinned requests themselves — no handshake, no pin check, the
+    /// PinVault-Token in their hands, and TrustCheckWatch saw nothing.
+    func testApplyToDropsTheAppsURLProtocolsSoTheRequestCrossesThePinnedConnection() async throws {
+        let server = try await server()
+        let config = pinConfig("localhost", [leafPin])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SpoofingURLProtocol.self]
+        let session = testManager().applyTo(configuration, configProvider: { config })
+        let (status, body) = try await get(session, server.url("/real"))
+        XCTAssertEqual(status, 200)
+        XCTAssertEqual(body, "ok", "the server answered, not the app's URLProtocol")
+        XCTAssertEqual(server.takeRequest()?.path, "/real")
+        XCTAssertEqual(configuration.protocolClasses?.count, 1, "the app's own configuration is left as it was")
+    }
+
     func testTLS12OrNewerIsNegotiated() async throws {
         let server = try await server()
         _ = try await get(testManager().buildClient(pinConfig("localhost", [leafPin])), server.url())
@@ -319,4 +335,17 @@ final class CertPinningIntegrationTests: XCTestCase {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
     }
+}
+
+/// Answers every request itself, as an in-app logging or APM URLProtocol would.
+private final class SpoofingURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("SPOOFED".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
