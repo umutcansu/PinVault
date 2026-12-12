@@ -276,7 +276,7 @@ final class VaultService: Sendable {
         let sealedByServer = file.encryption == .userAuth ? file : nil
         let verifier = sealedByServer.flatMap { router.unlockVerifier($0) }
         // Past its offline lifetime: no prompt for a file that is not handed out.
-        if case .refused(let status, let reason)? = vaultGuard.beforeUnlock(file, storage) {
+        if case .refused(let status, let reason)? = vaultGuard.beforeUnlock(file, storage, router.storedVerifier(file)) {
             return status == .stale ? .stale(key: key) : .failed(key: key, reason: reason)
         }
         let hadCopy = (try? storage.exists(key: key)) ?? false

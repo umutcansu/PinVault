@@ -252,10 +252,41 @@ internal class VaultFileGuard(
         // The answer as a whole met the threshold, but one good signature must not carry
         // made-up entries into the record and push out a recorded one a later rotation needs.
         val good = verifier.verifiedEntries?.invoke(bytes, recorded.version, fresh) ?: fresh
-        val offeredSignatures = good.map { it.signature }.toSet()
-        val merged = (good + recorded.entries.filter { it.signature !in offeredSignatures }).take(MAX_RECORDED_SIGNATURES)
+        val merged = mergedSignatures(bytes, recorded, good, verifier) ?: return@quietly
+        if (merged == recorded.entries) return@quietly
         meta.saveSignatures(file.key, StoredSignatures(recorded.version, recorded.scheme, merged))
         Timber.i("Vault file '%s': %d signature(s) on record after \"not modified\"", file.key, merged.size)
+    }
+
+    /**
+     * The record after a "not modified" answer offered [good] (entries that each
+     * verify, one per key): ONE entry per verifying key across the offered and
+     * the recorded entries — offered first, so a fresh signature replaces its
+     * key's older one — then the recorded entries that verify with no key
+     * trusted now, one per `keyId` (a later key set may trust their key again),
+     * at most [MAX_RECORDED_SIGNATURES]. Null = leave the record as it is (the
+     * keys cannot be read right now).
+     *
+     * It used to drop recorded entries only when their signature TEXT was
+     * offered again: sixteen 304s each carrying one fresh signature by key A
+     * pushed key B's entry out, and when A was revoked the stored copy no
+     * longer verified and was deleted (review 2026-12-12, F4).
+     */
+    private fun mergedSignatures(
+        bytes: ByteArray,
+        recorded: StoredSignatures,
+        good: List<SignatureEntry>,
+        verifier: StoredVerifier
+    ): List<SignatureEntry>? {
+        val check = verifier.verifiedEntries ?: return (good + recorded.entries.filter { it !in good }).take(MAX_RECORDED_SIGNATURES)
+        val combined = good + recorded.entries.filter { it !in good }
+        val verifying = check(bytes, recorded.version, combined)
+        // A set that cannot be read verifies nothing: keep the record instead of emptying it.
+        if (!verifying.containsAll(good)) return null
+        val untrustedNow = recorded.entries
+            .filter { it !in verifying && check(bytes, recorded.version, listOf(it)).isEmpty() }
+            .distinctBy { it.keyId }
+        return (verifying + untrustedNow).take(MAX_RECORDED_SIGNATURES)
     }
 
     /**

@@ -344,7 +344,9 @@ final class SignatureTrust: Sendable {
         // One entry per key: the same good signature sent sixteen times, or sixteen
         // fresh ones by one key, must not fill the record either.
         var used = Set<String>()
-        return entries.prefix(Self.maxEntries).filter { entry in
+        // Twice the entries a signature check reads: a refresh passes the offered AND the
+        // recorded entries (16 each at most) to keep one per key across both (review 2026-12-12, F4).
+        return entries.prefix(2 * Self.maxEntries).filter { entry in
             guard let key = validSigners(canonical, [entry], keys.filter { !used.contains($0) }).first else { return false }
             return used.insert(key).inserted
         }

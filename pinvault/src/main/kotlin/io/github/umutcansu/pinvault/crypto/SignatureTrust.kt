@@ -326,7 +326,9 @@ internal class SignatureTrust(
         // One entry per key: the same good signature sent sixteen times, or sixteen
         // fresh ones by one key, must not fill the record either.
         val used = HashSet<String>()
-        return entries.take(MAX_ENTRIES).filter { entry ->
+        // Twice the entries a signature check reads: a refresh passes the offered AND the
+        // recorded entries (16 each at most) to keep one per key across both (review 2026-12-12, F4).
+        return entries.take(2 * MAX_ENTRIES).filter { entry ->
             val key = validSigners(payload, listOf(entry), keys.filter { it !in used }).firstOrNull()
             key != null && used.add(key)
         }

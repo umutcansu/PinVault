@@ -226,12 +226,56 @@ final class VaultFileGuardTests: XCTestCase {
         _ = await f.fetch(file("ts"))
         XCTAssertEqual(meta.signatures("ts"), first)
 
-        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one.
+        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one by
+        // the new key. One entry per key stays — the newest by that key, and the original
+        // key's (review 2026-12-12, F4: they used to fill the sixteen and push it out).
+        var last = ""
         for _ in 0..<20 {
-            api.answer(notModified(3, signature: nextSigner.vaultV1("ts", 3, content)))
+            last = nextSigner.vaultV1("ts", 3, content)
+            api.answer(notModified(3, signature: last))
             _ = await f.fetch(file("ts"))
         }
-        XCTAssertEqual(meta.signatures("ts")?.entries.count, 16)
+        XCTAssertEqual(meta.signatures("ts")?.entries.map(\.signature), [last, first.entries[0].signature])
+        XCTAssertEqual(f.load(file("ts")), content)
+        // The new key is revoked: the copy still reads by the original key's signature.
+        XCTAssertEqual(fixture(blockTrusting(signer.pub)).load(file("ts")), content)
+        XCTAssertTrue(try storage.exists(key: "ts"))
+    }
+
+    func testARecordFilledByOneKeyBeforeTheUpdateGetsItsOtherKeysEntriesBackToTheFront() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub, nextSigner.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let recorded = try XCTUnwrap(meta.signatures("ts"))
+        let original = recorded.entries[0]
+        // As an earlier library left it: fifteen entries by the new key ahead of the original one.
+        let polluted = (0..<15).map { _ in SignatureEntry(keyId: nil, signature: nextSigner.vaultV1("ts", 3, content)) } + [original]
+        try meta.saveSignatures("ts", StoredSignatures(version: recorded.version, scheme: recorded.scheme, entries: polluted))
+
+        let fresh = nextSigner.vaultV1("ts", 3, content)
+        api.answer(notModified(3, signature: fresh))
+        _ = await f.fetch(file("ts"))
+        XCTAssertEqual(meta.signatures("ts")?.entries.map(\.signature), [fresh, original.signature])
+        XCTAssertEqual(fixture(blockTrusting(signer.pub)).load(file("ts")), content)
+    }
+
+    /// Review 2026-12-12, F4: below the key-set floor nothing verifies — the copy
+    /// was deleted as tampered with; Android reports "cannot be checked" and keeps it.
+    func testACopyThatCannotBeCheckedRightNowIsNeitherHandedOutNorDeleted() async throws {
+        let content = Data(utf8: "truststore")
+        let f = fixture(blockTrusting(signer.pub))
+        api.answer(signedV1("ts", 3, content))
+        guard case .updated = await f.fetch(file("ts")) else { return XCTFail() }
+        let belowFloor = StoredVerifier(scheme: 1, unavailable: { "the signing-key set in force is older than one this device applied" }) { _, _, _ in
+            "signature verification failed — possible tampering."
+        }
+        guard case .refused(let status, let reason) = f.vaultGuard.load(file("ts"), storage, belowFloor) else { return XCTFail() }
+        XCTAssertEqual(status, .storageUnavailable, reason)
+        XCTAssertEqual(f.vaultGuard.status(file("ts"), storage, belowFloor), .storageUnavailable)
+        XCTAssertTrue(try storage.exists(key: "ts"), "nothing deleted")
+        XCTAssertTrue(removed.get().isEmpty)
+        // Once the set is back, the copy reads again.
         XCTAssertEqual(f.load(file("ts")), content)
     }
 

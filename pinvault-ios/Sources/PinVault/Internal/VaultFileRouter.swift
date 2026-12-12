@@ -71,6 +71,19 @@ final class VaultFileRouter: Sendable {
     /// Serialises "make sure there is a key" + "register it": start registers in
     /// the background while the app may already fetch.
     private let userAuthRegistration = AsyncGate()
+    /// One fetch per vault file at a time (Kotlin `fetchLocks`): the periodic sync and
+    /// the app's own `fetchFile` for the same key interleaved their content and
+    /// signature writes (review 2026-12-12, F4). A gate per key, kept for the process.
+    private let fetchGates = Locked<[String: AsyncGate]>([:])
+
+    private func fetchGate(_ key: String) -> AsyncGate {
+        fetchGates.withLock { gates in
+            if let gate = gates[key] { return gate }
+            let gate = AsyncGate()
+            gates[key] = gate
+            return gate
+        }
+    }
     private let log = PinVaultLog.tag("VaultFileRouter")
 
     init(
@@ -106,6 +119,13 @@ final class VaultFileRouter: Sendable {
 
     /// Performs the fetch. Does NOT send the distribution report.
     func fetchFile(_ file: VaultFileConfig) async -> VaultFileResult {
+        let gate = fetchGate(file.key)
+        await gate.lock()
+        defer { gate.unlock() }
+        return await fetchFileHoldingGate(file)
+    }
+
+    private func fetchFileHoldingGate(_ file: VaultFileConfig) async -> VaultFileResult {
         guard let client = clients[file.configApiId] else {
             return .failed(
                 key: file.key, reason: "VaultFile '\(file.key)' bound to unknown configApi '\(file.configApiId)'",
@@ -594,6 +614,11 @@ final class VaultFileRouter: Sendable {
         let key = file.key
         return StoredVerifier(
             scheme: Self.schemeOf(scope),
+            unavailable: {
+                try trust.keySetBelowFloor()
+                    ? "the signing-key set in force is older than one this device applied; it is fetched again with the next config"
+                    : nil
+            },
             verifiedEntries: { plaintext, version, entries in
                 try trust.vaultEntriesThatVerify(key: key, version: version, plaintext: plaintext, entries: entries, serverScope: scope)
             }

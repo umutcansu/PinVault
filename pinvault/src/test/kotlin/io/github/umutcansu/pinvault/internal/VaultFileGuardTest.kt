@@ -221,13 +221,38 @@ class VaultFileGuardTest {
         f.fetch(file("ts"))
         assertEquals(first, meta.signatures("ts"))
 
-        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one.
+        // ECDSA signatures differ every time: twenty answers, each with a fresh valid one by
+        // the new key. One entry per key stays — the newest by that key, and the original
+        // key's (review 2026-12-12, F4: they used to fill the sixteen and push it out).
+        var last = ""
         repeat(20) {
-            response = notModified(3, signature = v1By(nextKeyPair, "ts", 3, content))
+            last = v1By(nextKeyPair, "ts", 3, content)
+            response = notModified(3, signature = last)
             f.fetch(file("ts"))
         }
-        assertEquals(16, meta.signatures("ts")!!.entries.size)
+        assertEquals(listOf(last, first.entries.single().signature), meta.signatures("ts")!!.entries.map { it.signature })
         assertArrayEquals(content, f.load(file("ts")))
+        // The new key is revoked: the copy still reads by the original key's signature.
+        assertArrayEquals(content, Fixture(blockTrusting(pubB64)).load(file("ts")))
+        assertTrue(storage.exists("ts"))
+    }
+
+    @Test
+    fun `a record filled by one key before the update gets its other keys' entries back to the front`() = runTest {
+        val content = "truststore".toByteArray()
+        val f = Fixture(blockTrusting(pubB64, nextPubB64))
+        response = signedV1("ts", 3, content)
+        assertTrue(f.fetch(file("ts")) is VaultFileResult.Updated)
+        val original = meta.signatures("ts")!!.entries.single()
+        // As an earlier library left it: fifteen entries by the new key ahead of the original one.
+        val polluted = List(15) { SignatureEntry(signature = v1By(nextKeyPair, "ts", 3, content)) } + original
+        meta.saveSignatures("ts", meta.signatures("ts")!!.copy(entries = polluted))
+
+        val fresh = v1By(nextKeyPair, "ts", 3, content)
+        response = notModified(3, signature = fresh)
+        f.fetch(file("ts"))
+        assertEquals(listOf(fresh, original.signature), meta.signatures("ts")!!.entries.map { it.signature })
+        assertArrayEquals(content, Fixture(blockTrusting(pubB64)).load(file("ts")))
     }
 
     @Test

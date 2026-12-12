@@ -5,6 +5,11 @@ import Foundation
 /// otherwise why it does not.
 struct StoredVerifier: Sendable {
     let scheme: Int
+    /// Why nothing can be checked right now, or nil (Kotlin `unavailable`): the
+    /// signing-key set in force is below the floor this device recorded, so no
+    /// key verifies — a copy that "fails" then is not tampered with, and must
+    /// not be deleted (review 2026-12-12, F4: it was, as `integrityFailed`).
+    var unavailable: (@Sendable () throws -> String?)? = nil
     /// The entries that are each a valid signature by a key trusted now
     /// (threshold not asked): what a refresh keeps, so unverified entries
     /// never reach the record. Nil = every entry offered with a passing
@@ -14,10 +19,12 @@ struct StoredVerifier: Sendable {
 
     init(
         scheme: Int,
+        unavailable: (@Sendable () throws -> String?)? = nil,
         verifiedEntries: (@Sendable (_ plaintext: Data, _ version: Int, _ signatures: [SignatureEntry]) throws -> [SignatureEntry])? = nil,
         verify: @escaping UnlockVerifier
     ) {
         self.scheme = scheme
+        self.unavailable = unavailable
         self.verifiedEntries = verifiedEntries
         self.verify = verify
     }
@@ -195,6 +202,7 @@ final class VaultFileGuard: Sendable {
     func refreshSignatures(_ file: VaultFileConfig, _ storage: any VaultStorageProvider, _ verifier: StoredVerifier?, offered: [SignatureEntry]) {
         guard let verifier, !offered.isEmpty, !carriesOwnSignatures(file), file.userAuth == .none else { return }
         quietly(file.key) {
+            if try verifier.unavailable?() != nil { return }
             guard let recorded = try meta.signatures(file.key), recorded.scheme == verifier.scheme else { return }
             let fresh = Array(offered.prefix(Self.maxRecordedSignatures))
             let known = Set(recorded.entries.map(\.signature))
@@ -224,11 +232,32 @@ final class VaultFileGuard: Sendable {
                     "keeping the ones on record (\(problem))")
                 return
             }
-            let offeredSignatures = Set(good.map(\.signature))
-            let merged = Array((good + recorded.entries.filter { !offeredSignatures.contains($0.signature) }).prefix(Self.maxRecordedSignatures))
+            guard let merged = try mergedSignatures(bytes, recorded, good, verifier), merged != recorded.entries else { return }
             try meta.saveSignatures(file.key, StoredSignatures(version: recorded.version, scheme: recorded.scheme, entries: merged))
             log.i("Vault file '\(file.key)': \(merged.count) signature(s) on record after \"not modified\"")
         }
+    }
+
+    /// The record after a "not modified" answer offered `good` (entries that each
+    /// verify, one per key): ONE entry per verifying key across the offered and the
+    /// recorded entries — offered first — then the recorded entries that verify with
+    /// no key trusted now, one per `keyId`, at most ``maxRecordedSignatures``. Nil =
+    /// leave the record as it is. Kotlin `mergedSignatures`; it used to drop a
+    /// recorded entry only when its signature TEXT came again, so sixteen 304s by one
+    /// key pushed another key's entry out (review 2026-12-12, F4).
+    private func mergedSignatures(_ bytes: Data, _ recorded: StoredSignatures, _ good: [SignatureEntry], _ verifier: StoredVerifier) throws -> [SignatureEntry]? {
+        let combined = good + recorded.entries.filter { !good.contains($0) }
+        guard let check = verifier.verifiedEntries else { return Array(combined.prefix(Self.maxRecordedSignatures)) }
+        let verifying = try check(bytes, recorded.version, combined)
+        // A set that cannot be read verifies nothing: keep the record instead of emptying it.
+        guard good.allSatisfy({ verifying.contains($0) }) else { return nil }
+        var seenKeyIds = Set<String?>()
+        var untrustedNow: [SignatureEntry] = []
+        for entry in recorded.entries where !verifying.contains(entry) {
+            guard try check(bytes, recorded.version, [entry]).isEmpty, seenKeyIds.insert(entry.keyId).inserted else { continue }
+            untrustedNow.append(entry)
+        }
+        return Array((verifying + untrustedNow).prefix(Self.maxRecordedSignatures))
     }
 
     /// True when the stored copy of a signed file has no usable signature on
@@ -275,9 +304,13 @@ final class VaultFileGuard: Sendable {
     }
 
     /// `unlockFile`, before the prompt: nil to go ahead, otherwise why not.
-    func beforeUnlock(_ file: VaultFileConfig, _ storage: any VaultStorageProvider) -> Read? {
+    func beforeUnlock(_ file: VaultFileConfig, _ storage: any VaultStorageProvider, _ verifier: StoredVerifier? = nil) -> Read? {
         do {
-            guard try storage.exists(key: file.key), try isStale(file) else { return nil }
+            guard try storage.exists(key: file.key) else { return nil }
+            guard try isStale(file) else {
+                if let why = try verifier?.unavailable?() { return uncheckable(file.key, why) }
+                return nil
+            }
             // A newer copy the server served within the lifetime is waiting to
             // be opened: the prompt goes ahead for it. What the unlock hands
             // out is checked again afterwards (``staleAfterUnlock``), so a
@@ -308,6 +341,9 @@ final class VaultFileGuard: Sendable {
         guard let verifier, !carriesOwnSignatures(file) else { return .content(bytes) }
         let signatures: StoredSignatures?
         do {
+            // Before anything is judged: below the key-set floor a "failed" check
+            // would delete a copy that may be good.
+            if let why = try verifier.unavailable?() { return uncheckable(file.key, why) }
             signatures = try meta.signatures(file.key)
         } catch {
             return unavailable(file.key, error)
@@ -364,6 +400,7 @@ final class VaultFileGuard: Sendable {
             let problem = try meta.problem(file.key)
             if try !storage.exists(key: file.key) { return problem ?? .notStored }
             if try isStale(file) { return .stale }
+            if try verifier?.unavailable?() != nil { return .storageUnavailable }
             if needsSignature(file, verifier) { return .needsFetch }
             if let locked = storage as? UserAuthVaultStorage, try locked.isLocked(file.key) { return .locked }
             return .available
@@ -446,6 +483,11 @@ final class VaultFileGuard: Sendable {
         }
         onRemoved(file.key, reason)
         return .refused(status: status, reason: reason)
+    }
+
+    private func uncheckable(_ key: String, _ why: String) -> Read {
+        log.w("Vault file [\(key)]: cannot be checked right now — nothing handed out, nothing deleted (\(why))")
+        return .refused(status: .storageUnavailable, reason: "Vault file '\(key)' cannot be checked right now: \(why)")
     }
 
     private func unavailable(_ key: String, _ error: any Error) -> Read {
