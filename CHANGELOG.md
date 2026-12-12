@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Security: server: a vault file's "not modified" answer no longer signs an
+  `end_to_end` / `user_auth` file for a device without a key on file.** The 304
+  carried the file's signatures (over the plaintext) to a client that sent
+  `keykinds`, before the device-key check the 200 makes; a leaked token and device
+  id, without the device key, got a signature to test guesses of a short file's
+  content against offline. The signatures now go only where the 200 would wrap
+  the file (key on file; a user-auth key this server would accept).
+
 ## 2.18.0 — 2026-12-11 — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 
 - **Server: SQLite connections are kept open and lent out again**

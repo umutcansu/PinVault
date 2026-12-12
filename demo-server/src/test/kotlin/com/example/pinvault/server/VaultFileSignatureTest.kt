@@ -265,6 +265,43 @@ class VaultFileSignatureTest {
     }
 
     @Test
+    fun `a not modified answer signs an end_to_end file only for a device with a key on file`() = testApplication {
+        configureApp()
+        val content = "true".toByteArray()
+        client.put("/api/v1/config-apis/$testApi/vault/flag?policy=token&encryption=end_to_end") {
+            setBody(content); contentType(ContentType.Application.OctetStream)
+        }
+        val current = vaultFileStore.get(testApi, "flag")!!.version
+        val token = tokenService.generate(testApi, "flag", "no-key-device")
+        suspend fun ask(device: String, t: String) = client.get("/api/v1/vault/flag?version=$current") {
+            header("X-PinVault-Features", "keykinds")
+            header("X-Device-Id", device)
+            header("X-Vault-Token", t)
+        }
+
+        // A token and device id but no device key: the 200 would be a 412, and the
+        // 304 gives no signature over the (guessable) plaintext either.
+        val keyless = ask("no-key-device", token.plaintext)
+        assertEquals(HttpStatusCode.NotModified, keyless.status)
+        assertNull(keyless.headers["X-Vault-Signature"])
+        assertNull(keyless.headers["X-Vault-Signature-V2"])
+        assertNull(keyless.headers["X-Vault-Signatures-V2"])
+        assertEquals(HttpStatusCode.PreconditionFailed, client.get("/api/v1/vault/flag?version=0") {
+            header("X-Device-Id", "no-key-device"); header("X-Vault-Token", token.plaintext)
+        }.status)
+
+        // The same device once its key is on file: the signatures come, as on the 200.
+        val pair = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val pem = "-----BEGIN PUBLIC KEY-----\n" +
+            java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(pair.public.encoded) +
+            "\n-----END PUBLIC KEY-----\n"
+        publicKeyStore.register("no-key-device", testApi, pem, timestamp = "2026-12-12T00:00:00Z")
+        val keyed = ask("no-key-device", token.plaintext)
+        assertEquals(HttpStatusCode.NotModified, keyed.status)
+        assertTrue(signingService.verify(canonical("flag", current, content), keyed.headers["X-Vault-Signature"]!!))
+    }
+
+    @Test
     fun `no signer wired means no signature header`() = testApplication {
         configureApp(withSigner = false)
         client.put("/api/v1/config-apis/$testApi/vault/ts4?policy=public") {

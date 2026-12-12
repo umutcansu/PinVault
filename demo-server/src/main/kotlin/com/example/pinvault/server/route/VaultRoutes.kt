@@ -404,9 +404,19 @@ fun Route.vaultRoutes(
                 // never a reason to fail it: a signer that cannot answer now
                 // leaves a plain "not modified".
                 val readsSignatures = KEY_KINDS_FEATURE in call.request.header(FEATURES_HEADER).orEmpty().split(',').map { it.trim() }
+                // The signatures cover the PLAINTEXT. An end_to_end / user_auth file goes
+                // out (with them) only to a device whose key the 200 below would wrap it
+                // for; without that key the 200 is a 412, and so is the signature here
+                // withheld — else a leaked token + device id with no key got a signature
+                // to test guesses of a short file's content against, offline.
+                val signaturesMayGo = if (meta.encryption in DEVICE_KEY_ENCRYPTIONS) {
+                    val ua = meta.encryption == "user_auth"
+                    deviceId != null && (if (ua) userAuthKeyStore else publicKeyStore).get(deviceId, configApiId)
+                        ?.let { !ua || userAuthKeyUnusable(it.attestation) == null } == true
+                } else true
                 // The version the device holds is the NAME's ([servedVersion]: an alias has its
                 // own counter), and so is what the signature covers — as on the 200 below.
-                if (vaultSigner != null && readsSignatures && servedVersion == currentVersion) {
+                if (vaultSigner != null && readsSignatures && signaturesMayGo && servedVersion == currentVersion) {
                     val signatures = vaultSigner.cachedVaultSignatures(configApiId, key, servedVersion) ?: run {
                         // Not in the cache (emptied by the last admin write): the file is read and
                         // signed once, under the same per-address and total slots a download takes
