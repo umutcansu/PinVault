@@ -458,10 +458,10 @@ class GatedTrustAndVaultTest {
             assertTrue(h.changeRequest(move.changeRequestId).summary.contains("the 1 token(s) issued for current open the new file"), h.changeRequest(move.changeRequestId).summary)
             h.call("POST", "/api/v1/change-requests/${move.changeRequestId}/reject", BOB)
 
-            // Deleting the file names the aliases it leaves empty; an alias is not deleted as a file.
+            // Deleting the file names the aliases removed with it; an alias is not deleted as a file.
             val delete = h.call("DELETE", "$api/vault/model", ALICE)
             assertEquals(202, delete.status, delete.body)
-            assertTrue(h.changeRequest(delete.changeRequestId).summary.contains("alias(es) current answer with nothing after it and their tokens are revoked"),
+            assertTrue(h.changeRequest(delete.changeRequestId).summary.contains("alias(es) current are removed with it and their tokens are revoked"),
                 h.changeRequest(delete.changeRequestId).summary)
             h.call("POST", "/api/v1/change-requests/${delete.changeRequestId}/reject", BOB)
             assertEquals(400, h.call("DELETE", "$api/vault/current", ALICE).status)

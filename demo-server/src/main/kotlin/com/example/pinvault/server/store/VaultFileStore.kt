@@ -87,6 +87,9 @@ class VaultFileStore(
             // Files and aliases share one namespace: a file under an alias's name
             // would answer in the alias's place, with a version of its own.
             if (existing == null && aliasExists(conn, configApiId, key)) throw VaultNameTaken(key, "alias")
+            // A new file under a deleted file's name: aliases an earlier server version's delete left
+            // behind pointing here are removed, not woken up to answer with this file.
+            if (existing == null) dropAliasesOf(conn, configApiId, key)
             // Past the highest version this file ever had, also when it was deleted in
             // between: devices keep the newest version they verified as a floor, and a
             // file that started over at v1 would be refused by all of them (V32).
@@ -413,6 +416,37 @@ class VaultFileStore(
             stmt.executeQuery().next()
         }
 
+    /**
+     * Removes every alias whose target is [key], their version watermarks raised
+     * first (a re-created alias continues its counter). Returns their names.
+     */
+    private fun dropAliasesOf(conn: java.sql.Connection, configApiId: String, key: String): List<String> {
+        raiseAliasWatermark(conn, configApiId, "target_key = ?", key)
+        val aliases = conn.prepareStatement(
+            "SELECT alias FROM vault_aliases WHERE config_api_id = ? AND target_key = ? ORDER BY alias"
+        ).use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            val rs = stmt.executeQuery()
+            buildList { while (rs.next()) add(rs.getString(1)) }
+        }
+        if (aliases.isNotEmpty()) conn.prepareStatement("DELETE FROM vault_aliases WHERE config_api_id = ? AND target_key = ?").use { stmt ->
+            stmt.setString(1, configApiId)
+            stmt.setString(2, key)
+            stmt.executeUpdate()
+        }
+        return aliases
+    }
+
+    /**
+     * Aliases whose file is gone (left behind by an earlier server version, whose delete kept
+     * them): they answer with nothing, and must not wake up to a later file of the
+     * same name. [put] removes them when that file is uploaded; the upload card names them.
+     */
+    fun orphanedAliasesOf(configApiId: String, key: String): List<String> =
+        if (meta(configApiId, key) != null) emptyList()
+        else aliases(configApiId).filter { it.targetKey == key }.map { it.alias }
+
     /** The file [key] has a new version: so has every alias that answers with it. */
     private fun bumpAliasesOf(conn: java.sql.Connection, configApiId: String, key: String) {
         conn.prepareStatement(
@@ -447,10 +481,22 @@ class VaultFileStore(
     private fun placeOf(configApiId: String, key: String): ByteArray =
         "pinvault-vault-at-rest:v1:$configApiId:$key".toByteArray(Charsets.UTF_8)
 
-    fun delete(configApiId: String, key: String) {
+    /**
+     * Deletes the file, its stored versions and every alias that answers with it,
+     * in one transaction. Returns the names of the aliases removed (their version
+     * watermarks stay: a re-created alias continues its counter).
+     *
+     * An alias does not outlive its file: one left behind answered with nothing
+     * and then, silently, with whatever was uploaded under the same name later
+     * (review 2026-12-12) — another file, perhaps public, to every device asking
+     * for the alias, with no approval card ever naming it.
+     */
+    fun delete(configApiId: String, key: String): List<String> =
         // One transaction: an upload landing between the two deletes would lose the version it just stored.
         db.immediateConnection().use { conn ->
             inTransaction(conn) {
+                // Under the write lock: an alias pointed at the file after the caller looked is caught too.
+                val aliases = dropAliasesOf(conn, configApiId, key)
                 // Its stored versions go with it: a deleted file leaves no content behind.
                 for (table in listOf("vault_files", "vault_file_versions")) {
                     conn.prepareStatement("DELETE FROM $table WHERE config_api_id = ? AND key = ?").use { stmt ->
@@ -459,9 +505,9 @@ class VaultFileStore(
                         stmt.executeUpdate()
                     }
                 }
+                aliases
             }
         }
-    }
 
     // ── Stored versions: what "go back to this version" reads ─────────
 

@@ -5714,11 +5714,13 @@ paths:
       description: |
         The file's tokens are revoked with it, and so are the tokens issued for
         an alias that answers with it: a file uploaded under the same name later
-        is another file. The aliases stay, answering with nothing, until they
-        are pointed elsewhere or removed (`/vault-aliases/{alias}`).
+        is another file. The aliases that answer with it are removed with it
+        (their version counters stay): one left behind would answer, silently,
+        with whatever is uploaded under the same name later. Re-create them under
+        `/vault-aliases/{alias}`; a re-created alias continues its version.
 
         **Two-person approval** (`PIN_CHANGE_APPROVALS>=2`): waits for a second admin
-        (`202`, operation `vault_delete`); the card names the aliases left empty.
+        (`202`, operation `vault_delete`); the card names the aliases removed with it.
         Audited as `vault_file_deleted`.
 
         Registered on: **management** only.

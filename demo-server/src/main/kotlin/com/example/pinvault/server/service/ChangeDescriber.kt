@@ -862,7 +862,10 @@ class ChangeDescriber(
                         "${input.body.size} bytes, SHA-256 ${digest.take(16)}…, access " +
                         (if (current != null && current.accessPolicy != newPolicy) "${current.accessPolicy} → $newPolicy" else newPolicy) +
                         ", encryption " + (if (current != null && current.encryption != newEncryption) "${current.encryption} → $newEncryption" else newEncryption) +
-                        (newExpiry?.let { ", valid until ${it.take(10)}" } ?: "") + editableNote,
+                        (newExpiry?.let { ", valid until ${it.take(10)}" } ?: "") + editableNote +
+                        // Aliases an earlier server's delete left behind: the store removes them, they do not answer with this file.
+                        (vaultFiles?.orphanedAliasesOf(scope, key)?.takeIf { it.isNotEmpty() }
+                            ?.let { "; alias(es) ${it.joinToString()} of the deleted file of this name are removed, not pointed at this one" } ?: ""),
                     JsonObject(detail + mapOf("vaultFile" to buildJsonObject {
                         put("key", key); put("size", input.body.size); put("sha256", digest)
                         put("accessPolicy", newPolicy); put("encryption", newEncryption)
@@ -908,7 +911,7 @@ class ChangeDescriber(
                 require(current != null || vaultFiles?.alias(scope, key) == null) { "'$key' is an alias in $scope, not a file: remove it as an alias" }
                 val aliases = vaultFiles?.aliases(scope)?.filter { it.targetKey == key }?.map { it.alias }.orEmpty()
                 Description(scope, "$scope: delete vault file $key" + (current?.let { " (v${it.version}, ${it.accessPolicy})" } ?: " (no such file now)") +
-                    (if (aliases.isNotEmpty()) "; alias(es) ${aliases.joinToString()} answer with nothing after it and their tokens are revoked" else ""), detail)
+                    (if (aliases.isNotEmpty()) "; alias(es) ${aliases.joinToString()} are removed with it and their tokens are revoked" else ""), detail)
             }
             "vault_policy" -> {
                 val key = segments.first()

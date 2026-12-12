@@ -8,7 +8,8 @@
 //  - eski bir sürüme dönülür: içerik yeni sürüm olarak yazılır, numara geri gitmez;
 //  - alias hep aynı adla çekilir, arkadaki dosya panelden değiştirilir ve
 //    alias'ın sürümü hiç geri gitmez;
-//  - dosyası silinen alias cihaza bir şey vermez.
+//  - dosya silinince ona bağlı alias da silinir; aynı adla sonradan yüklenen
+//    başka bir dosya alias'ı canlandırmaz.
 // Cihaz tarafı, Config API'nin cihaz ucuna yapılan isteklerle gösterilir.
 // Geçici test sunucusunda çalışır (ana host'un vault dosyalarına dokunulmaz).
 const crypto = require('crypto');
@@ -384,19 +385,26 @@ test('Kurulum: vault metin dosyası panelde düzenlenir, farklı kaydedilir ve a
       await expect(page.locator('tbody tr', { hasText: 'k13-cihaz-0001' }).first()).toBeVisible();
     });
 
-    await test.step('Web + cihaz: dosyası silinen alias bir şey vermez; alias silinir', async () => {
+    await test.step('Web + cihaz: dosya silinince alias da silinir; aynı adla yeni dosya alias\'ı canlandırmaz', async () => {
       await dashboard.deleteVaultFile(API, COPY2);
-      await expect(page.locator(`#vault-alias-card tr[data-alias="${ALIAS}"]`)).toContainText('dosya silinmiş');
-      await dashboard.snap('alias: dosyası silinmiş');
+      expect(dashboard.dialogs.join('\n')).toContain('bağlı alias varsa o da silinir');
+      await expect(page.locator(`#vault-alias-card tr[data-alias="${ALIAS}"]`)).toHaveCount(0);
+      await dashboard.snap('alias: dosyasıyla birlikte silindi');
       const gone = await deviceFetch(ALIAS);
       expect(gone.status).not.toBe(200);
       expect(gone.text).not.toContain('renk=');
 
-      await page.locator(`[data-action="deleteVaultAlias"][data-arg1="${ALIAS}"]`).first().click();
-      await expect(page.locator(`#vault-alias-card tr[data-alias="${ALIAS}"]`)).toHaveCount(0);
+      // Aylar sonra aynı adla, herkese açık, bambaşka bir dosya: alias'ı isteyen cihaz onu ALMAZ.
+      const other = await fresh.api(`${vaultApi}/${COPY2}?policy=public`, {
+        method: 'PUT', rawBody: 'baska-amac=1',
+      });
+      expect(other.status).toBe(200);
+      const still = await deviceFetch(ALIAS);
+      expect(still.status).not.toBe(200);
+      expect(still.text).not.toContain('baska-amac');
       const audit = await fresh.api('/api/v1/audit-log?limit=200');
       expect(audit.text).toContain('vault_alias_set');
-      expect(audit.text).toContain('vault_alias_deleted');
+      expect(audit.text).toContain(`alias(es) ${ALIAS} removed with it`);
     });
   } finally {
     await fresh.api(`${aliasApi}/${ALIAS}`, { method: 'DELETE' }).catch(() => {});

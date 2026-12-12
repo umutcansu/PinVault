@@ -122,6 +122,8 @@ fun Route.scopedVaultAdminRoutes(
             val bytes = call.receiveLimitedBytes(maxFileBytes) ?: return@put
 
             val before = vaultFileStore.meta(cid, key)
+            // Aliases an earlier server's delete left pointing at this name: put() removes them.
+            val orphaned = vaultFileStore.orphanedAliasesOf(cid, key)
             try {
                 vaultFileStore.put(cid, key, bytes, policy, encryption, expiresAt, panelEditable = editable, expectedVersion = ifVersion)
             } catch (e: VaultVersionConflict) {
@@ -135,11 +137,15 @@ fun Route.scopedVaultAdminRoutes(
                     "error" to "name_is_alias", "message" to "'$key' is an alias in this Config API. Remove the alias first, or pick another name."))
             }
             val entry = vaultFileStore.meta(cid, key)!!
+            // Gone with the old file: their tokens too (revoked at the delete already, unless issued since).
+            val droppedAliases = orphaned.filter { vaultFileStore.alias(cid, it) == null }
+            droppedAliases.forEach { tokenStore.revokeForFile(cid, it) }
             audit?.record(
                 "vault_file_uploaded",
                 "Vault file $key ${if (before == null) "uploaded" else "replaced (v${before.version} → v${entry.version})"}: " +
                     "${bytes.size} bytes, ${entry.accessPolicy}, ${entry.encryption}" +
-                    (entry.expiresAt?.let { ", valid until ${it.take(10)}" } ?: ""),
+                    (entry.expiresAt?.let { ", valid until ${it.take(10)}" } ?: "") +
+                    (if (droppedAliases.isNotEmpty()) "; alias(es) ${droppedAliases.joinToString()} of the deleted file of this name removed" else ""),
                 cid, key,
                 detail = buildJsonObject {
                     put("version", entry.version)
@@ -170,9 +176,9 @@ fun Route.scopedVaultAdminRoutes(
             // An alias is removed as an alias: here its tokens would go and the name stay.
             if (before == null && vaultFileStore.alias(cid, key) != null) return@delete call.respond(HttpStatusCode.Conflict, mapOf(
                 "error" to "name_is_alias", "message" to "'$key' is an alias, not a file: remove it under vault-aliases."))
-            // Aliases stay, answering with nothing, until an administrator points them elsewhere.
-            val orphaned = vaultFileStore.aliases(cid).filter { it.targetKey == key }.map { it.alias }
-            vaultFileStore.delete(cid, key)
+            // Its aliases go with it (VaultFileStore.delete): one left behind would answer,
+            // silently, with whatever is uploaded under this name later.
+            val orphaned = vaultFileStore.delete(cid, key)
             // Its tokens go with it: a file uploaded under the same name later is
             // another file, and the devices of this one must not open it. The same
             // holds for a token issued for an alias of it: the alias would answer
@@ -181,7 +187,7 @@ fun Route.scopedVaultAdminRoutes(
             val aliasRevoked = orphaned.sumOf { tokenStore.revokeForFile(cid, it) }
             if (before != null || revoked > 0 || aliasRevoked > 0) audit?.record("vault_file_deleted",
                 "Vault file $key" + (before?.let { " (v${it.version})" } ?: "") + " deleted" + (if (revoked > 0) "; $revoked token(s) revoked" else "") +
-                    (if (orphaned.isNotEmpty()) "; alias(es) ${orphaned.joinToString()} now answer with nothing" +
+                    (if (orphaned.isNotEmpty()) "; alias(es) ${orphaned.joinToString()} removed with it" +
                         (if (aliasRevoked > 0) ", $aliasRevoked token(s) of theirs revoked" else "") else ""), cid, key)
             call.respond(HttpStatusCode.OK, mapOf("deleted" to key, "status" to "ok"))
         }

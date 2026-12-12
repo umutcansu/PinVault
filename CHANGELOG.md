@@ -9,6 +9,15 @@
   id, without the device key, got a signature to test guesses of a short file's
   content against offline. The signatures now go only where the 200 would wrap
   the file (key on file; a user-auth key this server would accept).
+- **Security: server: an alias goes with its vault file.** Deleting a file left its
+  aliases in place, answering with nothing — and then, silently, with whatever was
+  uploaded later under the same name (another file, perhaps public), with no
+  approval card naming them. `VaultFileStore.delete` now removes the aliases that
+  answer with the file in the same transaction (their tokens revoked, their version
+  watermarks kept: a re-created alias continues its counter). Aliases an earlier
+  server left behind are removed when a file of their target's name is uploaded;
+  the upload card and the audit name them. `StoreInvariantsTest` lists
+  `vault_aliases`. Panel: the delete confirmation says so.
 
 ## 2.18.0 — 2026-12-11 — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 

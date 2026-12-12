@@ -375,6 +375,8 @@ class VaultEditAndAliasTest {
         assertFalse("another file" in later.bodyAsText())
 
         // An alias is removed as an alias: the file route refuses its name and leaves its tokens alone.
+        assertNull(files.alias(scope, "current"), "the alias went with its file")
+        alias("current", "secrets")
         val fresh = tokenService.generate(scope, "current", "dev-1").plaintext
         assertEquals(HttpStatusCode.Conflict, client.delete("$base/vault/current").status)
         assertTrue(tokenService.validate(scope, "current", "dev-1", fresh))
@@ -407,25 +409,51 @@ class VaultEditAndAliasTest {
     }
 
     @Test
-    fun `an alias whose file was deleted answers like a name nobody has`() = testApplication {
+    fun `an alias goes with its file and never answers with a later file of the same name`() = testApplication {
         app()
-        upload("gone", "x", "?policy=public")
+        upload("gone", "x", "?policy=token")
         alias("ptr", "gone")
+        upload("gone", "x2")   // a new version of the file is a new version of its alias
+        val aliasVersion = files.alias(scope, "ptr")!!.version
+        tokenService.generate(scope, "ptr", "dev-1")
         assertEquals(HttpStatusCode.OK, client.delete("$base/vault/gone").status)
+
+        // Removed with the file, its tokens revoked: the name answers like one nobody has.
+        assertNull(files.alias(scope, "ptr"))
+        assertTrue(Json.parseToJsonElement(client.get("$base/vault-aliases").bodyAsText()).jsonArray.isEmpty())
         val nobody = client.get("/api/v1/vault/never-existed?version=0")
         val dangling = client.get("/api/v1/vault/ptr?version=0")
         assertEquals(nobody.status, dangling.status)
         assertEquals(nobody.bodyAsText().replace("never-existed", "ptr"), dangling.bodyAsText())
 
-        val listed = Json.parseToJsonElement(client.get("$base/vault-aliases").bodyAsText()).jsonArray.single().jsonObject
-        assertEquals("ptr", listed.text("alias"))
-        assertFalse(listed["target_exists"]!!.jsonPrimitive.boolean)
+        // Months later another file under the old name — public this time. Devices that
+        // ask for the alias get nothing from it (before: this file, silently).
+        upload("gone", "someone else's", "?policy=public")
+        assertEquals(nobody.status, client.get("/api/v1/vault/ptr?version=0").status)
+        assertNull(files.alias(scope, "ptr"))
 
-        // Uploaded again, the file continues its versions and so does the alias.
-        upload("gone", "back", "?policy=public")
-        val back = client.get("/api/v1/vault/ptr?version=1")
-        assertEquals("back", back.bodyAsText())
-        assertEquals("2", back.headers["X-Vault-Version"])
+        // Made again on purpose, the alias continues its counter: no device sees it go back.
+        alias("ptr", "gone")
+        assertTrue(files.alias(scope, "ptr")!!.version > aliasVersion)
+    }
+
+    @Test
+    fun `an alias an earlier server left behind is removed when a file of its target's name is uploaded`() = testApplication {
+        app()
+        upload("old", "x", "?policy=token")
+        alias("legacy", "old")
+        // A delete as an earlier server did it: the file's rows go, the alias stays.
+        db.connection().use { conn ->
+            conn.prepareStatement("DELETE FROM vault_files WHERE config_api_id = ? AND key = 'old'").use { it.setString(1, scope); it.executeUpdate() }
+        }
+        assertEquals(listOf("legacy"), files.orphanedAliasesOf(scope, "old"))
+        val lateToken = tokenService.generate(scope, "legacy", "dev-1")
+
+        upload("old", "new content", "?policy=public")
+        assertNull(files.alias(scope, "legacy"), "not woken up to answer with the new file")
+        assertNotEquals("new content", client.get("/api/v1/vault/legacy?version=0").bodyAsText())
+        assertFalse(tokenService.validate(scope, "legacy", "dev-1", lateToken.plaintext), "its tokens go with it")
+        assertTrue(files.orphanedAliasesOf(scope, "old").isEmpty())
     }
 
     @Test

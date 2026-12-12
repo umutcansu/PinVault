@@ -122,6 +122,12 @@ class StoreInvariantsTest {
         )
         assertDeclared("tables with a vault_key column", tablesWith("config_api_id", "vault_key"), byVaultKey)
         assertDeclared("tables with config_api_id + key", tablesWith("config_api_id", "key"), byKey)
+        // An alias names its file by target_key: it goes with the file, or it would answer
+        // with whatever is uploaded later under the same name (review 2026-12-12).
+        val byTargetKey = mapOf(
+            "vault_aliases" to "deleted with the file (VaultFileStore.delete), tokens revoked; its version watermark stays"
+        )
+        assertDeclared("tables with config_api_id + target_key", tablesWith("config_api_id", "target_key"), byTargetKey)
     }
 
     @Test
