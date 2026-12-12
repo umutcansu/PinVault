@@ -85,12 +85,16 @@ final class SignedConfigVerifierTests: XCTestCase {
         assertSecurityRefusal("'\(String(repeating: "x", count: 64))', this block") {
             _ = try self.verifier(scope: "prod").verifyFetched(self.signed(self.payload(scope: JSONText.string(long))))
         }
-        assertSecurityRefusal("names no 'configApiId'") {
+        // A configApiId that is not a string is refused before the scope is read: Gson read a
+        // number as its text, JSONDecoder does not (SignedJson, review 2026-12-12, F1).
+        assertSecurityRefusal("configApiId: must be a string") {
             _ = try self.verifier(scope: "prod").verifyFetched(self.signed(self.payload(scope: "null")))
+        }
+        assertSecurityRefusal("configApiId: must be a string") {
+            _ = try self.verifier(scope: "7").verifyFetched(self.signed(self.payload(scope: "7")))
         }
 
         XCTAssertNoThrow(try verifier(scope: "prod").verifyFetched(signed(payload(scope: JSONText.string("prod")))))
-        XCTAssertNoThrow(try verifier(scope: "7").verifyFetched(signed(payload(scope: "7"))), "Gson reads a number as its text")
         XCTAssertNoThrow(try verifier().verifyFetched(signed(payload(scope: JSONText.string("anything")))), "no serverScope: not checked")
     }
 
@@ -111,13 +115,12 @@ final class SignedConfigVerifierTests: XCTestCase {
     }
 
     func testAPayloadThatIsNotAConfigIsRefused() {
-        XCTAssertThrowsError(try verifier().verifyFetched(signed("null"))) { error in
-            guard case PinVaultError.security(let message, _) = error else { return XCTFail("\(error)") }
-            XCTAssertEqual(message, "Signed config payload is empty.")
-        }
-        XCTAssertThrowsError(try verifier().verifyFetched(signed("[1,2]"))) { error in
-            guard case PinVaultError.illegalArgument(let message) = error else { return XCTFail("\(error)") }
-            XCTAssertTrue(message.hasPrefix("Signed config payload is not a valid config"), message)
+        // Refused by the shared rule for signed JSON before any field is read (SignedJson).
+        for text in ["null", "[1,2]"] {
+            XCTAssertThrowsError(try verifier().verifyFetched(signed(text))) { error in
+                guard case PinVaultError.security(let message, _) = error else { return XCTFail("\(error)") }
+                XCTAssertEqual(message, "Signed config rejected: the top level must be a JSON object")
+            }
         }
     }
 

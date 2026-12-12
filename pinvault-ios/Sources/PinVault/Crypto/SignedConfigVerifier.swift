@@ -99,6 +99,7 @@ final class SignedConfigVerifier: Sendable {
         if !verification.ok { throw PinVaultError.security(message: failureMessage(verification.detail)) }
         log.d("Config signature verified ✓ — signed by [\(verification.signedBy.joined(separator: ", "))]")
 
+        try Self.checkShape(envelope.payload)
         try checkScope(envelope.payload)
         let config = try Self.parse(envelope.payload)
         try enforceFreshness(config)
@@ -117,6 +118,7 @@ final class SignedConfigVerifier: Sendable {
     func verifyStored(_ envelope: StoredEnvelope) throws -> CertificateConfig? {
         do {
             guard try trust.verifyStoredConfig(payload: envelope.payload, entries: envelope.signatures).ok else { return nil }
+            try Self.checkShape(envelope.payload)
             try checkScope(envelope.payload)
             let config = try Self.parse(envelope.payload)
             try PinConfigValidator.validate(config)
@@ -169,6 +171,16 @@ final class SignedConfigVerifier: Sendable {
         }
         let path = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined()
         return "\(context.debugDescription) at $\(path)"
+    }
+
+    /// The rule every signed JSON is held to on every platform (``SignedJson``):
+    /// before any field is read here, by `JSONDecoder` or by
+    /// ``ConfigViewBinding`` — two `pins` members were one config on iOS and
+    /// another on Android (review 2026-12-12, F1).
+    private static func checkShape(_ payload: String) throws {
+        if let problem = SignedJson.problem(payload) {
+            throw PinVaultError.security(message: "Signed config rejected: \(problem)")
+        }
     }
 
     /// The audience check behind `serverScope`. The field is inside the signed

@@ -59,4 +59,15 @@ class ConfigIntakeParityTest {
         assertEquals(ConfigIntakeRules.WindowProblem.MISSING_TIMES, problem)
         assertTrue("it reads the store", !asked)
     }
+
+    @Test
+    fun `a signing-key set's version is accepted and refused as the shared vectors say`() {
+        val cases = vectors.getAsJsonArray("keySets")
+        assertTrue(cases.size() >= 10)
+        check(cases.mapNotNull { v ->
+            val o = v.asJsonObject
+            val actual = ConfigIntakeRules.keySetVersionProblem(o["current"].asInt, o["version"].asInt)?.name?.lowercase()
+            if (actual == o.problem()) null else "${o["name"]}: expected ${o.problem()}, got $actual"
+        })
+    }
 }

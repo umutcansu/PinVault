@@ -233,6 +233,15 @@ internal class SignatureTrust(
         synchronized(lock) {
             val current = currentSet()
             val currentVersion = current?.version ?: 0
+            if (io.github.umutcansu.pinvault.ssl.ConfigIntakeRules.keySetVersionProblem(currentVersion, candidate.version) ==
+                io.github.umutcansu.pinvault.ssl.ConfigIntakeRules.KeySetVersionProblem.JUMP) {
+                // Versions never go back down: a stray one would leave this device on
+                // the set in force for good (review 2026-12-12, A3).
+                throw SecurityException(
+                    "Signing-key set rejected — v${candidate.version} is more than " +
+                        "${io.github.umutcansu.pinvault.ssl.ConfigIntakeRules.MAX_VERSION_JUMP} above v$currentVersion."
+                )
+            }
             when {
                 candidate.version > currentVersion -> {
                     store?.save(configApiId, incoming)
@@ -446,7 +455,16 @@ internal class SignatureTrust(
             gson.fromJson(payload, SigningKeySetPayload::class.java)
         } catch (_: Exception) {
             null
-        } ?: throw SecurityException("Signing-key set rejected — the payload is not a key set.")
+        }
+        // The rule every signed JSON is held to on every platform ([SignedJson]):
+        // two `keys` members were the server's signers here and a rogue key on iOS
+        // (review 2026-12-12, F1). After the recovery signatures verified, so a
+        // stored set refused here blocks verification until a newer one, as any
+        // key list this library refuses.
+        SignedJson.problem(payload)?.let { problem ->
+            throw KeyListRefused(parsed?.version ?: 0, "Signing-key set rejected — $problem")
+        }
+        if (parsed == null) throw SecurityException("Signing-key set rejected — the payload is not a key set.")
         if (parsed.type != KEY_SET_TYPE) {
             throw SecurityException("Signing-key set rejected — type '${parsed.type}' is not '$KEY_SET_TYPE'.")
         }

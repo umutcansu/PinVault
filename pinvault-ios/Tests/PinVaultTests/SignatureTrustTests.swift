@@ -148,7 +148,7 @@ final class SignatureTrustTests: XCTestCase {
              "Signing-key set rejected — not a public key: MFkwEwYHKoZIzj0C…"),
             ("too many keys", keySet(version: 1, keys: (0..<33).map { _ in TestSigner().pub }),
              "Signing-key set rejected — more than 32 keys."),
-            ("not JSON", signedSet("not json"), "Signing-key set rejected — the payload is not a key set."),
+            ("not JSON", signedSet("not json"), "Signing-key set rejected — the top level must be a JSON object"),
             ("no payload", SignedKeySet(payload: "", signatures: []), "Signing-key set rejected — it has no payload."),
         ]
         for (name, set, expected) in cases {
@@ -584,5 +584,41 @@ final class SignatureTrustTests: XCTestCase {
         XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA]), [byA])
         t.setFloorProvider { KeySetFloor(version: 2, anchors: t.recoveryFingerprint()) }
         XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA]), [])
+    }
+
+    // ── Review 2026-12-12: one signed text, one reading; no stray versions ─
+
+    func testAKeySetNamingAFieldTwiceIsRefusedWhicheverValueAParserWouldKeep() throws {
+        let t = trust(store: newStore())
+        // This library kept the first keys (a rogue key), Android the last (the server's signers).
+        let body = #"{"type":"\#(SignatureTrust.keySetType)","version":2,"keys":["\#(c.pub)"],"requiredSignatures":1,"keys":["\#(b.pub)"]}"#
+        XCTAssertThrowsError(try t.applyKeySetUpdate(signedSet(body))) { error in
+            XCTAssertTrue("\(error)".contains("given twice"), "\(error)")
+        }
+        XCTAssertEqual(try t.keySetVersion(), 0)
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok, "the compiled-in key stays")
+        let quoted = #"{"type":"\#(SignatureTrust.keySetType)","version":"2","keys":["\#(b.pub)"]}"#
+        XCTAssertThrowsError(try t.applyKeySetUpdate(signedSet(quoted)))
+    }
+
+    func testAStoredKeySetNamingAFieldTwiceBlocksVerificationUntilANewerSet() throws {
+        let store = newStore()
+        let body = #"{"type":"\#(SignatureTrust.keySetType)","version":4,"keys":["\#(c.pub)"],"keys":["\#(b.pub)"]}"#
+        try store.save("default", signedSet(body))
+        let t = trust(store: store)
+        XCTAssertEqual(try t.keySetVersion(), 4)
+        XCTAssertFalse(try t.verifyConfig(payload: payload, entries: [a.entry(payload)]).ok, "the compiled-in key does not come back")
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 5, keys: [b.pub])))
+        XCTAssertTrue(try t.verifyConfig(payload: payload, entries: [b.entry(payload)]).ok)
+    }
+
+    func testAKeySetMoreThanAMillionVersionsAboveTheOneInForceIsRefusedTheFirstOneIsNot() throws {
+        let t = trust(store: newStore())
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 20261201, keys: [b.pub])), "a date-style first set")
+        XCTAssertThrowsError(try t.applyKeySetUpdate(keySet(version: 20261201 + 1_000_001, keys: [c.pub]))) { error in
+            XCTAssertTrue("\(error)".contains("1000000"), "\(error)")
+        }
+        XCTAssertEqual(try t.keySetVersion(), 20261201)
+        XCTAssertTrue(try t.applyKeySetUpdate(keySet(version: 20261202, keys: [c.pub])))
     }
 }

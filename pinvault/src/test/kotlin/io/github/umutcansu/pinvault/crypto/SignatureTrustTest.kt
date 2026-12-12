@@ -661,4 +661,57 @@ class SignatureTrustTest {
         t.rememberKeySetVersion { 2 }
         assertTrue(t.vaultEntriesThatVerify("flags", 3, content, listOf(byA)).isEmpty())
     }
+
+    // ── Review 2026-12-12: one signed text, one reading; no stray versions ─
+
+    private fun rawSet(payload: String) = SignedKeySet(payload, listOf(recovery.entry(payload)))
+
+    @Test
+    fun `a key set naming a field twice is refused, whichever value a parser would keep`() {
+        val t = trust(store = newStore())
+        // iOS kept the first keys (a rogue key), Android the last (the server's signers).
+        val payload = """{"type":"${SignatureTrust.KEY_SET_TYPE}","version":2,"keys":["${c.pub()}"],"requiredSignatures":1,"keys":["${b.pub()}"]}"""
+        try {
+            t.applyKeySetUpdate(rawSet(payload))
+            fail("expected SecurityException")
+        } catch (e: SecurityException) {
+            assertTrue(e.message, e.message!!.contains("given twice"))
+        }
+        assertEquals(0, t.keySetVersion())
+        assertTrue("the compiled-in key stays", t.verifyConfig(payload, listOf(a.entry(payload))).ok)
+        // Gson reads a quoted number; iOS does not: refused too.
+        val quoted = """{"type":"${SignatureTrust.KEY_SET_TYPE}","version":"2","keys":["${b.pub()}"]}"""
+        try {
+            t.applyKeySetUpdate(rawSet(quoted))
+            fail("expected SecurityException")
+        } catch (_: SecurityException) {
+        }
+    }
+
+    @Test
+    fun `a stored key set naming a field twice blocks verification until a newer set`() {
+        val store = newStore()
+        val payload = """{"type":"${SignatureTrust.KEY_SET_TYPE}","version":4,"keys":["${c.pub()}"],"keys":["${b.pub()}"]}"""
+        store.save("default", rawSet(payload))
+        val t = trust(store = store)
+        assertEquals(4, t.keySetVersion())
+        assertTrue(t.trustedKeys().isEmpty())
+        assertFalse("the compiled-in key does not come back", t.verifyConfig(this.payload, listOf(a.entry(this.payload))).ok)
+        assertTrue(t.applyKeySetUpdate(keySet(version = 5, keys = listOf(b.pub()))))
+        assertTrue(t.verifyConfig(this.payload, listOf(b.entry(this.payload))).ok)
+    }
+
+    @Test
+    fun `a key set more than a million versions above the one in force is refused, the first one is not`() {
+        val t = trust(store = newStore())
+        assertTrue("a date-style first set", t.applyKeySetUpdate(keySet(version = 20261201, keys = listOf(b.pub()))))
+        try {
+            t.applyKeySetUpdate(keySet(version = 20261201 + 1_000_001, keys = listOf(c.pub())))
+            fail("expected SecurityException")
+        } catch (e: SecurityException) {
+            assertTrue(e.message, e.message!!.contains("1000000"))
+        }
+        assertEquals(20261201, t.keySetVersion())
+        assertTrue(t.applyKeySetUpdate(keySet(version = 20261202, keys = listOf(c.pub()))))
+    }
 }

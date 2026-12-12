@@ -357,6 +357,21 @@ class SignedConfigUpdateTest {
         assertNull(provider.currentConfig)
     }
 
+    /** Review 2026-12-12, F1: iOS keeps the first of two equal keys, Gson the last. */
+    @Test
+    fun `a signed config naming a field twice or quoting a number is refused`() = runTest {
+        val good = payload(4, issuedAt = now)
+        val twice = good.dropLast(1) + ",\"pins\":[{\"hostname\":\"evil.test\",\"sha256\":[\"$pin1\",\"$pin2\"]}]}"
+        val dup = apply(signed(twice)) as UpdateResult.Failed
+        assertTrue(dup.reason, dup.reason.contains("given twice"))
+        val quoted = good.replace("\"issuedAt\":$now", "\"issuedAt\":\"$now\"")
+        assertTrue(quoted != good)
+        val q = apply(signed(quoted)) as UpdateResult.Failed
+        assertTrue(q.reason, q.reason.contains("issuedAt"))
+        assertNull(store.load())
+        assertTrue(apply(signed(good)) is UpdateResult.Updated)
+    }
+
     @Test
     fun `a signed config must carry issuedAt and expiresAt`() = runTest {
         val noIssuedAt = apply(signed(payload(4, issuedAt = 0L, expiresAt = now + hour))) as UpdateResult.Failed

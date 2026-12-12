@@ -84,6 +84,7 @@ internal class SignedConfigVerifier(
         if (!verification.ok) throw SecurityException(failureMessage(verification.detail))
         Timber.d("Config signature verified ✓ — signed by %s", verification.signedBy)
 
+        checkShape(envelope.payload)
         checkScope(envelope.payload)
         val config = parse(envelope.payload)
         enforceFreshness(config)
@@ -104,6 +105,7 @@ internal class SignedConfigVerifier(
         if (!trust.verifyStoredConfig(envelope.payload, envelope.signatures).ok) {
             null
         } else {
+            checkShape(envelope.payload)
             checkScope(envelope.payload)
             parse(envelope.payload).also { PinConfigValidator.validate(it) }
         }
@@ -134,6 +136,16 @@ internal class SignedConfigVerifier(
             gson.fromJson(payload, CertificateConfig::class.java)
                 ?: throw SecurityException("Signed config payload is empty.")
         )
+
+    /**
+     * The rule every signed JSON is held to on every platform ([SignedJson]):
+     * before any field is read here, by Gson or by [ConfigViewBinding] — two
+     * `pins` members were one config on Android and another on iOS, and Gson
+     * read `"issuedAt":"123"` that iOS refuses (review 2026-12-12, F1).
+     */
+    private fun checkShape(payload: String) {
+        SignedJson.problem(payload)?.let { throw SecurityException("Signed config rejected: $it") }
+    }
 
     /** The audience check behind `serverScope`. The field is inside the signed payload, so it cannot be swapped. */
     private fun checkScope(payload: String) {

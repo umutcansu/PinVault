@@ -79,4 +79,18 @@ final class ConfigIntakeParityTests: XCTestCase {
         XCTAssertEqual(ConfigIntakeRules.windowProblem(issuedAt: .min, expiresAt: .max, signed: false, now: 0) { 0 }, .expiresTooFar)
         XCTAssertEqual(ConfigIntakeRules.versionProblem(watermark: .min, version: .max), .jump)
     }
+
+    func testASigningKeySetsVersionIsAcceptedAndRefusedAsTheSharedVectorsSay() throws {
+        let cases = try vectors("keySets")
+        XCTAssertGreaterThanOrEqual(cases.count, 10)
+        var mismatches: [String] = []
+        for v in cases {
+            let current = try XCTUnwrap((v["current"] as? NSNumber)?.intValue)
+            let version = try XCTUnwrap((v["version"] as? NSNumber)?.intValue)
+            let actual = ConfigIntakeRules.keySetVersionProblem(current: current, version: version)?.rawValue
+            let expected = v["problem"] as? String
+            if actual != expected { mismatches.append("\(v["name"] ?? ""): expected \(expected ?? "nil"), got \(actual ?? "nil")") }
+        }
+        XCTAssertTrue(mismatches.isEmpty, "differs from config-intake.json keySets:\n" + mismatches.joined(separator: "\n"))
+    }
 }

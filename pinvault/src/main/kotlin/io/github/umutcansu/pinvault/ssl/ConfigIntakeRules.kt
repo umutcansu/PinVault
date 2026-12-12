@@ -66,4 +66,23 @@ internal object ConfigIntakeRules {
         version.toLong() - watermark > MAX_VERSION_JUMP -> VersionProblem.JUMP
         else -> null
     }
+
+    enum class KeySetVersionProblem {
+        /** Not above the set in force: keep that one. */
+        NOT_NEWER,
+        /** More than [MAX_VERSION_JUMP] above it: refused (versions never go back down). */
+        JUMP
+    }
+
+    /**
+     * Why a signing-key set at [version] is not taken over the set in force at
+     * [current] (0 = compiled-in keys, no set applied yet), or null. The first
+     * set is exempt from the jump limit (date-style versions are in the field).
+     * The server refuses such an upload the same way (review 2026-12-12, A3).
+     */
+    fun keySetVersionProblem(current: Int, version: Int): KeySetVersionProblem? = when {
+        version <= current -> KeySetVersionProblem.NOT_NEWER
+        current > 0 && version.toLong() - current > MAX_VERSION_JUMP -> KeySetVersionProblem.JUMP
+        else -> null
+    }
 }

@@ -267,6 +267,12 @@ final class SignatureTrust: Sendable {
         return try state.withLock { state -> Bool in
             let current = try loadedSet(&state)
             let currentVersion = current?.version ?? 0
+            if ConfigIntakeRules.keySetVersionProblem(current: currentVersion, version: candidate.version) == .jump {
+                // Versions never go back down: a stray one would leave this device on
+                // the set in force for good (review 2026-12-12, A3).
+                throw Self.rejected("Signing-key set rejected — v\(candidate.version) is more than " +
+                    "\(ConfigIntakeRules.maxVersionJump) above v\(currentVersion).")
+            }
             if candidate.version > currentVersion {
                 try openedStore(&state)?.save(configApiId, incoming)
                 state.activeSet = candidate
@@ -473,7 +479,16 @@ final class SignatureTrust: Sendable {
                     "signature(s) valid. Keeping the current signing keys."
             )
         }
-        guard let parsed = try? JSONDecoder().decode(SigningKeySetPayload.self, from: Data(payload.utf8)) else {
+        let decoded = try? JSONDecoder().decode(SigningKeySetPayload.self, from: Data(payload.utf8))
+        // The rule every signed JSON is held to on every platform (SignedJson): two
+        // `keys` members were a rogue key here and the server's signers on Android
+        // (review 2026-12-12, F1). After the recovery signatures verified, so a stored
+        // set refused here blocks verification until a newer one, as any key list this
+        // library refuses.
+        if let problem = SignedJson.problem(payload) {
+            throw KeyListRefused(version: decoded?.version ?? 0, message: "Signing-key set rejected — \(problem)")
+        }
+        guard let parsed = decoded else {
             throw Self.rejected("Signing-key set rejected — the payload is not a key set.")
         }
         if parsed.type != Self.keySetType {
