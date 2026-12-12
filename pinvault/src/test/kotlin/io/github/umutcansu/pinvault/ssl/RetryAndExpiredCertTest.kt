@@ -128,6 +128,63 @@ class RetryAndExpiredCertTest {
         assertTrue("Expected Ready but got $result", result is io.github.umutcansu.pinvault.model.InitResult.Ready)
     }
 
+    // ── Review 2026-12-12: reset() while init retries ───
+
+    @Test
+    fun `an init retired while its fetch runs applies and stores nothing`() = runTest {
+        val config = CertificateConfig(version = 1, pins = listOf(HostPin("api.test", listOf(pin1, pin2), version = 1)))
+        every { configStore.getCurrentVersion() } returns 0
+        every { configStore.load() } returns null
+        val updater = createUpdater(maxRetry = 3)
+        var calls = 0
+        coEvery { configApi.fetchConfig(0) } answers {
+            calls++
+            if (calls < 2) throw java.io.IOException("offline")
+            // The app calls reset() (log out, identity revoked) while the backend answers.
+            updater.retire()
+            config
+        }
+        coEvery { configApi.healthCheck() } returns true
+
+        val result = updater.initializeAndUpdate()
+
+        assertTrue("Expected Failed but got $result", result is io.github.umutcansu.pinvault.model.InitResult.Failed)
+        assertNull("the clients the reset closed stay closed", httpClientProvider.currentConfig)
+        verify(exactly = 0) { configStore.save(any(), any()) }
+        // Later updates (worker, pin recovery) do not fetch either.
+        assertTrue(updater.updateNow() is UpdateResult.Failed)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `an init retired between attempts makes no further attempt`() = runTest {
+        every { configStore.getCurrentVersion() } returns 0
+        every { configStore.load() } returns null
+        val updater = createUpdater(maxRetry = 5)
+        var calls = 0
+        coEvery { configApi.fetchConfig(0) } answers {
+            calls++
+            updater.retire()
+            throw java.io.IOException("offline")
+        }
+
+        val result = updater.initializeAndUpdate()
+
+        assertTrue(result is io.github.umutcansu.pinvault.model.InitResult.Failed)
+        assertEquals("no fetch after the reset", 1, calls)
+    }
+
+    @Test
+    fun `a retired updater does not load the stored config into the clients`() = runTest {
+        val updater = createUpdater(maxRetry = 1)
+        updater.retire()
+        val result = updater.initializeAndUpdate()
+        assertTrue(result is io.github.umutcansu.pinvault.model.InitResult.Failed)
+        assertNull(httpClientProvider.currentConfig)
+        verify(exactly = 0) { configStore.load() }
+        coVerify(exactly = 0) { configApi.fetchConfig(any()) }
+    }
+
     // ── E.34: Expired cert partial ──────────────────────
 
     @Test

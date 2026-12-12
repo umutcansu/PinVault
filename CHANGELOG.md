@@ -18,6 +18,16 @@
   server left behind are removed when a file of their target's name is uploaded;
   the upload card and the audit name them. `StoreInvariantsTest` lists
   `vault_aliases`. Panel: the delete confirmation says so.
+- **Security: Android, iOS: a start (init) that `reset()` let go of applies
+  nothing.** While `init` retried a backend that did not answer, a `reset()` (log
+  out, identity revoked) closed the clients and emptied the store — and the old
+  init, on finishing, loaded the verified config back into those clients, wrote
+  it to the store and (Android) started attestation and registered device keys.
+  The updater of a retired block (`SSLCertificateUpdater.retire`, called by
+  `ConfigApiClient.retire`) now stops fetching between attempts and writes nothing
+  to the clients or the store; the abandoned start stops before each later step
+  and uses only the clients it built (Android could reach the newer start's).
+  It answers `Failed` ("PinVault was reset while this init was running").
 
 ## 2.18.0 — 2026-12-11 — the server on JDK 27 speaks the hybrid post-quantum TLS key exchange; P-384 signing keys, server CAs and recovery-key generations; one rule for what a signing key is; a signing-key rotation keeps stored vault files; warnings for P-256 CA pins; check every pinned host now; a check before an upgrade; a connection event reports its own host's version
 

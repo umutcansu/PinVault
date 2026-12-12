@@ -279,7 +279,9 @@ internal class ConfigApiClient(
     /**
      * Set by `PinVault.reset()` and by an init that failed: the block's
      * clients stay fail-closed until the next init builds new ones — their
-     * pin recovery fetches nothing (iOS `retire()`).
+     * pin recovery fetches nothing, and an init or update still running
+     * (retrying a backend that does not answer) loads and stores nothing
+     * when it finishes ([SSLCertificateUpdater.retire]; iOS `retire()`).
      */
     @Volatile
     private var retired = false
@@ -287,6 +289,8 @@ internal class ConfigApiClient(
     /** See [retired]. */
     fun retire() {
         retired = true
+        // An init or update of this block still running applies and stores nothing now.
+        updater.retire()
     }
 
     /** The refetch pin recovery runs: true when the retry may now succeed. */

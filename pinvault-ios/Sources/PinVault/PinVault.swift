@@ -557,21 +557,46 @@ public final class PinVault: @unchecked Sendable {
         }
     }
 
+    /// False once ``reset()`` let go of `attempt` (and perhaps a newer start
+    /// took the slot): what is left of that start must not start anything —
+    /// no attestation loop, no key registration — on a library the app reset
+    /// (review 2026-12-12; its clients' updaters are retired by the reset and
+    /// apply nothing, see ``SSLCertificateUpdater/retire()``).
+    private func stillCurrent(_ attempt: UUID) -> Bool {
+        state.withLock { $0.starting?.id == attempt }
+    }
+
+    private func abandonedResult() -> InitResult {
+        log.w("PinVault start stopped — reset() was called while it ran; start again")
+        return .failed(reason: "PinVault was reset while this start was running: nothing of it was applied; start again")
+    }
+
     private func executeInit(_ attempt: UUID) async throws -> InitResult {
-        guard let config else { return .failed(reason: Self.notInitializedMessage) }
+        // This start's parts, taken once: after a reset() and a newer start the
+        // state's would be that start's.
+        guard let (config, clients, primary, attestation, vault) = state.withLock({ state -> (PinVaultConfig, [ConfigApiClient], Primary?, AttestationCoordinator?, VaultService?)? in
+            guard state.starting?.id == attempt, let config = state.config else { return nil }
+            return (config, state.clientOrder.compactMap { state.clients[$0] }, state.initialized ? state.primary : nil, state.attestation, state.vault)
+        }) else {
+            return config == nil ? .failed(reason: Self.notInitializedMessage) : abandonedResult()
+        }
 
         // Static pin mode — no server contact.
         if let staticConfig = config.staticPins, let primary {
             log.d("Static pin mode — using embedded config (v\(staticConfig.computedVersion()), \(staticConfig.pins.count) hosts)")
-            primary.clientProvider.swap(staticConfig)
-            try primary.configStore.save(staticConfig, envelope: nil)
-            return .ready(version: staticConfig.computedVersion())
+            // Under the state's lock, which reset() takes first: applied before it (and cleared by it) or not at all.
+            let applied = try state.withLock { state -> Bool in
+                guard state.starting?.id == attempt else { return false }
+                primary.clientProvider.swap(staticConfig)
+                try primary.configStore.save(staticConfig, envelope: nil)
+                return true
+            }
+            return applied ? .ready(version: staticConfig.computedVersion()) : abandonedResult()
         }
 
         // Every Config API starts; the default block's result is returned,
         // the others' failures are logged.
         let defaultId = config.defaultConfigApi?.id
-        let clients = configApiClients
 
         // A device whose enrollment waited for approval asks again first: once
         // let in, its certificate is what reaches an mTLS Config API below.
@@ -581,11 +606,13 @@ public final class PinVault: @unchecked Sendable {
         // fetch: an expired certificate would make that fetch fail on an mTLS
         // Config API. The outcome never changes the start result.
         for client in clients {
+            guard stillCurrent(attempt) else { return abandonedResult() }
             emitRenewalEvent(client.block.id, await client.renewIfNeeded())
         }
 
         var results: [String: InitResult] = [:]
         for client in clients {
+            guard stillCurrent(attempt) else { return abandonedResult() }
             do {
                 results[client.block.id] = try await client.initializeAndUpdate()
             } catch {
@@ -594,13 +621,23 @@ public final class PinVault: @unchecked Sendable {
             }
         }
 
+        // An init that reset() let go of stops here (and before each step below):
+        // its clients' updaters were retired and applied nothing.
+        guard stillCurrent(attempt) else { return abandonedResult() }
         // Attesting blocks attest once, now that the stored config is loaded,
         // and keep re-attesting in the background. Never fails start.
-        await state.withLock { $0.attestation }?.attestAtStart()
+        await attestation?.attestAtStart(while: { [self] in stillCurrent(attempt) })
+        // A reset during those passes: a loop started after the reset stopped
+        // the others stops too (the reset dropped this start's slot first).
+        guard stillCurrent(attempt) else {
+            attestation?.resetAll()
+            return abandonedResult()
+        }
 
         // The device public key (end_to_end files) and the user-auth key go to
         // every Config API that serves such files.
-        await state.withLock { $0.vault }?.registerKeysAtStart()
+        await vault?.registerKeysAtStart()
+        guard stillCurrent(attempt) else { return abandonedResult() }
 
         // Files past their offline lifetime go now (wipeWhenStale).
         await wipeStaleVaultFiles()

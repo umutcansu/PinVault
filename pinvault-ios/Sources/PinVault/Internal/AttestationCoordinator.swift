@@ -156,10 +156,13 @@ final class AttestationCoordinator: Sendable {
     /// background. A reject (or a failure) never fails `start`: the app reads
     /// `attestationStatus()`; no token and no config come through this
     /// channel until the next pass.
-    func attestAtStart() async {
+    func attestAtStart(while current: () -> Bool = { true }) async {
         for manager in managers {
+            // A reset() meanwhile: no further pass, no loop (the caller stops any that slipped through).
+            guard current() else { return }
             let status = await manager.attestNow()
             log.d("ConfigApi[\(manager.block.id)] attestation at init: \(status.result.rawValue)")
+            guard current() else { return }
             manager.start()
         }
     }

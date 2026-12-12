@@ -179,6 +179,33 @@ final class PinVaultStartTests: XCTestCase {
         XCTAssertEqual(update, .alreadyCurrent, "the newer start's block was not retired or refused")
     }
 
+    // Review 2026-12-12: a start still fetching when the app resets (logs out,
+    // identity revoked) used to load the config back into the sessions the
+    // reset had closed and write it to the store the reset had emptied.
+    func testAStartResetWhileItsFetchRunsAppliesAndStoresNothing() async throws {
+        let unsigned = try PinVaultConfig.Builder()
+            .configApi("api", url: server.baseURL) { $0.bootstrapPins(configApiServerPins).allowUnsigned() }
+            .build()
+        let backend = HangingConfigApi()
+        backend.answer.set(CertificateConfig(version: 1, pins: [HostPin(hostname: "localhost", sha256: [pin("A"), pin("B")], version: 1)]))
+        let vault = self.vault!
+        let first = Task { await vault.start(config: unsigned, configApi: backend) }
+        let fetching = await eventually { backend.fetches.withLock { $0 } > 0 }
+        XCTAssertTrue(fetching)
+        let client = try XCTUnwrap(vault.state.withLock { $0.clients["api"] })
+
+        vault.reset()
+        backend.released.withLock { $0 = true }   // the backend answers only now
+
+        guard case .failed = await first.value else { return XCTFail("the start the reset let go of fails") }
+        XCTAssertNil(client.clientProvider.currentConfig, "the sessions the reset closed stay closed")
+        XCTAssertNil(try client.configStore.load(), "nothing written to the store the reset emptied")
+        XCTAssertFalse(vault.isInitialized)
+        let later = await client.updateNow()
+        guard case .failed = later else { return XCTFail("a retired block fetches nothing: \(later)") }
+        XCTAssertEqual(backend.fetches.withLock { $0 }, 1)
+    }
+
     func testAFailedStartStopsItsAttestationLoops() async throws {
         let attesting = try config(block: { $0.attestation() })
         healthy.set(false)
@@ -469,11 +496,14 @@ final class PinVaultStartTests: XCTestCase {
 private final class HangingConfigApi: CertificateConfigApi, @unchecked Sendable {
     let fetches = Locked(0)
     let released = Locked(false)
+    /// Set: once released, the backend answers with this config instead of failing.
+    let answer = Locked<CertificateConfig?>(nil)
 
     func healthCheck() async throws -> Bool { true }
     func fetchConfig(currentVersion: Int) async throws -> CertificateConfig {
         fetches.withLock { $0 += 1 }
         while !released.withLock({ $0 }) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        if let config = answer.get() { return config }
         throw PinVaultError.io(message: "the first start's backend never answered")
     }
     func downloadHostClientCert(hostname: String) async throws -> Data { Data() }

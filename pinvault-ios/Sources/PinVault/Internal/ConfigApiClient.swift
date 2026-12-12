@@ -269,13 +269,17 @@ final class ConfigApiClient: @unchecked Sendable {
         Self.log.d("ConfigApiClient[\(block.id)] ready → \(block.configUrl)")
     }
 
-    /// Set by `PinVault.reset()`: the block's sessions stay fail-closed until
-    /// the next start builds new clients — their pin recovery fetches nothing.
+    /// Set by `PinVault.reset()` and by a start that failed: the block's
+    /// sessions stay fail-closed until the next start builds new clients —
+    /// their pin recovery fetches nothing, and a start or update still running
+    /// (retrying a backend that does not answer) loads and stores nothing when
+    /// it finishes (``SSLCertificateUpdater/retire()``; Kotlin the same).
     private let retired = Locked(false)
 
     /// See ``retired``.
     func retire() {
         retired.set(true)
+        updater.retire()
     }
 
     /// The refetch pin recovery runs: true when the retry may now succeed.

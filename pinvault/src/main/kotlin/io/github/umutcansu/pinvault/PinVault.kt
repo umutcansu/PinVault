@@ -394,7 +394,7 @@ object PinVault {
             is SetUp.Failed -> setUp.result
             SetUp.AlreadyInitialized -> alreadyInitializedResult(config)
             is SetUp.Waiting -> afterRunningInit(setUp) { alreadyInitializedResult(config) }
-            SetUp.Done -> executeInitSafely()
+            is SetUp.Done -> executeInitSafely(setUp)
         }
     }
 
@@ -406,11 +406,11 @@ object PinVault {
         when (setUp) {
             is SetUp.Failed -> return onResult(setUp.result)
             SetUp.AlreadyInitialized -> return onResult(alreadyInitializedResult(config))
-            is SetUp.Waiting, SetUp.Done -> Unit
+            is SetUp.Waiting, is SetUp.Done -> Unit
         }
         CoroutineScope(Dispatchers.IO).launch {
             val result = if (setUp is SetUp.Waiting) afterRunningInit(setUp) { alreadyInitializedResult(config) }
-            else executeInitSafely()
+            else executeInitSafely(setUp as SetUp.Done)
             kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(result) }
         }
     }
@@ -442,7 +442,7 @@ object PinVault {
             is SetUp.Failed -> setUp.result
             SetUp.AlreadyInitialized -> InitResult.Ready(clientProvider.getVersion())
             is SetUp.Waiting -> afterRunningInit(setUp) { InitResult.Ready(clientProvider.getVersion()) }
-            SetUp.Done -> executeInitSafely()
+            is SetUp.Done -> executeInitSafely(setUp)
         }
     }
 
@@ -455,11 +455,11 @@ object PinVault {
         when (setUp) {
             is SetUp.Failed -> return onResult(setUp.result)
             SetUp.AlreadyInitialized -> return onResult(InitResult.Ready(clientProvider.getVersion()))
-            is SetUp.Waiting, SetUp.Done -> Unit
+            is SetUp.Waiting, is SetUp.Done -> Unit
         }
         CoroutineScope(Dispatchers.IO).launch {
             val result = if (setUp is SetUp.Waiting) afterRunningInit(setUp) { InitResult.Ready(clientProvider.getVersion()) }
-            else executeInitSafely()
+            else executeInitSafely(setUp as SetUp.Done)
             kotlinx.coroutines.withContext(Dispatchers.Main) { onResult(result) }
         }
     }
@@ -536,7 +536,16 @@ object PinVault {
             ?.let { ClientCertEnrollmentResult.Failed(it.message ?: "Refused by the environment guard", it) }
 
     private sealed class SetUp {
-        object Done : SetUp()
+        /**
+         * This init set the library up: [attempt] is its slot in `starting`,
+         * [clients] the Config API clients it built. Both are taken here, not
+         * read again later: after a reset() and a newer init they would be
+         * that init's.
+         */
+        class Done(
+            val attempt: kotlinx.coroutines.CompletableDeferred<InitResult>,
+            val clients: Map<String, ConfigApiClient>
+        ) : SetUp()
         object AlreadyInitialized : SetUp()
         /** Another init is setting the library up; its result is [running]'s. */
         class Waiting(val running: kotlinx.coroutines.CompletableDeferred<InitResult>) : SetUp()
@@ -572,8 +581,9 @@ object PinVault {
             } else if (setup(context, config, configApi) == null) {
                 SetUp.AlreadyInitialized
             } else {
-                starting = kotlinx.coroutines.CompletableDeferred()
-                SetUp.Done
+                val attempt = kotlinx.coroutines.CompletableDeferred<InitResult>()
+                starting = attempt
+                SetUp.Done(attempt, configApiClients)
             }
         }
     } catch (e: Exception) {
@@ -811,23 +821,38 @@ object PinVault {
      * that, in the callback variants, would crash the app from a background
      * thread. [LinkageError] is included: it means an API this device lacks.
      */
-    private suspend fun executeInitSafely(): InitResult {
-        // Taken now: a failed init is uninitialized again before it finishes,
-        // and a new init may already have put its own slot there.
-        val mine = synchronized(this) { starting }
+    private suspend fun executeInitSafely(done: SetUp.Done): InitResult {
+        // Taken at setup: a failed init is uninitialized again before it finishes,
+        // and after a reset() a new init may already have put its own slot there.
+        val mine = done.attempt
         var result: InitResult? = null
         try {
-            result = runInitSafely(mine)
+            result = runInitSafely(mine, done.clients)
             return result
         } finally {
             // Inits waiting for this one get its result; a cancelled one is a failure to them.
-            mine?.complete(result ?: InitResult.Failed("PinVault init was cancelled", null))
+            mine.complete(result ?: InitResult.Failed("PinVault init was cancelled", null))
             synchronized(this) { if (starting === mine) starting = null }
         }
     }
 
-    private suspend fun runInitSafely(attempt: Any?): InitResult = try {
-        executeInit(attempt)
+    /**
+     * False once reset() let go of [attempt] (and perhaps a newer init took
+     * the slot): what is left of that init must not start anything — no
+     * attestation loop, no key registration — on a library the app reset
+     * (review 2026-12-12; its clients' updaters are retired by the reset and
+     * apply nothing, see `SSLCertificateUpdater.retire`).
+     */
+    private fun stillCurrent(attempt: Any): Boolean = synchronized(this) { starting === attempt }
+
+    private fun abandonedResult(): InitResult.Failed {
+        Timber.w("PinVault init stopped — reset() was called while it ran; init again")
+        val e = IllegalStateException("PinVault was reset while this init was running: nothing of it was applied; init again")
+        return InitResult.Failed(e.message!!, e)
+    }
+
+    private suspend fun runInitSafely(attempt: Any, clients: Map<String, ConfigApiClient>): InitResult = try {
+        executeInit(attempt, clients)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -867,7 +892,7 @@ object PinVault {
         }
     }
 
-    private suspend fun executeInit(attempt: Any?): InitResult {
+    private suspend fun executeInit(attempt: Any, clients: Map<String, ConfigApiClient>): InitResult {
         // Static pin mode — no server contact needed
         val staticConfig = pinManagerConfig?.staticPins
         if (staticConfig != null) {
@@ -882,8 +907,11 @@ object PinVault {
                 initFailed(attempt)
                 return InitResult.Failed("Static pins are not valid: ${e.message}", e)
             }
-            clientProvider.swap(staticConfig)
-            configStore.save(staticConfig)
+            synchronized(this) {
+                if (starting !== attempt) return abandonedResult()
+                clientProvider.swap(staticConfig)
+                configStore.save(staticConfig)
+            }
             return InitResult.Ready(staticConfig.computedVersion())
         }
 
@@ -901,7 +929,8 @@ object PinVault {
         // Config API, and renewal needs only the bootstrap pins, not a config.
         // The outcome never changes the init result — a failed renewal is
         // retried on the next periodic update.
-        for ((id, client) in configApiClients) {
+        for ((id, client) in clients) {
+            if (!stillCurrent(attempt)) return abandonedResult()
             try {
                 emitRenewalEvent(id, client.renewer.renewIfNeeded())
             } catch (e: Exception) {
@@ -910,7 +939,8 @@ object PinVault {
         }
 
         val results = mutableMapOf<String, InitResult>()
-        for ((id, client) in configApiClients) {
+        for ((id, client) in clients) {
+            if (!stillCurrent(attempt)) return abandonedResult()
             try {
                 results[id] = client.initializeAndUpdate()
             } catch (e: Exception) {
@@ -924,18 +954,27 @@ object PinVault {
         // background. A reject (or a failure) never fails init: the app reads
         // attestationStatus(); no token and no config come through this
         // channel until the next pass.
-        for ((id, client) in configApiClients) {
+        // An init that reset() let go of stops here (and before each step below):
+        // its clients' updaters were retired and applied nothing.
+        if (!stillCurrent(attempt)) return abandonedResult()
+        for ((id, client) in clients) {
             val attestation = client.attestation ?: continue
+            if (!stillCurrent(attempt)) return abandonedResult()
             try {
                 val status = attestation.attestNow()
                 Timber.d("ConfigApi[%s] attestation at init: %s", id, status.result)
             } catch (e: Exception) {
                 Timber.e(e, "ConfigApi[%s] attestation at init failed", id)
             }
-            attestation.start()
+            // Under the monitor reset() takes: a loop never starts after the reset stopped it.
+            synchronized(this) {
+                if (starting !== attempt) return abandonedResult()
+                attestation.start()
+            }
         }
 
         // V2: register device public key on every Config API for E2E files.
+        if (!stillCurrent(attempt)) return abandonedResult()
         val kp = deviceKeyProvider
         if (kp != null) {
             val deviceId = resolveDeviceIdentity(pinManagerConfig)?.second ?: "unknown"
@@ -955,6 +994,7 @@ object PinVault {
         // so the server can seal those files for it. A key made later (a new
         // one after Android retired the old) is registered before the next
         // such fetch.
+        if (!stillCurrent(attempt)) return abandonedResult()
         if (userAuthKeys != null) {
             try {
                 vaultRouter.registerUserAuthKeyEverywhere(resolveDeviceIdentity(pinManagerConfig)?.second ?: "")

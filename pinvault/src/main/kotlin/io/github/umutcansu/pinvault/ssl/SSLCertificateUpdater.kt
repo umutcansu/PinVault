@@ -112,6 +112,44 @@ internal class SSLCertificateUpdater(
     private var inFlight: CompletableDeferred<UpdateResult>? = null
     private val flightLock = Any()
 
+    // ── Retirement: PinVault.reset() and a failed init ──────────────────
+    private val retireMonitor = Any()
+
+    @Volatile
+    private var retired = false
+
+    /**
+     * From now on this updater puts no config into the clients and none into
+     * the store; its fetches stop. Called through `ConfigApiClient.retire()`
+     * by `PinVault.reset()` and by an init that failed.
+     *
+     * An init still retrying (up to `maxRetryCount` fetches, waits growing)
+     * used to finish after a reset: it loaded the verified config back into
+     * clients the reset had closed for good and wrote it to the store the
+     * reset had emptied, so a logged-out or revoked session came back to life
+     * (review 2026-12-12; iOS the same). Every write checks [retired] under
+     * [retireMonitor], which this takes too: a write lands either before the
+     * retirement — and the reset then clears it — or not at all.
+     */
+    fun retire() {
+        synchronized(retireMonitor) { retired = true }
+    }
+
+    /** See [retire]. */
+    val isRetired: Boolean get() = retired
+
+    /** [block] (writes to the clients and the store; no suspension) unless retired. False when skipped. */
+    private fun ifActive(block: () -> Unit): Boolean = synchronized(retireMonitor) {
+        if (retired) false else { block(); true }
+    }
+
+    /** [ifActive], with a skipped write ending the update as [UpdaterRetiredException]. */
+    private fun whileActive(block: () -> Unit) {
+        if (!ifActive(block)) throw UpdaterRetiredException()
+    }
+
+    private fun retiredResult() = UpdaterRetiredException().let { UpdateResult.Failed(reason = it.message!!, exception = it) }
+
     /** Why the stored config was discarded during this init, if it was (see [loadStored]). */
     @Volatile
     private var discardedStoredConfig: String? = null
@@ -142,6 +180,9 @@ internal class SSLCertificateUpdater(
      */
     suspend fun initializeAndUpdate(needsClientCertificate: Boolean = false): InitResult = try {
         initialize(needsClientCertificate)
+    } catch (e: UpdaterRetiredException) {
+        Timber.w("Init stopped — %s", e.message)
+        InitResult.Failed(reason = e.message!!, exception = e)
     } catch (e: StoreUnreadableException) {
         // The Keystore cannot open the stored config, its watermarks or the
         // signing-key set right now. That is not "nothing stored": applying a
@@ -152,6 +193,7 @@ internal class SSLCertificateUpdater(
     }
 
     private suspend fun initialize(needsClientCertificate: Boolean): InitResult {
+        if (retired) return UpdaterRetiredException().let { InitResult.Failed(reason = it.message!!, exception = it) }
         // 1. Load stored config (if any)
         discardedStoredConfig = null
         val stored = loadFromStore()
@@ -372,17 +414,25 @@ internal class SSLCertificateUpdater(
             Timber.w("Health check failed, but a newer config was applied meanwhile — not rolling back")
             return@withLock
         }
-        // In memory first: whatever the storage does next, this process does
-        // not pin with the config the check refused.
-        if (previous != null) {
-            httpClientProvider.swap(previous.config)
-            Timber.w(
-                "Rolled back to previous config v%d after the post-update health check failed",
-                previous.config.computedVersion()
-            )
-        } else {
-            httpClientProvider.reset()
-            Timber.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
+        // Retired meanwhile (reset): the reset emptied clients and store, and
+        // putting the previous config back would undo it. The refused config
+        // is marked all the same.
+        if (!ifActive {
+            // In memory first: whatever the storage does next, this process does
+            // not pin with the config the check refused.
+            if (previous != null) {
+                httpClientProvider.swap(previous.config)
+                Timber.w(
+                    "Rolled back to previous config v%d after the post-update health check failed",
+                    previous.config.computedVersion()
+                )
+            } else {
+                httpClientProvider.reset()
+                Timber.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
+            }
+        }) {
+            appliedConfig?.let { configStore.markRolledBack(it) }
+            return@withLock
         }
         // Then the store: the refused config marked (normally done already,
         // before the check), the previous config back with its envelope — the
@@ -391,7 +441,7 @@ internal class SSLCertificateUpdater(
         // fail, the init fails; a stored config that IS the marked one is not
         // used by the next init either (loadStored).
         appliedConfig?.let { configStore.markRolledBack(it) }
-        if (previous != null) configStore.save(previous.config, previous.envelope) else configStore.clearActive()
+        ifActive { if (previous != null) configStore.save(previous.config, previous.envelope) else configStore.clearActive() }
     }
 
     /**
@@ -421,9 +471,11 @@ internal class SSLCertificateUpdater(
     private fun loadFromStore(): StoredConfig? {
         val stored = loadStored()
         if (stored != null) {
-            // Before the swap, so the clients it builds present them.
-            restoreHostClientCerts(stored.config)
-            httpClientProvider.swap(stored.config)
+            whileActive {
+                // Before the swap, so the clients it builds present them.
+                restoreHostClientCerts(stored.config)
+                httpClientProvider.swap(stored.config)
+            }
             Timber.d("Loaded stored config — version: %d", stored.config.version)
         } else {
             Timber.d("No stored config — pinned client refuses TLS until the first config is applied")
@@ -435,6 +487,8 @@ internal class SSLCertificateUpdater(
         var lastResult: UpdateResult = UpdateResult.Failed("No attempt made")
 
         for (attempt in 1..maxRetryCount) {
+            // Reset while waiting between attempts: no further fetch.
+            if (retired) return retiredResult()
             Timber.d("Update attempt %d/%d", attempt, maxRetryCount)
             lastResult = updateNow()
 
@@ -464,6 +518,7 @@ internal class SSLCertificateUpdater(
      * finish in the wrong order and leave the older config active.
      */
     suspend fun updateNow(): UpdateResult {
+        if (retired) return retiredResult()
         val (flight, mine) = synchronized(flightLock) {
             inFlight?.let { it to false } ?: (CompletableDeferred<UpdateResult>().also { inFlight = it } to true)
         }
@@ -877,8 +932,10 @@ internal class SSLCertificateUpdater(
                 // estimate; the envelope's own value replaces it.
                 if (remoteConfig.expiresAt != storedConfig.expiresAt) {
                     storedConfig.copy(expiresAt = remoteConfig.expiresAt).let {
-                        configStore.save(it, fetched.envelope)
-                        httpClientProvider.replaceConfigInPlace(it)
+                        whileActive {
+                            configStore.save(it, fetched.envelope)
+                            httpClientProvider.replaceConfigInPlace(it)
+                        }
                     }
                 }
                 Timber.d("Config is already current — the same signed config was served again (issuedAt=%d)", storedIssuedAt)
@@ -971,9 +1028,11 @@ internal class SSLCertificateUpdater(
             // written-back config is, field for field, what it signs.
             val writeBack = writeBack(storedConfig, remoteConfig)
             if (writeBack != null) {
-                configStore.save(writeBack, fetched.envelope)
-                acceptedAsNewest(remoteConfig, storedIssuedAt)
-                httpClientProvider.replaceConfigInPlace(writeBack)
+                whileActive {
+                    configStore.save(writeBack, fetched.envelope)
+                    acceptedAsNewest(remoteConfig, storedIssuedAt)
+                    httpClientProvider.replaceConfigInPlace(writeBack)
+                }
                 Timber.d(
                     "Config is already current — flags/freshness written back (issuedAt=%d, expiresAt=%d, force=%s)",
                     writeBack.issuedAt, writeBack.expiresAt, writeBack.forceUpdate
@@ -984,9 +1043,11 @@ internal class SSLCertificateUpdater(
             return UpdateResult.AlreadyCurrent
         }
 
-        configStore.save(remoteConfig, fetched.envelope)
-        acceptedAsNewest(remoteConfig, storedIssuedAt)
-        httpClientProvider.swap(remoteConfig)
+        whileActive {
+            configStore.save(remoteConfig, fetched.envelope)
+            acceptedAsNewest(remoteConfig, storedIssuedAt)
+            httpClientProvider.swap(remoteConfig)
+        }
 
         // Sync host-specific client certs for mTLS hosts
         syncHostClientCerts(remoteConfig, storedConfig)
@@ -1282,7 +1343,7 @@ internal class SSLCertificateUpdater(
         if (hostCerts.isNotEmpty() || hostKeys.isNotEmpty() || sslManager.hasHostClientIdentities()) {
             sslManager.loadHostClientIdentities(hostKeys, hostCerts, clientKeyPassword)
             // Re-swap to pick up new KeyManagers
-            httpClientProvider.currentConfig?.let { httpClientProvider.swap(it) }
+            ifActive { httpClientProvider.currentConfig?.let { httpClientProvider.swap(it) } }
             Timber.d("Host client certs synced: %d hosts (%d with the key in the Keystore)",
                 hostCerts.size + hostKeys.size, hostKeys.size)
         }
@@ -1347,3 +1408,11 @@ internal class SSLCertificateUpdater(
         internal const val MAX_VERSION_JUMP = ConfigIntakeRules.MAX_VERSION_JUMP
     }
 }
+
+/**
+ * The updater was retired ([SSLCertificateUpdater.retire]: `PinVault.reset()`
+ * or a failed init) while an update or init of it was running: nothing of
+ * that run was applied or stored.
+ */
+internal class UpdaterRetiredException :
+    IllegalStateException("PinVault was reset (or its init failed) while this config update ran: nothing was applied")

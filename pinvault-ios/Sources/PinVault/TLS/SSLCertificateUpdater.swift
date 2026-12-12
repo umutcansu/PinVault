@@ -113,6 +113,49 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     /// Why the stored config was discarded during this init, if it was (see ``loadStored()``).
     private let discardedStoredConfig = Locked<String?>(nil)
 
+    // MARK: Retirement (reset() and a failed start)
+
+    /// True once ``retire()`` ran; its lock is held by every write to the
+    /// sessions and the store (``ifActive(_:)``).
+    private let retirement = Locked(false)
+
+    /// From now on this updater puts no config into the sessions and none into
+    /// the store; its fetches stop. Called through `ConfigApiClient.retire()`
+    /// by ``PinVault/reset()`` and by a start that failed.
+    ///
+    /// A start still retrying (up to `maxRetryCount` fetches, waits growing)
+    /// used to finish after a reset: it loaded the verified config back into
+    /// sessions the reset had closed for good and wrote it to the store the
+    /// reset had emptied, so a logged-out or revoked session came back to life
+    /// (review 2026-12-12; Kotlin the same). A write lands either before the
+    /// retirement — and the reset then clears it — or not at all.
+    func retire() {
+        retirement.set(true)
+    }
+
+    /// See ``retire()``.
+    var isRetired: Bool { retirement.get() }
+
+    /// `body` (writes to the sessions and the store; synchronous) unless retired. False when skipped.
+    @discardableResult
+    private func ifActive(_ body: () throws -> Void) rethrows -> Bool {
+        try retirement.withLock { retired in
+            if retired { return false }
+            try body()
+            return true
+        }
+    }
+
+    /// ``ifActive(_:)``, with a skipped write ending the update as ``UpdaterRetiredError``.
+    private func whileActive(_ body: () throws -> Void) throws {
+        if !(try ifActive(body)) { throw UpdaterRetiredError() }
+    }
+
+    private func retiredResult() -> UpdateResult {
+        let error = UpdaterRetiredError()
+        return .failed(reason: error.message, exception: error)
+    }
+
     init(
         configApi: any CertificateConfigApi,
         configStore: any UpdaterConfigStore,
@@ -173,6 +216,9 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     func initializeAndUpdate(needsClientCertificate: Bool = false) async throws -> InitResult {
         do {
             return try await initialize(needsClientCertificate)
+        } catch let error as UpdaterRetiredError {
+            Self.log.w("Init stopped — \(error.message)")
+            return .failed(reason: error.message, exception: error)
         } catch let error as PinVaultError {
             guard case .storeUnreadable = error else { throw error }
             // The Keychain cannot open the stored config, its watermarks or the
@@ -185,6 +231,7 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     }
 
     private func initialize(_ needsClientCertificate: Bool) async throws -> InitResult {
+        if isRetired { throw UpdaterRetiredError() }
         // 1. Load the stored config (if any).
         discardedStoredConfig.set(nil)
         let stored = try loadFromStore()
@@ -352,14 +399,23 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             Self.log.w("Health check failed, but a newer config was applied meanwhile — not rolling back")
             return
         }
-        // In memory first: whatever the storage does next, this process does
-        // not pin with the config the check refused.
-        if let previous {
-            httpClientProvider.swap(previous.config)
-            Self.log.w("Rolled back to previous config v\(previous.config.computedVersion()) after the post-update health check failed")
-        } else {
-            httpClientProvider.reset()
-            Self.log.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
+        // Retired meanwhile (reset): the reset emptied sessions and store, and
+        // putting the previous config back would undo it. The refused config
+        // is marked all the same.
+        let active = ifActive {
+            // In memory first: whatever the storage does next, this process does
+            // not pin with the config the check refused.
+            if let previous {
+                httpClientProvider.swap(previous.config)
+                Self.log.w("Rolled back to previous config v\(previous.config.computedVersion()) after the post-update health check failed")
+            } else {
+                httpClientProvider.reset()
+                Self.log.w("No previous config to roll back to — config store cleared, TLS refused until re-init")
+            }
+        }
+        if !active {
+            if let appliedConfig { try configStore.markRolledBack(appliedConfig) }
+            return
         }
         // Then the store: the refused config marked (normally done already,
         // before the check), the previous config back with its envelope — the
@@ -368,10 +424,12 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         // fail, the start fails; a stored config that IS the marked one is not
         // used by the next start either (``loadStored()``).
         if let appliedConfig { try configStore.markRolledBack(appliedConfig) }
-        if let previous {
-            try configStore.save(previous.config, envelope: previous.envelope)
-        } else {
-            try configStore.clearActive(keepAsWatermarks: true)
+        try ifActive {
+            if let previous {
+                try configStore.save(previous.config, envelope: previous.envelope)
+            } else {
+                try configStore.clearActive(keepAsWatermarks: true)
+            }
         }
     }
 
@@ -401,9 +459,11 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     private func loadFromStore() throws -> StoredConfig? {
         let stored = try loadStored()
         if let stored {
-            // Before the swap, so the sessions it builds present them.
-            restoreHostClientCerts(stored.config)
-            httpClientProvider.swap(stored.config)
+            try whileActive {
+                // Before the swap, so the sessions it builds present them.
+                restoreHostClientCerts(stored.config)
+                httpClientProvider.swap(stored.config)
+            }
             Self.log.d("Loaded stored config — version: \(stored.config.version)")
         } else {
             Self.log.d("No stored config — pinned client refuses TLS until the first config is applied")
@@ -414,6 +474,8 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     private func updateWithRetry() async -> UpdateResult {
         var lastResult = UpdateResult.failed(reason: "No attempt made")
         for attempt in 1...maxRetryCount {
+            // Reset while waiting between attempts: no further fetch.
+            if isRetired { return retiredResult() }
             Self.log.d("Update attempt \(attempt)/\(maxRetryCount)")
             lastResult = await updateNow()
             switch lastResult {
@@ -445,6 +507,7 @@ final class SSLCertificateUpdater: @unchecked Sendable {
     /// arrives while a fetch is running waits for that fetch and gets its
     /// result instead of starting another.
     func updateNow() async -> UpdateResult {
+        if isRetired { return retiredResult() }
         let (flight, mine) = inFlight.withLock { slot -> (Task<UpdateResult, Never>, Bool) in
             if let running = slot { return (running, false) }
             let task = Task { [self] () -> UpdateResult in
@@ -796,8 +859,10 @@ final class SSLCertificateUpdater: @unchecked Sendable {
                 if remoteConfig.expiresAt != storedConfig.expiresAt {
                     var refreshed = storedConfig
                     refreshed.expiresAt = remoteConfig.expiresAt
-                    try configStore.save(refreshed, envelope: fetched.envelope)
-                    httpClientProvider.replaceConfigInPlace(refreshed)
+                    try whileActive {
+                        try configStore.save(refreshed, envelope: fetched.envelope)
+                        httpClientProvider.replaceConfigInPlace(refreshed)
+                    }
                 }
                 Self.log.d("Config is already current — the same signed config was served again (issuedAt=\(storedIssuedAt))")
                 return .alreadyCurrent
@@ -861,9 +926,11 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             // up offline while it is set). Likewise freshness: a newer envelope
             // with the same pins moves issuedAt and expiresAt forward.
             if let writeBack = Self.writeBack(storedConfig, remoteConfig) {
-                try configStore.save(writeBack, envelope: fetched.envelope)
-                acceptedAsNewest(remoteConfig, previousIssuedAt: storedIssuedAt)
-                httpClientProvider.replaceConfigInPlace(writeBack)
+                try whileActive {
+                    try configStore.save(writeBack, envelope: fetched.envelope)
+                    acceptedAsNewest(remoteConfig, previousIssuedAt: storedIssuedAt)
+                    httpClientProvider.replaceConfigInPlace(writeBack)
+                }
                 Self.log.d(
                     "Config is already current — flags/freshness written back (issuedAt=\(writeBack.issuedAt), " +
                         "expiresAt=\(writeBack.expiresAt), force=\(writeBack.forceUpdate))"
@@ -874,9 +941,11 @@ final class SSLCertificateUpdater: @unchecked Sendable {
             return .alreadyCurrent
         }
 
-        try configStore.save(remoteConfig, envelope: fetched.envelope)
-        acceptedAsNewest(remoteConfig, previousIssuedAt: storedIssuedAt)
-        httpClientProvider.swap(remoteConfig)
+        try whileActive {
+            try configStore.save(remoteConfig, envelope: fetched.envelope)
+            acceptedAsNewest(remoteConfig, previousIssuedAt: storedIssuedAt)
+            httpClientProvider.swap(remoteConfig)
+        }
 
         // Sync host-specific client certs for mTLS hosts.
         await syncHostClientCerts(remoteConfig, storedConfig)
@@ -1099,8 +1168,16 @@ final class SSLCertificateUpdater: @unchecked Sendable {
         if !hostCerts.isEmpty || !hostKeys.isEmpty || sslManager.hasHostClientIdentities() {
             sslManager.loadHostClientIdentities(hostKeys, hostCerts: hostCerts, password: clientKeyPassword)
             // Re-swap so every session rebuilds with the new identities.
-            if let current = httpClientProvider.currentConfig { httpClientProvider.swap(current) }
+            ifActive { if let current = httpClientProvider.currentConfig { httpClientProvider.swap(current) } }
             Self.log.d("Host client certs synced: \(hostCerts.count + hostKeys.count) hosts (\(hostKeys.count) with the key in the Keystore)")
         }
     }
+}
+
+/// The updater was retired (``SSLCertificateUpdater/retire()``: ``PinVault/reset()``
+/// or a failed start) while an update or start of it was running: nothing of
+/// that run was applied or stored (Kotlin `UpdaterRetiredException`).
+struct UpdaterRetiredError: LocalizedError {
+    var message: String { "PinVault was reset (or its start failed) while this config update ran: nothing was applied" }
+    var errorDescription: String? { message }
 }
