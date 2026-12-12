@@ -120,6 +120,24 @@ own.
   signing keys. Retiring an algorithm for good therefore needs an app release
   with new signing and recovery keys.
 
+### The payload's shape
+
+Every signed JSON text (a signing-key set, a signed config, a signed view)
+is held to one structural rule right after its signatures verify and
+before any field is read — server, Android and iOS alike (`SignedJson`,
+shared cases `Fixtures/parity/strict-signed-json.json`): well-formed UTF-8
+of at most 1 MiB, a top-level object, no key twice in one object (after
+unescaping), nesting at most 8 deep, printable-ASCII keys of at most 128
+characters; `version` / `issuedAt` / `expiresAt` integers,
+`requiredSignatures` / `clientCertVersion` integers or null, `forceUpdate` /
+`mtls` booleans, `type` / `hostname` / `configApiId` strings, `keys` /
+`sha256` / `trustRoots` / `configApiIds` arrays of strings, wherever they
+appear. A wire rule from the 2026-12-12 review on: new fields and custom
+`SignedConfigSource` backends are held to it too. (Apple's decoders keep the
+first of two equal keys, Gson and kotlinx the last; one signed text was two
+sets.) A key set may also rise at most 1,000,000 versions above the set in
+force (the first set is exempt).
+
 ### Keys the library does not verify with
 
 - **In a signing-key set** a key of an unknown kind is skipped: it signs

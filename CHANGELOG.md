@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+Review 2026-12-12 (an outside assessment; findings checked in code, fixed as
+follows):
+
+- **Security: server, Android, iOS: signed JSON is read by one rule.** A signing-key
+  set, a signed config and a signed view were read by four parsers: Apple's keep the
+  FIRST of two equal keys, Gson and kotlinx the LAST. A recovery-signed set with two
+  `keys` members showed the second approver the server's signers, passed
+  `--preflight`, kept Android on them — and put the first list in force on every
+  iPhone. Every signed JSON text is now held to `SignedJson` (server, Android, iOS;
+  shared cases `Fixtures/parity/strict-signed-json.json`) before any field is read:
+  well-formed UTF-8 of at most 1 MiB, a top-level object, no key twice in one object
+  (compared after unescaping), nesting at most 8 deep, printable-ASCII keys of at most
+  128 characters, and plain JSON types for the members the libraries read (Gson read
+  `"5"` and `"true"`, iOS refused them; a `configApiId` that is not a string is now
+  refused on both). The upload, the approval card, the published-set problems
+  (start-up log, signing status, preflight) and `signing-keys.sh sign` refuse such a
+  set; a device refuses it offered and blocks verification until a newer set when it
+  is stored.
+- **Security: server: a proven enrollment takes a device id from an identity that
+  only claimed it.** A `deviceUid` sent at enrollment (an unbound token, a shared code)
+  held the device against the device itself (`409 device_already_enrolled` for a token
+  bound to it). A bound token, or a passing key attestation with the app binding under
+  a verified-boot requirement, now takes the device id from identities that only
+  claimed it, in the transaction that writes its own row: the claim leaves
+  `client_certs` and `client_identities`, the claimant's `identity_devices` rows for
+  the device go, the device's E2E / user-auth keys are deleted (the device registers
+  again), vault tokens stay; audited `device_claim_displaced`. Never in open mode,
+  never over a proven holder or an open-mode row. Over mTLS an administrator's
+  `forcePass` and annotations go only to a certificate that proves the device id
+  (`attestation_override_unproven`). Writing a client id's row again (a server-made P12
+  generated for it) keeps the device it had proven in what a revocation cuts off
+  (`superseded`), and revocation and the revoked-device check now use one rule.
+  `DEVICE_ID_BINDING=proven` (default `bound`) asks every certificate-to-device check
+  for a proven device id.
+- **Security: server: a vault policy or delete card goes stale when the file changed.**
+  A policy request described against a harmless v1 opened a secret v2 uploaded in
+  between; both cards now record the file's state and answer `409 change_stale`.
+- **Security: server, Android, iOS: a signing-key set may not jump more than a million
+  versions** above the one in force (the first set is exempt): versions never go back
+  down, so one stray version left devices on their old set for good. A published set
+  that already did so is reported (`version_jump`).
+- **Security: Android, iOS: a stored vault copy keeps one signature per key.** Sixteen
+  "not modified" answers, each with a fresh signature by key A, pushed key B's entry
+  out of the record, and the copy was deleted when A was revoked. iOS also deleted a
+  valid copy as tampered with while the key set was below its floor; it now reports
+  `storageUnavailable` (as Android), and iOS fetches of one file no longer interleave.
+- **Security: iOS: `applyTo(_ configuration:)` drops the app's URLProtocols**, which
+  answered pinned requests themselves (no pin check, the token in their hands).
+- **Security: Android, iOS, React Native: only the library's token and proof.** With no
+  token of its own the library left a caller's `PinVault-Token` on a token host's
+  request, and Android signed a hardware-key proof over it. React Native's global
+  fetch / XHR now refuses a caller's `Host`, `PinVault-Token` and `PinVault-Proof`, as
+  `PinVault.fetch` does.
+- **Security: server: an `Error` inside a database transaction rolls it back** instead
+  of committing half of it.
+
 - **Security: server: a vault file's "not modified" answer no longer signs an
   `end_to_end` / `user_auth` file for a device without a key on file.** The 304
   carried the file's signatures (over the plaintext) to a client that sent

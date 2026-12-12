@@ -4,6 +4,37 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.18.0 to the next release
+
+Changes from the 2026-12-12 security review that can change what you see:
+
+- **Signed JSON has one shape.** A signing-key set or signed config whose payload names
+  a member twice, quotes a number (`"version":"5"`), writes `configApiId` as a number,
+  nests deeper than 8 or is larger than 1 MiB is refused by the server (upload) and by
+  the libraries. The reference server never writes such payloads; a custom
+  `SignedConfigSource` backend must write plain JSON types. A stored set that fails the
+  rule blocks verification on the device until a newer set arrives (the compiled-in keys
+  do not come back): publish the next version with a clean payload.
+  `signing-keys.sh sign` refuses a payload with a field given twice.
+- **Key-set versions:** a set more than 1,000,000 versions above the one in force is
+  refused (server and devices). The first set is exempt. If `--preflight` reports
+  `version_jump`, devices that hold the older set will not take a set again; publishing
+  a higher version does not fix it (they need an app update or a reinstall).
+- **Displacement:** an enrollment with a token bound to the device takes the device id
+  from an identity that only claimed it (watch the audit for `device_claim_displaced`
+  and revoke the displaced identity unless it is yours). An administrator's `forcePass`
+  and annotations no longer reach, over mTLS, a device enrolled with an unbound token:
+  mint a bound token for such devices. `DEVICE_ID_BINDING=proven` (opt-in) refuses every
+  mTLS request whose `X-Device-Id` the certificate does not prove — set it only when
+  every enrollment token is bound to its device.
+- **Approval cards:** a pending vault policy or vault delete request is `409
+  change_stale` once the file was replaced; submit it again.
+- **iOS `applyTo(_ configuration:)`** clears `protocolClasses` on its copy: an app-level
+  `URLProtocol` (network logger, APM) no longer sees pinned requests.
+- **Token hosts:** a `PinVault-Token` / `PinVault-Proof` your code sets on a request to a
+  token host is removed (only the library's own token is sent). React Native's global
+  fetch / XHR refuses a `Host`, `PinVault-Token` or `PinVault-Proof` header.
+
 ## Upgrading from 2.17.1 to 2.18.0
 
 **Check before you upgrade the server.** The new server can run its start-up on
