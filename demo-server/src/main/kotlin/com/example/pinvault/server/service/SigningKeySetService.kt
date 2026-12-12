@@ -504,6 +504,12 @@ class SigningKeySetService(
      * three answers. Null when every field present has its type.
      */
     fun shapeProblem(payload: String): String? {
+        // First the rule every signed JSON is held to on every platform: one key once
+        // per object, plain types, bounded (review 2026-12-12, F1 — a payload with two
+        // `keys` members put one list on the card and another in force on iPhones).
+        com.example.pinvault.server.service.signing.SignedJson.problem(payload)?.let {
+            return "$it — devices read such a payload differently on Android and iOS (one key at most once per object, plain JSON types)."
+        }
         val obj = try {
             Json.parseToJsonElement(payload) as? JsonObject
         } catch (_: Exception) {

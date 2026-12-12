@@ -423,4 +423,34 @@ class RecoveryGenerationsTest {
         assertEquals(SigningKeySetService.SetProblem.REFUSED_ENTRY, problem.kind)
         assertTrue(problem.message.contains("requiredSignatures"), problem.message)
     }
+
+    // ── Review 2026-12-12, F1: one signed text, two readings ─────────────
+
+    @Test
+    fun `a set that names a field twice is refused at upload, on the card and when published`() {
+        val signing = signing()
+        val recovery = keyPair()
+        val rogue = keyPair().pub()
+        val store = SigningKeySetStore(db)
+        val service = SigningKeySetService(store, signing, recoveryKeys = listOf(recovery.pub()))
+        val keys = signing.signers.joinToString(",") { "\"${it.publicKeyBase64}\"" }
+        // iOS reads the first keys / requiredSignatures, Android and this server the last.
+        val payload = """{"type":"pinvault-signing-keys","version":2,"keys":["$rogue"],"requiredSignatures":1,"keys":[$keys],"requiredSignatures":2}"""
+        val upload = assertFailsWith<SigningKeySetService.Rejected> { service.upload(rawSet(payload, recovery), "alice") }
+        assertTrue(upload.message!!.startsWith("keys: given twice"), upload.message)
+        // The same key once plain, once escaped, is the same key.
+        val escaped = """{"type":"pinvault-signing-keys","version":2,"keys":["$rogue"],"k\u0065ys":[$keys]}"""
+        assertFailsWith<SigningKeySetService.Rejected> { service.upload(rawSet(escaped, recovery), "alice") }
+        assertEquals(0, service.currentVersion())
+
+        // No card shows the approver one list while devices apply another.
+        val described = assertFailsWith<IllegalArgumentException> { card(describer(service, signing), rawSet(payload, recovery)) }
+        assertTrue(described.message!!.contains("given twice"), described.message)
+
+        // Stored by an older server: named as a problem (start-up log, status, preflight).
+        store.add(com.example.pinvault.server.store.StoredKeySet(2, payload, listOf(SignatureEntry(signature = recovery.sign(payload))), "old", "2026-11-01T00:00:00Z"))
+        val problem = service.publishedSetProblems().single()
+        assertEquals(SigningKeySetService.SetProblem.REFUSED_ENTRY, problem.kind)
+        assertTrue(problem.message.contains("given twice"), problem.message)
+    }
 }

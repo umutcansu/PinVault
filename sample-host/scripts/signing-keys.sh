@@ -72,6 +72,23 @@ pub_of() { # ad | .pub | .pem | Base64 → Base64 X.509 SubjectPublicKeyInfo
     printf '%s' "${ref}"
 }
 
+# Bir JSON metninde aynı nesnede iki kez geçen alanlar: jq ayrıştırırken yinelenenin
+# yalnız sonuncusunu tutar, --stream ise her üyenin olaylarını ayrı ayrı verir. Ham
+# metnin olay sayısı jq'nun tek kopyaya indirdiği metninkinden fazlaysa bir alan
+# yinelenmiştir (her üye en az bir olay üretir). Çıktı: yinelenen alanların yolları
+# (boşsa yineleme yok); JSON değilse çıkış kodu 1.
+duplicate_keys() {
+    local raw canon
+    raw="$(printf '%s' "$1" | jq -c --stream . 2>/dev/null)" || return 1
+    canon="$(printf '%s' "$1" | jq -c . 2>/dev/null | jq -c --stream . 2>/dev/null)" || return 1
+    [ "$(printf '%s\n' "${raw}" | wc -l)" -eq "$(printf '%s\n' "${canon}" | wc -l)" ] && return 0
+    # Hangi alan: bir yaprağın yolu (dizi sıraları dahil) tek bir üyeden yalnız bir kez gelir;
+    # iki kez gelen yol yinelenen bir alandır. (Yalnız boş kap olarak yinelenen bir alan "?" çıkar.)
+    printf '%s\n' "${raw}" | jq -rs '
+        [ .[] | select(length == 2) | .[0] | map(tostring) | join(".") ]
+        | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' 2>/dev/null | grep . || echo "?"
+}
+
 curve_openssl() { # P-256 | P-384 → openssl'in eğri adı
     case "$1" in
         P-256|p-256) echo prime256v1 ;;
@@ -231,6 +248,11 @@ case "${cmd}" in
         [ -n "${signers}" ] || die "Kullanım: $0 sign <keyset.json> -s <kurtarma-anahtarı,...> [-o dosya] [-y]"
         # İmzalanan şey dosyadaki payload metninin kendisidir: yeniden kurulmaz, bir baytı değişmez.
         payload="$(jq -er '.payload | select(type == "string")' "${file}")" || die "${file} bir anahtar seti dosyası değil (payload yok)."
+        # Aynı alanı iki kez taşıyan bir payload'u iPhone'lar ilk değeriyle, Android ve
+        # sunucu son değeriyle okur: imzacı bir şey görür, telefonların bir kısmı başka
+        # bir şey uygular (inceleme 2026-12-12, F1). Böyle bir set imzalanmaz.
+        dup="$(duplicate_keys "${payload}")" || die "Payload okunamadı: JSON değil."
+        [ -z "${dup}" ] || die "Payload'da aynı alan birden fazla geçiyor (${dup}). Bu set imzalanmaz; seti 'keyset' ile yeniden kurun."
         # Kurtarma imzası telefonlara "bu anahtarlara güvenin" demektir: imzacı neyi
         # imzaladığını görür. Set elden ele dolaşırken bir öncekinin değiştirmediği
         # buradan anlaşılır.

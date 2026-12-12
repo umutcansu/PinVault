@@ -1,0 +1,274 @@
+{
+  "_about": "The structural rule every signed JSON text (signing-key set, signed config, signed view) is held to before any field is read: server (service/signing/SignedJson.kt), Android (crypto/SignedJson.kt), iOS (Crypto/SignedJson.swift). text: the payload; base64: its bytes when they are not text (BOM, bad UTF-8); padTo: build {\"a\":\"<padChar repeated>\"} of exactly that many UTF-8 bytes. ok: whether it is accepted. Review 2026-12-12, F1.",
+  "cases": [
+    {
+      "name": "a signed config of today's shape",
+      "text": "{\"version\":3,\"pins\":[{\"hostname\":\"api.example.com\",\"sha256\":[\"AAAA\",\"BBBB\"],\"version\":3,\"forceUpdate\":false,\"mtls\":false}],\"forceUpdate\":false,\"issuedAt\":1800000000000,\"expiresAt\":1800086400000,\"configApiId\":\"default-tls\"}",
+      "ok": true
+    },
+    {
+      "name": "a signing-key set of today's shape",
+      "text": "{\"type\":\"pinvault-signing-keys\",\"version\":2,\"keys\":[\"AAAA\",\"BBBB\"],\"requiredSignatures\":2,\"configApiIds\":[\"default-tls\"]}",
+      "ok": true
+    },
+    {
+      "name": "keys given twice at the top level (the F1 payload)",
+      "text": "{\"type\":\"pinvault-signing-keys\",\"version\":2,\"keys\":[\"ROGUE\"],\"requiredSignatures\":1,\"keys\":[\"A\",\"B\"],\"requiredSignatures\":2}",
+      "ok": false
+    },
+    {
+      "name": "a member given twice inside a pins entry",
+      "text": "{\"version\":1,\"pins\":[{\"hostname\":\"a.example.com\",\"sha256\":[\"A\",\"B\"],\"sha256\":[\"C\",\"D\"]}]}",
+      "ok": false
+    },
+    {
+      "name": "the same key once plain, once escaped",
+      "text": "{\"version\":2,\"keys\":[\"A\"],\"k\\u0065ys\":[\"B\"]}",
+      "ok": false
+    },
+    {
+      "name": "keys that differ in case only are two keys",
+      "text": "{\"version\":2,\"keys\":[\"A\"],\"Keys\":[\"B\"]}",
+      "ok": true
+    },
+    {
+      "name": "an empty array then a filled one",
+      "text": "{\"version\":2,\"keys\":[],\"keys\":[\"a\"]}",
+      "ok": false
+    },
+    {
+      "name": "a number then an array",
+      "text": "{\"version\":2,\"keys\":1,\"keys\":[\"a\"]}",
+      "ok": false
+    },
+    {
+      "name": "an empty object then a filled one",
+      "text": "{\"a\":{},\"a\":{\"b\":1}}",
+      "ok": false
+    },
+    {
+      "name": "a member given twice in a nested object",
+      "text": "{\"view\":{\"hosts\":[\"a\"],\"hosts\":[\"b\"]}}",
+      "ok": false
+    },
+    {
+      "name": "the same member name in two different objects",
+      "text": "{\"a\":{\"x\":1},\"b\":{\"x\":2}}",
+      "ok": true
+    },
+    {
+      "name": "nested eight deep",
+      "text": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":[1]}}}}}}}",
+      "ok": true
+    },
+    {
+      "name": "nested nine deep",
+      "text": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":[1]}}}}}}}}",
+      "ok": false
+    },
+    {
+      "name": "a value that is not ASCII",
+      "text": "{\"version\":1,\"note\":\"\u00c7a\u011fr\u0131 \u2603\"}",
+      "ok": true
+    },
+    {
+      "name": "a key that is not ASCII",
+      "text": "{\"version\":1,\"n\u00f6te\":\"x\"}",
+      "ok": false
+    },
+    {
+      "name": "a key of 128 characters",
+      "text": "{\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\":1}",
+      "ok": true
+    },
+    {
+      "name": "a key of 129 characters",
+      "text": "{\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\":1}",
+      "ok": false
+    },
+    {
+      "name": "content after the object",
+      "text": "{\"version\":3,\"pins\":[{\"hostname\":\"api.example.com\",\"sha256\":[\"AAAA\",\"BBBB\"],\"version\":3,\"forceUpdate\":false,\"mtls\":false}],\"forceUpdate\":false,\"issuedAt\":1800000000000,\"expiresAt\":1800086400000,\"configApiId\":\"default-tls\"} {}",
+      "ok": false
+    },
+    {
+      "name": "whitespace after the object",
+      "text": "{\"version\":3,\"pins\":[{\"hostname\":\"api.example.com\",\"sha256\":[\"AAAA\",\"BBBB\"],\"version\":3,\"forceUpdate\":false,\"mtls\":false}],\"forceUpdate\":false,\"issuedAt\":1800000000000,\"expiresAt\":1800086400000,\"configApiId\":\"default-tls\"} \n",
+      "ok": true
+    },
+    {
+      "name": "an array at the top level",
+      "text": "[{\"version\":3,\"pins\":[{\"hostname\":\"api.example.com\",\"sha256\":[\"AAAA\",\"BBBB\"],\"version\":3,\"forceUpdate\":false,\"mtls\":false}],\"forceUpdate\":false,\"issuedAt\":1800000000000,\"expiresAt\":1800086400000,\"configApiId\":\"default-tls\"}]",
+      "ok": false
+    },
+    {
+      "name": "a string at the top level",
+      "text": "\"x\"",
+      "ok": false
+    },
+    {
+      "name": "version as a quoted number",
+      "text": "{\"version\":\"5\",\"keys\":[\"A\"]}",
+      "ok": false
+    },
+    {
+      "name": "issuedAt as a quoted number",
+      "text": "{\"version\":1,\"pins\":[],\"issuedAt\":\"123\",\"expiresAt\":1}",
+      "ok": false
+    },
+    {
+      "name": "version with a decimal point",
+      "text": "{\"version\":2.0,\"keys\":[\"A\"]}",
+      "ok": false
+    },
+    {
+      "name": "version with an exponent",
+      "text": "{\"version\":1e3,\"keys\":[\"A\"]}",
+      "ok": false
+    },
+    {
+      "name": "version null",
+      "text": "{\"version\":null,\"keys\":[\"A\"]}",
+      "ok": false
+    },
+    {
+      "name": "a negative version is still a whole number",
+      "text": "{\"version\":-1,\"keys\":[\"A\"]}",
+      "ok": true
+    },
+    {
+      "name": "requiredSignatures null",
+      "text": "{\"version\":2,\"keys\":[\"A\"],\"requiredSignatures\":null}",
+      "ok": true
+    },
+    {
+      "name": "requiredSignatures quoted",
+      "text": "{\"version\":2,\"keys\":[\"A\"],\"requiredSignatures\":\"1\"}",
+      "ok": false
+    },
+    {
+      "name": "forceUpdate as a string",
+      "text": "{\"version\":1,\"pins\":[],\"forceUpdate\":\"true\"}",
+      "ok": false
+    },
+    {
+      "name": "mtls as a number",
+      "text": "{\"version\":1,\"pins\":[{\"hostname\":\"a.example.com\",\"sha256\":[\"A\",\"B\"],\"mtls\":1}]}",
+      "ok": false
+    },
+    {
+      "name": "hostname as a number",
+      "text": "{\"version\":1,\"pins\":[{\"hostname\":123,\"sha256\":[\"A\",\"B\"]}]}",
+      "ok": false
+    },
+    {
+      "name": "configApiId as a number",
+      "text": "{\"version\":2,\"keys\":[\"A\"],\"configApiId\":7}",
+      "ok": false
+    },
+    {
+      "name": "a null among the keys",
+      "text": "{\"version\":2,\"keys\":[\"A\",null]}",
+      "ok": false
+    },
+    {
+      "name": "keys as a string",
+      "text": "{\"version\":2,\"keys\":\"A\"}",
+      "ok": false
+    },
+    {
+      "name": "trustRoots holding an object",
+      "text": "{\"version\":1,\"pins\":[],\"trustRoots\":[{\"a\":1}]}",
+      "ok": false
+    },
+    {
+      "name": "an unknown member of any kind is left to the reader",
+      "text": "{\"version\":1,\"extra\":{\"n\":[1,2.5,\"x\",null,true]}}",
+      "ok": true
+    },
+    {
+      "name": "an unpaired surrogate escape",
+      "text": "{\"version\":1,\"note\":\"\\ud800\"}",
+      "ok": false
+    },
+    {
+      "name": "a paired surrogate escape",
+      "text": "{\"version\":1,\"note\":\"\\ud83d\\ude00\"}",
+      "ok": true
+    },
+    {
+      "name": "a raw control character in a string",
+      "text": "{\"version\":1,\"note\":\"a\u0001b\"}",
+      "ok": false
+    },
+    {
+      "name": "an escaped control character",
+      "text": "{\"version\":1,\"note\":\"a\\u0001b\\n\"}",
+      "ok": true
+    },
+    {
+      "name": "a bad escape",
+      "text": "{\"version\":1,\"note\":\"\\x41\"}",
+      "ok": false
+    },
+    {
+      "name": "a number with a leading zero",
+      "text": "{\"version\":01}",
+      "ok": false
+    },
+    {
+      "name": "a trailing comma",
+      "text": "{\"version\":1,}",
+      "ok": false
+    },
+    {
+      "name": "single quotes",
+      "text": "{'version':1}",
+      "ok": false
+    },
+    {
+      "name": "an unterminated string",
+      "text": "{\"version\":1,\"note\":\"abc}",
+      "ok": false
+    },
+    {
+      "name": "a byte order mark before the object",
+      "base64": "77u/eyJ2ZXJzaW9uIjozLCJwaW5zIjpbeyJob3N0bmFtZSI6ImFwaS5leGFtcGxlLmNvbSIsInNoYTI1NiI6WyJBQUFBIiwiQkJCQiJdLCJ2ZXJzaW9uIjozLCJmb3JjZVVwZGF0ZSI6ZmFsc2UsIm10bHMiOmZhbHNlfV0sImZvcmNlVXBkYXRlIjpmYWxzZSwiaXNzdWVkQXQiOjE4MDAwMDAwMDAwMDAsImV4cGlyZXNBdCI6MTgwMDA4NjQwMDAwMCwiY29uZmlnQXBpSWQiOiJkZWZhdWx0LXRscyJ9",
+      "ok": false
+    },
+    {
+      "name": "bytes that are not UTF-8",
+      "base64": "eyJ2ZXJzaW9uIjoxLCJub3RlIjoi//4ifQ==",
+      "ok": false
+    },
+    {
+      "name": "an overlong UTF-8 encoding",
+      "base64": "eyJ2ZXJzaW9uIjoxLCJub3RlIjoiwK8ifQ==",
+      "ok": false
+    },
+    {
+      "name": "exactly 1 MiB",
+      "padTo": 1048576,
+      "padChar": "x",
+      "ok": true
+    },
+    {
+      "name": "one byte more than 1 MiB",
+      "padTo": 1048577,
+      "padChar": "x",
+      "ok": false
+    },
+    {
+      "name": "1 MiB of two-byte characters (counted in bytes, not characters)",
+      "padTo": 1048576,
+      "padChar": "\u00e9",
+      "ok": true
+    },
+    {
+      "name": "two bytes more than 1 MiB of two-byte characters",
+      "padTo": 1048578,
+      "padChar": "\u00e9",
+      "ok": false
+    }
+  ]
+}

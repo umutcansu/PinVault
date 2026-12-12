@@ -276,6 +276,14 @@ class ChangeDescriber(
                 // Read from the WHOLE payload: it used to be cut to 120 characters
                 // first, which no real payload survives as JSON, so every card said
                 // "v?" and named neither the keys nor how many must sign.
+                // A payload the devices would read differently from this card (two `keys`
+                // members: iOS takes the first, the card the last) gets no card at all
+                // (review 2026-12-12, F1). The upload refuses it the same way.
+                (json?.get("payload") as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { payload ->
+                    com.example.pinvault.server.service.signing.SignedJson.problem(payload)?.let {
+                        throw IllegalArgumentException("The signing-key set payload is not plain signed JSON: $it")
+                    }
+                }
                 val set = (json?.get("payload") as? JsonPrimitive)?.takeIf { it.isString }?.content
                     ?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
                 fun text(name: String) = (set?.get(name) as? JsonPrimitive)?.content?.let { ApprovalService.plainText(it, 32) }
