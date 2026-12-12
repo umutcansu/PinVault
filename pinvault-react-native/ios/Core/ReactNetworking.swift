@@ -124,6 +124,18 @@ public enum ReactNetworking {
     /// and nothing reaches the delegate before `resume()` (RN's rule: the
     /// token first, then the callbacks).
     /// - Parameter describe: an error → (exception name, message) for JS.
+    /// The headers JS may not set on a request through React Native's
+    /// networking — what `PinVault.fetch` refuses too (review 2026-12-12, F6;
+    /// Kotlin `BridgeNetworking.CALLER_REFUSED_HEADERS`): a `Host` names another
+    /// site on the pinned connection, `PinVault-Token` / `PinVault-Proof` are the
+    /// library's own.
+    public static let callerRefusedHeaders = ["Host", "PinVault-Token", "PinVault-Proof"]
+
+    /// The first of ``callerRefusedHeaders`` `request` carries, or nil.
+    static func refusedCallerHeader(_ request: URLRequest) -> String? {
+        callerRefusedHeaders.first { request.value(forHTTPHeaderField: $0) != nil }
+    }
+
     public static func prepare(
         _ request: URLRequest,
         send: Send?,
@@ -136,8 +148,14 @@ public enum ReactNetworking {
         // Only https is sent: anything else that reached this handler was
         // claimed to be refused (``handles(_:httpsOnly:)``), before start or after.
         let https = request.url?.scheme?.lowercased() == "https"
+        let refusedHeader = refusedCallerHeader(request)
         task.body = {
             guard https else { throw ReactNetworking.cleartextRefused() }
+            if let refusedHeader {
+                throw ReactNetworking.error("IOException",
+                    "PinVault: a request through React Native's networking may not set the \(refusedHeader) header " +
+                        "(the library sets it, or it would name another site on the pinned connection)")
+            }
             guard let send else {
                 throw ReactNetworking.error(
                     "IllegalStateException", "PinVault has not started: https requests are refused until start() returns"

@@ -523,4 +523,16 @@ final class LockedBox<V>: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return v }
         set { lock.lock(); v = newValue; lock.unlock() }
     }
+
+    /// Review 2026-12-12, F6: `PinVault.fetch` refused these, the global fetch / XHR sent them.
+    func testACallersHostOrLibraryHeadersAreRefusedOnTheGlobalNetworkingPath() {
+        for name in ["Host", "host", "PinVault-Token", "pinvault-proof"] {
+            var request = URLRequest(url: URL(string: "https://api.example.com/x")!)
+            request.setValue("v", forHTTPHeaderField: name)
+            XCTAssertNotNil(ReactNetworking.refusedCallerHeader(request), name)
+        }
+        var plain = URLRequest(url: URL(string: "https://api.example.com/x")!)
+        plain.setValue("Bearer app", forHTTPHeaderField: "Authorization")
+        XCTAssertNil(ReactNetworking.refusedCallerHeader(plain))
+    }
 }

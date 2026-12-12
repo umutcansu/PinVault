@@ -1,6 +1,7 @@
 package io.github.umutcansu.pinvault.internal
 
 import io.github.umutcansu.pinvault.ssl.hardenHops
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 
 /**
@@ -46,6 +47,34 @@ object BridgeNetworking {
     @JvmStatic
     fun hardenBuilder(builder: OkHttpClient.Builder, httpsOnly: Boolean, wrapCookieJar: Boolean) {
         builder.hardenHops(httpsOnly, wrapCookieJar)
+        // First of the application interceptors: it must see what the JS code set,
+        // before the attestation interceptor puts the library's token on.
+        if (CallerHeaderGuard !in builder.interceptors()) builder.interceptors().add(0, CallerHeaderGuard)
+    }
+
+    /**
+     * The headers JS / Dart may not set on a pinned request through the
+     * platform's networking — what `PinVault.fetch` refuses too (review
+     * 2026-12-12, F6): a `Host` names another site on the pinned connection
+     * (with the device's client certificate and token on it), and
+     * `PinVault-Token` / `PinVault-Proof` are the library's own. Only these
+     * three: `Upgrade` / `Connection` are OkHttp's own on a WebSocket call, and
+     * the network side always sees OkHttp's `Host`, so this is an application
+     * interceptor.
+     */
+    val CALLER_REFUSED_HEADERS = listOf("Host", "PinVault-Token", "PinVault-Proof")
+
+    private object CallerHeaderGuard : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
+            val request = chain.request()
+            CALLER_REFUSED_HEADERS.firstOrNull { request.header(it) != null }?.let { name ->
+                throw java.io.IOException(
+                    "PinVault: a request through React Native's networking may not set the $name header " +
+                        "(the library sets it, or it would name another site on the pinned connection)"
+                )
+            }
+            return chain.proceed(request)
+        }
     }
 
     /**
