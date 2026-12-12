@@ -553,9 +553,11 @@ final class SignatureTrustTests: XCTestCase {
 
         XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
                                                     entries: [junk, byA, stranger, otherVersion, byB]), [byA, byB])
-        // An entry past the sixteenth is not looked at.
+        // An entry past the thirty-second is not looked at (a refresh passes 16 offered + 16 recorded).
         XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
-                                                    entries: Array(repeating: junk, count: 16) + [byA]), [])
+                                                    entries: Array(repeating: junk, count: 32) + [byA]), [])
+        XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content,
+                                                    entries: Array(repeating: junk, count: 31) + [byA]), [byA])
         // v2 names the Config API.
         let v2 = a.entry(ConfigSignatureVerifier.vaultCanonicalV2(configApiId: "prod", key: "flags", version: 3, plaintext: content))
         XCTAssertEqual(try t.vaultEntriesThatVerify(key: "flags", version: 3, plaintext: content, entries: [byA, v2], serverScope: "prod"), [v2])

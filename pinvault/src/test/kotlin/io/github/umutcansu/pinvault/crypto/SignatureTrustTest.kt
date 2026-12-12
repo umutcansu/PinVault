@@ -629,8 +629,9 @@ class SignatureTrustTest {
         val junk = SignatureEntry(null, "AAAA")
 
         assertEquals(listOf(byA, byB), t.vaultEntriesThatVerify("flags", 3, content, listOf(junk, byA, stranger, otherVersion, byB)))
-        // An entry past the sixteenth is not looked at.
-        assertEquals(emptyList<SignatureEntry>(), t.vaultEntriesThatVerify("flags", 3, content, List(16) { junk } + byA))
+        // An entry past the thirty-second is not looked at (a refresh passes 16 offered + 16 recorded).
+        assertEquals(emptyList<SignatureEntry>(), t.vaultEntriesThatVerify("flags", 3, content, List(32) { junk } + byA))
+        assertEquals(listOf(byA), t.vaultEntriesThatVerify("flags", 3, content, List(31) { junk } + byA))
         // v2 names the Config API.
         val v2 = a.entry(ConfigSignatureVerifier.vaultCanonicalV2("prod", "flags", 3, content))
         assertEquals(listOf(v2), t.vaultEntriesThatVerify("flags", 3, content, listOf(byA, v2), serverScope = "prod"))
