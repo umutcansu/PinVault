@@ -13,6 +13,7 @@ import okio.BufferedSink
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -210,6 +211,46 @@ class AttestationTokenInterceptorTest {
         assertEquals("t2", retry.getHeader("PinVault-Token"))
         assertEquals("proof-2-t2", retry.getHeader("PinVault-Proof"))
         assertEquals(listOf("GET /api/data t1", "GET /api/data t2"), source.proofFor)
+    }
+
+    /**
+     * Review 2026-12-12, F6: with no token of its own the interceptor left the
+     * caller's PinVault-Token on the request, and the network side signed a
+     * hardware-key proof over it — a signing oracle for any token JS chose.
+     */
+    @Test
+    fun `a token or proof the caller set is never sent to a token host, and no proof is made for it`() {
+        source.proofs = true
+        source.token = null
+        source.nextOnForce = null
+        server.enqueue(MockResponse().setBody("ok"))
+        client.newCall(get().newBuilder().header("PinVault-Token", "caller-chosen").header("PinVault-Proof", "caller-proof").build())
+            .execute().close()
+        val bare = server.takeRequest()
+        assertNull(bare.getHeader("PinVault-Token"))
+        assertNull(bare.getHeader("PinVault-Proof"))
+        assertTrue("no proof made for the caller's token", source.proofFor.isEmpty())
+
+        // With a token of its own: the library's token, and a proof only for it.
+        source.token = "t1"
+        server.enqueue(MockResponse().setBody("ok"))
+        client.newCall(get().newBuilder().header("PinVault-Token", "caller-chosen").build()).execute().close()
+        val own = server.takeRequest()
+        assertEquals("t1", own.getHeader("PinVault-Token"))
+        assertEquals("proof-1-t1", own.getHeader("PinVault-Proof"))
+        assertEquals(listOf("GET /api/data t1"), source.proofFor)
+    }
+
+    @Test
+    fun `a token set on a request no interceptor attached gets no proof on the wire`() {
+        source.proofs = true
+        // Only the network side installed: the token on the request is not the library's.
+        val wireOnly = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+            .addNetworkInterceptor(AttestationTokenInterceptor { listOf(source) }.networkSide).build()
+        server.enqueue(MockResponse().setBody("ok"))
+        wireOnly.newCall(get().newBuilder().header("PinVault-Token", "caller-chosen").build()).execute().close()
+        assertNull(server.takeRequest().getHeader("PinVault-Proof"))
+        assertTrue(source.proofFor.isEmpty())
     }
 
     @Test

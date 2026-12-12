@@ -1,6 +1,7 @@
 package io.github.umutcansu.pinvault.api
 
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import timber.log.Timber
 
@@ -65,7 +66,10 @@ internal class AttestationTokenInterceptor(
         val source = sources().firstOrNull { it.handlesHost(host, port) } ?: return chain.proceed(request)
 
         val token = source.token(host, port, forceRefresh = false)
-        val first = if (token != null) request.newBuilder().header(HEADER, token).build() else request
+        // Only the library's own token goes to a token host, and only it gets a proof:
+        // a caller's PinVault-Token was left on the request when the library had none,
+        // and the network side signed a hardware-key proof over it (review 2026-12-12, F6).
+        val first = withOwnToken(request, token)
         val response = chain.proceed(first)
         if (response.code != 401 || !namesToken(response)) return response
 
@@ -80,12 +84,21 @@ internal class AttestationTokenInterceptor(
         }
         response.close()
         Timber.d("%s refused for %s — re-attested, retrying once", HEADER, host)
-        val retry = request.newBuilder()
-            .header(HEADER, fresh)
+        val retry = withOwnToken(request, fresh).newBuilder()
             .tag(AttestationRetry::class.java, AttestationRetry)
             .build()
         return chain.proceed(retry)
     }
+
+    /** [request] without the caller's token and proof, carrying [token] (if any), marked as the library's. */
+    private fun withOwnToken(request: Request, token: String?): Request {
+        val builder = request.newBuilder().removeHeader(HEADER).removeHeader(PROOF_HEADER)
+        if (token != null) builder.header(HEADER, token).tag(OwnToken::class.java, OwnToken(token))
+        return builder.build()
+    }
+
+    /** The token this interceptor attached: the only one [networkSide] makes a proof for. */
+    private class OwnToken(val value: String)
 
     /**
      * The network interceptor: every request on the wire that carries the
@@ -103,7 +116,10 @@ internal class AttestationTokenInterceptor(
             Timber.d("%s dropped from a redirect to %s:%d", HEADER, url.host, url.port)
             return chain.proceed(request.newBuilder().removeHeader(HEADER).removeHeader(PROOF_HEADER).build())
         }
-        val source = if (request.isHttps) sources().firstOrNull { it.handlesHost(url.host, url.port) } else null
+        // A token this interceptor did not attach (set by the caller on a client that
+        // has only the network side, or changed after) gets no proof.
+        val own = request.tag(OwnToken::class.java)?.value == token
+        val source = if (request.isHttps && own) sources().firstOrNull { it.handlesHost(url.host, url.port) } else null
         val proof = try {
             source?.proof(request.method, url, token)
         } catch (e: Exception) {

@@ -74,6 +74,10 @@ struct AttestationTokenInterceptor: PinnedInterceptor {
 
         let token = await source.token(host: host, port: port, forceRefresh: false)
         var first = exchange
+        // Only the library's own token goes to a token host: a caller's PinVault-Token
+        // (and proof) went out when the library had none (review 2026-12-12, F6).
+        first.request.setValue(nil, forHTTPHeaderField: Self.header)
+        first.request.setValue(nil, forHTTPHeaderField: Self.proofHeader)
         if let token { Self.attach(token, to: &first, source: source) }
         let response = try await proceed(first)
         guard response.statusCode == 401, Self.namesToken(response) else { return response }

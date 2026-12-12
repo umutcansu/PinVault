@@ -116,6 +116,29 @@ final class AttestationTokenInterceptorTests: XCTestCase {
         XCTAssertNil(server.takeRequest()?.header("PinVault-Token"))
     }
 
+    /// Review 2026-12-12, F6: with no token of its own the library let a
+    /// caller's PinVault-Token (and proof) go to the token host.
+    func testATokenOrProofTheCallerSetIsNeverSentToATokenHost() async throws {
+        source.token = nil
+        source.nextOnForce = nil
+        let seen = Locked<[[String?]]>([])
+        let session = PinnedSession(
+            interceptors: [AttestationTokenInterceptor { [source] in [source] }],
+            transport: FakeTransport { exchange in
+                seen.withLock { $0.append([exchange.request.value(forHTTPHeaderField: "PinVault-Token"),
+                                           exchange.request.value(forHTTPHeaderField: "PinVault-Proof")]) }
+                return fakeResponse(url: exchange.request.url)
+            }
+        )
+        var request = URLRequest(url: URL(string: "https://example.com/x")!)
+        request.setValue("caller-chosen", forHTTPHeaderField: "PinVault-Token")
+        request.setValue("caller-proof", forHTTPHeaderField: "PinVault-Proof")
+        _ = try await session.data(for: request)
+        source.token = "t1"
+        _ = try await session.data(for: request)
+        XCTAssertEqual(seen.withLock { $0 }, [[nil, nil], ["t1", nil]])
+    }
+
     func testA401WhoseChallengeNamesTheTokenForcesOneReAttestationAndOneRetry() async throws {
         server.enqueue(.status(401, headers: ["WWW-Authenticate": #"Bearer realm="api", error="invalid_token", header="PinVault-Token""#]))
         server.enqueue(.ok())
