@@ -261,7 +261,10 @@ fun Route.certificateConfigRoutes(
             val remote = call.request.origin.remoteAddress
             // Identifier shapes, the token's device binding, revocation and one
             // identity per device — all before the token is spent (TokenEnrollment).
-            when (val checked = TokenEnrollment.precheck(clientId, deviceUid, boundUid, clientCertStore, clientIdentityStore)) {
+            // A chain that may yet prove the device id: an identity that only claimed it does not block here.
+            val carriesAttestation = enrollmentAttestation != null && json.string("csr") != null && json?.get("attestationChain") != null
+            when (val checked = TokenEnrollment.precheck(clientId, deviceUid, boundUid, clientCertStore, clientIdentityStore,
+                    mayDisplaceByAttestation = carriesAttestation && !openMode)) {
                 is TokenEnrollment.Checked.Passed -> deviceUid = checked.deviceUid
                 is TokenEnrollment.Checked.Refused -> {
                     checked.refusal.report?.let { enrollRefused(remote, clientId, it, tokenValid) }
@@ -419,7 +422,12 @@ fun Route.certificateConfigRoutes(
                     // client_certs in the same transaction, never over a revoked row:
                     // a revocation landing mid-enrollment is not undone.
                     certRecord = if (clientCertStore != null) com.example.pinvault.server.store.ClientIdentityStore.CertRecord(issued.commonName, issued.fingerprint, deviceUidProven) else null,
-                    attestation = attestationRecord
+                    attestation = attestationRecord,
+                    // Review 2026-12-12, F2: a bound token or a strong attestation takes the device
+                    // id from identities that only claimed it. Never in open mode.
+                    displaces = !openMode && TokenEnrollment.displacesWith(deviceUid, boundUid, attestationRecord,
+                        enrollmentAttestation?.requiresVerifiedBoot == true),
+                    onDisplaced = { TokenEnrollment.recordDisplacement(audit, it, clientId, configApiId, remote) }
                 )
                 if (!registered) {
                     // Another enrollment won the device id meanwhile (decided in the write itself).
@@ -475,7 +483,8 @@ fun Route.certificateConfigRoutes(
             checkNotNull(wrapping) // the CSR flow returned above
             val result = when (val p12 = TokenEnrollment.issueServerMadeP12(
                 clientId, wrapping.password, deviceAlias, deviceUid, deviceUidProven, configApiId, remote,
-                certService, clientCertStore, clientIdentityStore, audit, ::giveTokenBack
+                certService, clientCertStore, clientIdentityStore, audit, ::giveTokenBack,
+                displaces = !openMode && deviceUid != null && deviceUid == boundUid
             )) {
                 is TokenEnrollment.P12.Refused -> {
                     p12.refusal.report?.let { enrollRefused(remote, clientId, it, tokenValid) }

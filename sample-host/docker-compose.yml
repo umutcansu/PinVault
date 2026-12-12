@@ -81,6 +81,8 @@ services:
       PINVAULT_GID: ${PINVAULT_GID:-}
       # Boş = sunucu varsayılanı (token); panelin Kurulum Sihirbazından da değişir.
       ENROLLMENT_MODE: ${ENROLLMENT_MODE:-}
+      # bound (varsayılan) | proven: mTLS'te cihaz kimliği bağı (SECURE_OPERATIONS "Proven device ids").
+      DEVICE_ID_BINDING: ${DEVICE_ID_BINDING:-}
       # Zorunlu. Yönetim uçları ve dashboard bu anahtarı ister; anonim admin kapalı.
       API_KEY: ${API_KEY:?API_KEY bos. Once ./scripts/setup.sh calistir.}
       CONFIG_TTL_SECONDS: ${CONFIG_TTL_SECONDS:-}

@@ -46,6 +46,7 @@ services:
       - CERTS_DIR=/data/certs
       - SIGNING_KEY_PATH=/data/keys/signing-key.pem
       - ENROLLMENT_MODE=${ENROLLMENT_MODE:-token}
+      - DEVICE_ID_BINDING=${DEVICE_ID_BINDING:-}
       - API_KEY=${API_KEY:-}
       - ALLOW_ANONYMOUS_ADMIN=${ALLOW_ANONYMOUS_ADMIN:-}
       # Inside the container the server listens on every interface (the publish

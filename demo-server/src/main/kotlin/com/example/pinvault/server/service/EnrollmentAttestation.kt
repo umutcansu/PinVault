@@ -129,6 +129,15 @@ class EnrollmentAttestation(
         }
     }
 
+    /**
+     * Whether a passing chain also says the device booted verified
+     * (`ATTESTATION_REQUIRE_VERIFIED_BOOT`, default on). Only then does it
+     * prove a device id strongly enough to take it from identities that only
+     * claimed it: without it a rooted phone running the genuine app can name
+     * any ANDROID_ID (review 2026-12-12, F2).
+     */
+    val requiresVerifiedBoot: Boolean get() = attestation.requireVerifiedBoot
+
     /** Server-made keys are refused: under [EnrollmentAttestationMode.ENFORCE] only a device key can be attested. */
     val refusesServerMadeKeys: Boolean get() = mode == EnrollmentAttestationMode.ENFORCE
 

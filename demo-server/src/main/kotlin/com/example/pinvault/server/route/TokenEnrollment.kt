@@ -5,6 +5,8 @@ import com.example.pinvault.server.service.CertificateService
 import com.example.pinvault.server.service.ClientCertResult
 import com.example.pinvault.server.store.ClientCertStore
 import com.example.pinvault.server.store.ClientIdentityStore
+import com.example.pinvault.server.store.Displacement
+import com.example.pinvault.server.store.KeyAttestation
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -57,7 +59,13 @@ internal object TokenEnrollment {
         deviceUid: String?,
         boundUid: String?,
         clientCertStore: ClientCertStore?,
-        clientIdentityStore: ClientIdentityStore?
+        clientIdentityStore: ClientIdentityStore?,
+        /**
+         * The request carries a key attestation that, if it passes, proves the
+         * device id ([displacesWith]): an identity that only claimed the device
+         * does not block it here — the write decides.
+         */
+        mayDisplaceByAttestation: Boolean = false
     ): Checked {
         fun refused(status: HttpStatusCode, body: String, report: String? = null) = Checked.Refused(Refusal(status, body, report))
         if (!isValidIdentifier(clientId)) {
@@ -77,7 +85,10 @@ internal object TokenEnrollment {
         if (clientCertStore?.get(clientId)?.revoked == true || clientIdentityStore?.get(clientId)?.revoked == true) {
             return refused(HttpStatusCode.Forbidden, REVOKED, "Enrollment of revoked client id $clientId refused")
         }
-        val holder = device?.let { clientCertStore?.activeHolderOf(it, exceptId = clientId) }
+        // A token bound to the device, or an attestation still to be checked, may take the
+        // device id from identities that only claimed it (review 2026-12-12, F2).
+        val mayDisplace = (boundUid != null && device == boundUid) || mayDisplaceByAttestation
+        val holder = device?.let { clientCertStore?.blockingHolderOf(it, exceptId = clientId, mayDisplace = mayDisplace) }
         if (holder != null) {
             return refused(HttpStatusCode.Conflict, DEVICE_ALREADY_ENROLLED, "Enrollment of $clientId refused: device $device is enrolled as $holder")
         }
@@ -112,7 +123,9 @@ internal object TokenEnrollment {
         clientCertStore: ClientCertStore?,
         clientIdentityStore: ClientIdentityStore?,
         audit: AuditLog?,
-        giveTokenBack: () -> Unit
+        giveTokenBack: () -> Unit,
+        /** A token bound to the device: it takes the device id from identities that only claimed it. */
+        displaces: Boolean = false
     ): P12 {
         val result = try {
             certService.generateClientCertificate(clientId, password)
@@ -121,7 +134,8 @@ internal object TokenEnrollment {
             throw e
         }
         if (clientCertStore?.addUnlessRevoked(clientId, result.commonName, result.fingerprint, java.time.Instant.now().toString(),
-                deviceAlias = deviceAlias, deviceUid = deviceUid, deviceUidProven = deviceUidProven) == false) {
+                deviceAlias = deviceAlias, deviceUid = deviceUid, deviceUidProven = deviceUidProven,
+                displaces = displaces, onDisplaced = { recordDisplacement(audit, it, clientId, configApiId, remote) }) == false) {
             // Another enrollment won the device id meanwhile (decided in the write itself).
             deviceUid?.let { clientCertStore.activeHolderOf(it, exceptId = clientId) }?.let { holder ->
                 giveTokenBack()
@@ -150,5 +164,35 @@ internal object TokenEnrollment {
                 put("notAfter", JsonPrimitive(result.validUntil))
             })
         return P12.Issued(result, anchorRemoved)
+    }
+
+    /**
+     * Whether an enrollment proves its device id strongly enough to take it
+     * from identities that only claimed it: a token an administrator bound to
+     * the device, or a passing Android key attestation with the app binding
+     * under a verified-boot requirement. App Attest does not count (an iPhone
+     * displaces with a bound token), and neither does "the client id is the
+     * device id": in open mode nothing authenticates that.
+     */
+    fun displacesWith(deviceUid: String?, boundUid: String?, attestation: KeyAttestation?, verifiedBootRequired: Boolean): Boolean =
+        deviceUid != null && (
+            (boundUid != null && boundUid == deviceUid) ||
+                (verifiedBootRequired && attestation?.attested == true &&
+                    !com.example.pinvault.server.service.attestation.AppAttestAdmission.admitted(attestation)))
+
+    /** The audit entry for a [Displacement]: who lost the device id, and what to do about them. */
+    fun recordDisplacement(audit: AuditLog?, d: Displacement, newClientId: String, configApiId: String, remote: String) {
+        audit?.record(
+            "device_claim_displaced",
+            "Device ${d.deviceUid} proven by $newClientId: taken from ${d.displacedIds.joinToString()}, which had only claimed it " +
+                "(${d.e2eKeysDeleted} E2E and ${d.userAuthKeysDeleted} user-auth key(s) of the device deleted; it registers again). " +
+                "Their certificates stay valid with no device: revoke them unless they are yours.",
+            configApiId, d.deviceUid, actor = newClientId, ip = remote,
+            detail = buildJsonObject {
+                put("deviceUid", JsonPrimitive(d.deviceUid))
+                put("displaced", kotlinx.serialization.json.JsonArray(d.displacedIds.map { JsonPrimitive(it) }))
+                put("e2eKeysDeleted", JsonPrimitive(d.e2eKeysDeleted))
+                put("userAuthKeysDeleted", JsonPrimitive(d.userAuthKeysDeleted))
+            })
     }
 }

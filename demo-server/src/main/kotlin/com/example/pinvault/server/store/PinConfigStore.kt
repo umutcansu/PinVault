@@ -996,13 +996,31 @@ class ClientCertStore(private val db: DatabaseManager) {
      * revoked — a revocation that landed after the enrollment's checks stays.
      */
     fun addUnlessRevoked(id: String, commonName: String, fingerprint: String, createdAt: String,
-                         deviceAlias: String? = null, deviceUid: String? = null, deviceUidProven: Boolean = false): Boolean =
-        db.connection().use { conn ->
-            conn.prepareStatement(CLIENT_CERT_UPSERT_UNLESS_REVOKED).use { stmt ->
-                bindClientCertUpsert(stmt, id, commonName, fingerprint, createdAt, deviceAlias, deviceUid, deviceUidProven)
-                stmt.executeUpdate() > 0
+                         deviceAlias: String? = null, deviceUid: String? = null, deviceUidProven: Boolean = false,
+                         /** See `ClientIdentityStore.register`'s `displaces`: a bound token, never "client id = device id". */
+                         displaces: Boolean = false,
+                         onDisplaced: (Displacement) -> Unit = {}): Boolean {
+        var displacement: Displacement? = null
+        // One transaction: the proof kept for a replaced device, the claims
+        // taken, and the row — all or nothing (review 2026-12-12, F2).
+        val written = db.immediateConnection().use { conn ->
+            inTransaction(conn) {
+                keepSupersededProof(conn, id, deviceUid, createdAt)
+                if (displaces && deviceUid != null) displacement = displaceUnprovenClaims(conn, deviceUid, id)
+                val ok = conn.prepareStatement(CLIENT_CERT_UPSERT_UNLESS_REVOKED).use { stmt ->
+                    bindClientCertUpsert(stmt, id, commonName, fingerprint, createdAt, deviceAlias, deviceUid, deviceUidProven)
+                    stmt.executeUpdate() > 0
+                }
+                if (!ok) {
+                    conn.rollback()
+                    displacement = null
+                }
+                ok
             }
         }
+        if (written) displacement?.let(onDisplaced)
+        return written
+    }
 
     /**
      * Another active (not revoked) client id that enrolled from [deviceUid],
@@ -1022,6 +1040,33 @@ class ClientCertStore(private val db: DatabaseManager) {
             stmt.setString(3, exceptId)
             val rs = stmt.executeQuery()
             if (rs.next()) rs.getString("id") else null
+        }
+    }
+
+    /**
+     * [activeHolderOf] for an enrollment that may take the device id from
+     * identities that only claimed it ([mayDisplace]; see
+     * `displaceUnprovenClaims`): those do not block it then. Checked before
+     * anything is spent; the write decides again in its own transaction.
+     */
+    fun blockingHolderOf(deviceUid: String, exceptId: String, mayDisplace: Boolean): String? {
+        if (!mayDisplace) return activeHolderOf(deviceUid, exceptId)
+        return db.connection().use { conn ->
+            conn.prepareStatement(
+                """
+                SELECT id FROM client_certs
+                WHERE (device_uid = ? OR id = ?) AND revoked = 0 AND id != ?
+                  AND NOT (device_uid = ? AND device_uid_proven = 0 AND id != ?)
+                LIMIT 1
+                """.trimIndent()
+            ).use { stmt ->
+                stmt.setString(1, deviceUid)
+                stmt.setString(2, deviceUid)
+                stmt.setString(3, exceptId)
+                stmt.setString(4, deviceUid)
+                stmt.setString(5, deviceUid)
+                stmt.executeQuery().use { rs -> if (rs.next()) rs.getString("id") else null }
+            }
         }
     }
 

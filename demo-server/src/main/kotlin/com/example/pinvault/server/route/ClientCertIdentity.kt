@@ -226,6 +226,7 @@ fun certificateBoundTo(
     deviceId: String,
     clientCertStore: com.example.pinvault.server.store.ClientCertStore?
 ): Boolean {
+    if (DeviceIdBindingMode.provenOnly) return certificateProvenFor(certClientId, deviceId, clientCertStore)
     val record = clientCertStore?.get(certClientId)
     if (record != null && record.revoked) {
         identityLog.warn("request with a revoked certificate: clientId={}", certClientId)
@@ -234,6 +235,28 @@ fun certificateBoundTo(
     if (record == null) return false
     if (certClientId == deviceId) return true
     return record.deviceUid != null && record.deviceUid == deviceId
+}
+
+/**
+ * `DEVICE_ID_BINDING` (default `bound`). With `proven`, every check that ties
+ * an mTLS certificate to a device id ([certificateBoundTo]: `X-Device-Id`,
+ * the attestation report's device, vault reports, a first E2E key) asks for a
+ * PROVEN device id ([certificateProvenFor]) — for operators who bind every
+ * enrollment token to its device. Under `bound` an identity that only claimed
+ * a device id acts for that device until a proven enrollment takes it
+ * (review 2026-12-12, F2); `proven` closes that window, and refuses every
+ * device enrolled with an unbound token or an uploaded certificate.
+ */
+object DeviceIdBindingMode {
+    @Volatile
+    var provenOnly: Boolean = false
+
+    /** `bound` | `proven`; anything else stops the start. */
+    fun parse(value: String?): Boolean = when (value?.trim()?.lowercase()?.ifEmpty { null } ?: "bound") {
+        "bound" -> false
+        "proven" -> true
+        else -> throw IllegalArgumentException("DEVICE_ID_BINDING must be bound or proven (got '$value')")
+    }
 }
 
 /**

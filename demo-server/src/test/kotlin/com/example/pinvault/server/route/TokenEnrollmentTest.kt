@@ -80,8 +80,12 @@ class TokenEnrollmentTest {
         val held = refusal(check("tablet-2", deviceUid = "device-a"))
         assertEquals(HttpStatusCode.Conflict, held.status)
         assertTrue(held.report!!.contains("enrolled as tablet-1"))
-        // The token's device counts when the body names none.
-        assertEquals(HttpStatusCode.Conflict, refusal(check("tablet-2", boundUid = "device-a")).status)
+        // A token bound to the device may take it from an identity that only CLAIMED it
+        // (review 2026-12-12, F2): the write decides; the precheck lets it through.
+        assertEquals("device-a", passed(check("tablet-2", boundUid = "device-a")))
+        // A PROVEN holder blocks it, bound token or not; the token's device counts when the body names none.
+        assertTrue(certs.addUnlessRevoked("tablet-p", "PinVault Client: tablet-p", "fp-p", now, deviceUid = "device-p", deviceUidProven = true))
+        assertEquals(HttpStatusCode.Conflict, refusal(check("tablet-3", boundUid = "device-p")).status)
         // The same client id asking again replaces its own identity.
         assertEquals("device-a", passed(check("tablet-1", deviceUid = "device-a")))
     }

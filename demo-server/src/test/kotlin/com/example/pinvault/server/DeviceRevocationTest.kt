@@ -846,6 +846,122 @@ class DeviceRevocationTest {
         assertFalse(com.example.pinvault.server.route.certificateProvenFor("claim-tablet", "android-claim", clientCertStore), "not for its keys")
     }
 
+    // ── Review 2026-12-12, F2: claims, proofs and displacement ───────────
+
+    @Test
+    fun `a token bound to the device takes it from an identity that only claimed it`() = testApplication {
+        configureApp()
+        // The holder of an unbound token names the victim's device id first.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("attacker-1", deviceKey(), deviceUid = "victim-dev").status)
+        assertFalse(clientCertStore.get("attacker-1")!!.deviceUidProven)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "victim-dev").plaintext
+        val now = Instant.now().toString()
+        keys.register("victim-dev", scope, rsaPem(), timestamp = now)
+        keys.userAuthKeys().register("victim-dev", otherScope, rsaPem(), timestamp = now)
+        identityStore.recordDeviceProof("attacker-1", "victim-dev", "key_over_certificate")
+
+        // The real device, with a token the administrator bound to it: enrolled.
+        val real = tokenEnroll("real-victim", deviceKey(), deviceUid = "victim-dev", boundTo = "victim-dev")
+        assertEquals(HttpStatusCode.OK, real.status, real.bodyAsText())
+        assertTrue(clientCertStore.get("real-victim")!!.deviceUidProven)
+        // The claim is gone from both tables, and with it every binding of the claimant to the device.
+        assertNull(clientCertStore.get("attacker-1")!!.deviceUid)
+        assertNull(identityStore.get("attacker-1")!!.deviceUid)
+        assertFalse(com.example.pinvault.server.route.certificateBoundTo("attacker-1", "victim-dev", clientCertStore))
+        assertEquals(emptyList(), identityStore.provenDevices("attacker-1"))
+        // Keys nobody can attribute are gone (the device registers again); tokens stay.
+        assertNull(keys.get("victim-dev", scope))
+        assertNull(keys.userAuthKeys().get("victim-dev", otherScope))
+        assertTrue(vaultTokens.validate(scope, "tok", "victim-dev", token))
+        assertTrue(actions().contains("device_claim_displaced"))
+        assertEquals("real-victim", clientCertStore.activeHolderOf("victim-dev", exceptId = "nobody"))
+
+        // Revoking the real device later cuts it off: the displaced claim shields nothing.
+        val revoked = client.delete("/api/v1/client-certs/real-victim").json()
+        assertEquals(1, revoked["vaultTokensRevoked"]!!.jsonPrimitive.int, revoked.toString())
+        assertFalse(vaultTokens.validate(scope, "tok", "victim-dev", token))
+    }
+
+    @Test
+    fun `only a proof displaces a claim, and nothing displaces a proven holder or an open-mode row`() = testApplication {
+        configureApp(enrollmentMode = "open")
+        assertEquals(HttpStatusCode.OK, tokenEnroll("attacker-2", deviceKey(), deviceUid = "dev-x").status)
+        // Another unbound token: a claim against a claim stays 409.
+        assertEquals(HttpStatusCode.Conflict, tokenEnroll("other-2", deviceKey(), deviceUid = "dev-x").status)
+        // Open mode names the device as the client id with nothing authenticating it: no displacement.
+        val open = openEnroll("dev-x", deviceKey())
+        assertEquals(HttpStatusCode.Conflict, open.status, open.bodyAsText())
+        assertEquals("dev-x", clientCertStore.get("attacker-2")!!.deviceUid)
+
+        // A proven holder is never displaced, not even by another bound token.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("tablet-p", deviceKey(), deviceUid = "dev-p", boundTo = "dev-p").status)
+        assertEquals(HttpStatusCode.Conflict, tokenEnroll("tablet-q", deviceKey(), deviceUid = "dev-p", boundTo = "dev-p").status)
+        // Nor is an open-mode row (its client id IS the device id).
+        assertEquals(HttpStatusCode.OK, openEnroll("dev-o", deviceKey()).status)
+        assertEquals(HttpStatusCode.Conflict, tokenEnroll("tablet-o", deviceKey(), deviceUid = "dev-o", boundTo = "dev-o").status)
+        assertFalse(actions().contains("device_claim_displaced"))
+    }
+
+    @Test
+    fun `a displacement is undone when the write it came with is refused`() {
+        val now = Instant.now().toString()
+        assertTrue(clientCertStore.addUnlessRevoked("claimant", "cn", "fp1", now, deviceUid = "dev-r"))
+        keys.register("dev-r", scope, rsaPem(), timestamp = now)
+        assertTrue(clientCertStore.addUnlessRevoked("revoked-id", "cn", "fp2", now))
+        clientCertStore.revoke("revoked-id")
+        // The id is revoked: the row is not written, so nothing is taken from the claimant.
+        assertFalse(clientCertStore.addUnlessRevoked("revoked-id", "cn", "fp3", now, deviceUid = "dev-r", deviceUidProven = true, displaces = true))
+        assertEquals("dev-r", clientCertStore.get("claimant")!!.deviceUid)
+        assertNotNull(keys.get("dev-r", scope))
+    }
+
+    @Test
+    fun `a P12 written over an identity keeps the device it proved in what revocation cuts off`() = testApplication {
+        configureApp()
+        assertEquals(HttpStatusCode.OK, tokenEnroll("proven-client", deviceKey(), deviceUid = "proven-dev", boundTo = "proven-dev").status)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "proven-dev").plaintext
+        // What POST /api/v1/client-certs/generate writes for an existing id: no device.
+        assertTrue(clientCertStore.addUnlessRevoked("proven-client", "cn", "fp-new", Instant.now().toString()))
+        assertNull(clientCertStore.get("proven-client")!!.deviceUid)
+        assertEquals(listOf("proven-dev"), identityStore.provenDevices("proven-client"))
+
+        val revoked = client.delete("/api/v1/client-certs/proven-client").json()
+        assertEquals(1, revoked["vaultTokensRevoked"]!!.jsonPrimitive.int, revoked.toString())
+        assertFalse(vaultTokens.validate(scope, "tok", "proven-dev", token))
+        assertTrue(identityStore.isDeviceRevoked("proven-dev"))
+    }
+
+    @Test
+    fun `a claimed device id never becomes a proof when its row is written again`() = testApplication {
+        configureApp()
+        assertEquals(HttpStatusCode.OK, tokenEnroll("attacker-3", deviceKey(), deviceUid = "victim-3").status)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "victim-3").plaintext
+        assertTrue(clientCertStore.addUnlessRevoked("attacker-3", "cn", "fp-new", Instant.now().toString()))
+        assertEquals(emptyList(), identityStore.provenDevices("attacker-3"))
+        client.delete("/api/v1/client-certs/attacker-3")
+        assertTrue(vaultTokens.validate(scope, "tok", "victim-3", token), "the victim keeps its token")
+        assertFalse(identityStore.isDeviceRevoked("victim-3"))
+    }
+
+    @Test
+    fun `revocation and the revoked-device check agree on a device another identity only claims`() = testApplication {
+        configureApp()
+        // k1 proved D1; its P12 went to another device; D1 enrolled again as k7 with an unbound token.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("k1", deviceKey(), deviceUid = "d1", boundTo = "d1").status)
+        assertTrue(clientCertStore.addUnlessRevoked("k1", "cn", "fp-new", Instant.now().toString()))
+        assertEquals(HttpStatusCode.OK, tokenEnroll("k7", deviceKey(), deviceUid = "d1").status)
+        files.put(scope, "tok", "x".toByteArray(), "token", "plain")
+        val token = tokenService.generate(scope, "tok", "d1").plaintext
+
+        client.delete("/api/v1/client-certs/k1")
+        // Both say the same: a claim does not shield the device from the identity that proved it.
+        assertTrue(identityStore.isDeviceRevoked("d1"))
+        assertFalse(vaultTokens.validate(scope, "tok", "d1", token))
+    }
+
     // ── D-A8: one active identity per device, decided in the write ───────
 
     @Test

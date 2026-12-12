@@ -80,9 +80,21 @@ class ClientIdentityStore(private val db: DatabaseManager) {
          */
         certRecord: CertRecord? = null,
         /** What Android Key Attestation said about the key (`ENROLLMENT_ATTESTATION`); null = not checked. */
-        attestation: KeyAttestation? = null
-    ): Boolean = db.immediateConnection().use { conn ->
-        inTransaction(conn) {
+        attestation: KeyAttestation? = null,
+        /**
+         * The enrollment PROVES [deviceUid] strongly enough to take it from
+         * identities that only claimed it ([displaceUnprovenClaims]): a token an
+         * administrator bound to the device, or a passing key attestation with
+         * the app binding and a verified boot. Never "the client id is the
+         * device id" — in open mode nothing authenticates that.
+         */
+        displaces: Boolean = false,
+        /** Called after the commit with what [displaces] took, if anything. */
+        onDisplaced: (Displacement) -> Unit = {}
+    ): Boolean {
+        var displacement: Displacement? = null
+        val result = db.immediateConnection().use { conn ->
+            inTransaction(conn) {
             // Re-enrolling an active client id over a new key (a token minted
             // again for the same id) replaces its key: the replaced one is
             // retired, so certificates over it are refused on every request
@@ -150,6 +162,10 @@ class ClientIdentityStore(private val db: DatabaseManager) {
                 stmt.setInt(14, if (replaceKey) 1 else 0)
                 stmt.executeUpdate() > 0
             }
+            if (registered && certRecord != null) {
+                keepSupersededProof(conn, clientId, deviceUid, now)
+                if (displaces && deviceUid != null) displacement = displaceUnprovenClaims(conn, deviceUid, clientId)
+            }
             val certWritten = !registered || certRecord == null ||
                 conn.prepareStatement(CLIENT_CERT_UPSERT_UNLESS_REVOKED).use { stmt ->
                     bindClientCertUpsert(stmt, clientId, certRecord.commonName, certRecord.fingerprint, now, deviceAlias, deviceUid, certRecord.deviceUidProven)
@@ -164,9 +180,13 @@ class ClientIdentityStore(private val db: DatabaseManager) {
                 }
             } else {
                 conn.rollback()
+                displacement = null
             }
             registered && certWritten
+            }
         }
+        if (result) displacement?.let(onDisplaced)
+        return result
     }
 
     /** The `client_certs` row [register] writes with the identity. */
@@ -457,16 +477,21 @@ class ClientIdentityStore(private val db: DatabaseManager) {
             }
         }
         val candidates = if (cascadeUnverified) proven + unverified else proven
-        // A device id another active identity is bound to is that identity's business.
+        // A device id another active identity PROVED is that identity's business —
+        // the same rule that lifts the block in [isDeviceRevoked]. It used to be
+        // any active identity bound to it, proven or not: then a device kept its
+        // tokens here while isDeviceRevoked already called it revoked, and an
+        // identity that only claimed the device shielded it from the revocation of
+        // the one that proved it (review 2026-12-12, F2).
         val deviceIds = candidates.distinct().filterNot { deviceId ->
             conn.prepareStatement(
                 """
-                SELECT 1 FROM client_certs WHERE (id = ? OR device_uid = ?) AND revoked = 0 AND id <> ?
-                UNION ALL SELECT 1 FROM client_identities WHERE (client_id = ? OR device_uid = ?) AND revoked = 0 AND client_id <> ?
+                SELECT 1 FROM client_certs WHERE (id = ? OR (device_uid = ? AND device_uid_proven = 1)) AND revoked = 0 AND id <> ?
+                UNION ALL SELECT 1 FROM client_identities WHERE client_id = ? AND revoked = 0 AND client_id <> ?
                 LIMIT 1
                 """.trimIndent()
             ).use { stmt ->
-                listOf(deviceId, deviceId, clientId, deviceId, deviceId, clientId).forEachIndexed { i, v -> stmt.setString(i + 1, v) }
+                listOf(deviceId, deviceId, clientId, deviceId, clientId).forEachIndexed { i, v -> stmt.setString(i + 1, v) }
                 stmt.executeQuery().use { it.next() }
             }
         }
@@ -725,6 +750,92 @@ internal const val CLIENT_CERT_UPSERT_UNLESS_REVOKED = """
         device_uid_proven = excluded.device_uid_proven
     WHERE client_certs.revoked = 0
 """
+
+/**
+ * What a proven enrollment took from identities that had only CLAIMED its
+ * device id ([displaceUnprovenClaims]): their ids, and the device keys of the
+ * device that were deleted because nobody can tell who registered them.
+ */
+data class Displacement(
+    val deviceUid: String,
+    val displacedIds: List<String>,
+    val e2eKeysDeleted: Int,
+    val userAuthKeysDeleted: Int
+)
+
+/**
+ * The active identities whose hold on [deviceUid] is only a claim: a
+ * `client_certs` row with `device_uid = deviceUid` and `device_uid_proven = 0`
+ * whose client id is not the device id itself (an open-mode row, where the
+ * client id IS the device id, is never displaced — and neither is a proven one).
+ */
+internal fun unprovenClaimants(conn: java.sql.Connection, deviceUid: String, exceptId: String): List<String> =
+    conn.prepareStatement(
+        "SELECT id FROM client_certs WHERE revoked = 0 AND device_uid = ? AND device_uid_proven = 0 AND id <> ? AND id <> ? ORDER BY id"
+    ).use { stmt ->
+        stmt.setString(1, deviceUid)
+        stmt.setString(2, deviceUid)
+        stmt.setString(3, exceptId)
+        stmt.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+    }
+
+/**
+ * Review 2026-12-12, F2: a device id an enrollment only claimed (an unbound
+ * token, a shared code) held the device against the device itself — the real
+ * device, enrolling with a token an administrator bound to it, got 409
+ * `device_already_enrolled`. A PROVEN enrollment now takes the device id from
+ * such claimants, inside the transaction that writes its own row (rolled back
+ * with it when that write is refused):
+ *  - their claim goes from `client_certs` AND `client_identities` (revocation
+ *    and the one-holder rule read both), and their `identity_devices` rows
+ *    for the device (a key registered over the claimant's certificate is no
+ *    proof the claimant is the device);
+ *  - the device's E2E and user-auth keys are deleted in every Config API:
+ *    nothing records who registered them, and the real device registers again;
+ *  - vault tokens stay (an administrator issued them to the device).
+ * Their certificates stay valid, now bound to no device: the audit entry the
+ * caller writes says to revoke them.
+ */
+internal fun displaceUnprovenClaims(conn: java.sql.Connection, deviceUid: String, newClientId: String): Displacement? {
+    val ids = unprovenClaimants(conn, deviceUid, newClientId)
+    if (ids.isEmpty()) return null
+    for (id in ids) {
+        conn.prepareStatement("UPDATE client_certs SET device_uid = NULL, device_uid_proven = 0 WHERE id = ?").use { it.setString(1, id); it.executeUpdate() }
+        conn.prepareStatement("UPDATE client_identities SET device_uid = NULL WHERE client_id = ? AND device_uid = ?").use {
+            it.setString(1, id); it.setString(2, deviceUid); it.executeUpdate()
+        }
+        conn.prepareStatement("DELETE FROM identity_devices WHERE client_id = ? AND device_id = ?").use {
+            it.setString(1, id); it.setString(2, deviceUid); it.executeUpdate()
+        }
+    }
+    val e2e = conn.prepareStatement("DELETE FROM ${DevicePublicKeyStore.E2E_TABLE} WHERE device_id = ?").use { it.setString(1, deviceUid); it.executeUpdate() }
+    val userAuth = conn.prepareStatement("DELETE FROM ${DevicePublicKeyStore.USER_AUTH_TABLE} WHERE device_id = ?").use { it.setString(1, deviceUid); it.executeUpdate() }
+    return Displacement(deviceUid, ids, e2e, userAuth)
+}
+
+/**
+ * Review 2026-12-12, F2 (2D): writing a client id's `client_certs` row again
+ * (a server-made P12 generated for it, a token minted again for it) replaced
+ * the device id its enrollment had PROVEN, so revoking the id later cut that
+ * device off from nothing. Before such a write the proven device is kept in
+ * `identity_devices` (`superseded`), so a revocation still reaches it. Only a
+ * proven one: a claimed device id recorded here would become a proof.
+ */
+internal fun keepSupersededProof(conn: java.sql.Connection, clientId: String, newDeviceUid: String?, now: String) {
+    val old = conn.prepareStatement(
+        "SELECT device_uid FROM client_certs WHERE id = ? AND revoked = 0 AND device_uid IS NOT NULL AND device_uid_proven = 1"
+    ).use { stmt ->
+        stmt.setString(1, clientId)
+        stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+    } ?: return
+    if (old == newDeviceUid || old == clientId) return
+    conn.prepareStatement("INSERT OR IGNORE INTO identity_devices (client_id, device_id, proof, recorded_at) VALUES (?, ?, 'superseded', ?)").use { stmt ->
+        stmt.setString(1, clientId)
+        stmt.setString(2, old)
+        stmt.setString(3, now)
+        stmt.executeUpdate()
+    }
+}
 
 /** Binds [CLIENT_CERT_UPSERT_UNLESS_REVOKED]. */
 internal fun bindClientCertUpsert(

@@ -808,6 +808,36 @@ class AttestationRoutesTest {
 
     // ── cnf ──
 
+    /**
+     * Review 2026-12-12, F2: an identity that only CLAIMED a device id at
+     * enrollment (an unbound token) attested over mTLS as that device and got
+     * the forcePass and annotations an administrator had set for it.
+     */
+    @Test
+    fun `over mTLS a device's overrides go only to a certificate that proves the device id`() = testApplication {
+        val service = service()
+        app(service)
+        policies.put(scope, AttestationPolicy.strict(revealReasons = true), "test")
+        devices.annotate(scope, "vip-2", forcePass = true, forceFail = false, annotations = listOf("Pre-registered VIP"))
+        val key = ecKey()
+        val cert = Base64.getDecoder().decode(TestAttestationChains.chain(pki, key.public, TestAttestationChains.identityDescription("x")).last())
+        suspend fun round(proves: Boolean) = assertIs<AttestationService.Outcome.Decided>(service.attest(scope,
+            Json.parseToJsonElement(body(challenge(), "vip-2", key, report("rooted"))).jsonObject, "test",
+            clientCertificate = cert, certificateProvesDevice = proves))
+
+        val claimed = round(proves = false)
+        assertNull(claimed.token, "no forcePass for a claim: the rooted flag rejects")
+        assertEquals(1, auditStore.count("attestation_override_unproven"))
+
+        val token = round(proves = true).token!!
+        val claims = assertIs<PinVaultToken.Result.Valid>(PinVaultToken.verify(token, secrets.verificationKeys(), setOf(scope), now / 1000)).claims
+        assertEquals(listOf("Pre-registered VIP"), claims.annotations)
+
+        // forceFail holds for anyone.
+        devices.annotate(scope, "vip-2", forcePass = false, forceFail = true, annotations = emptyList())
+        assertNull(round(proves = false).token)
+    }
+
     @Test
     fun `the token names the key that signed the report and, over mTLS, the client certificate`() = testApplication {
         val service = service()

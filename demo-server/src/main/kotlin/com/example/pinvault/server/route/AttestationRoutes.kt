@@ -127,7 +127,7 @@ fun Route.attestationRoutes(
      * stays, and the holder of any unbound enrollment token could claim its
      * device id and take the row over, operator overrides included).
      */
-    isProven: (certClientId: String, deviceId: String) -> Boolean = isBound
+    isProven: (certClientId: String, deviceId: String) -> Boolean = { _, _ -> false }
 ) {
     get("/api/v1/attest/challenge") {
         val remote = call.request.origin.remoteAddress

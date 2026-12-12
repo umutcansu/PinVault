@@ -328,6 +328,9 @@ internal fun startServer(preflight: Boolean = false): PreflightFindings? {
     val httpsPort = com.example.pinvault.server.service.ServerEnv.get("HTTPS_PORT")?.toIntOrNull() ?: (httpPort + 1)
     // Certificate-renewal door for expired devices (TLS, no client cert, CA-pinned). 0 = off.
     val recoveryPort = com.example.pinvault.server.service.ServerEnv.get("RECOVERY_PORT")?.toIntOrNull() ?: (httpPort + 3)
+    // bound (default) | proven: what ties an mTLS certificate to a device id (review 2026-12-12, F2).
+    com.example.pinvault.server.route.DeviceIdBindingMode.provenOnly =
+        com.example.pinvault.server.route.DeviceIdBindingMode.parse(com.example.pinvault.server.service.ServerEnv.get("DEVICE_ID_BINDING"))
     // Blank (`ENROLLMENT_MODE=` in .env.example) is the default, as for every other setting.
     val enrollmentMode = com.example.pinvault.server.service.ServerEnv.get("ENROLLMENT_MODE")
         ?.trim()?.lowercase()?.ifBlank { null } ?: "token"
@@ -1607,7 +1610,8 @@ internal fun startServer(preflight: Boolean = false): PreflightFindings? {
                     deviceUidProven = deviceUid != null && (deviceUid == clientId || deviceUid == boundUid),
                     configApiId = "", remote = remote,
                     certService = certService, clientCertStore = clientCertStore, clientIdentityStore = clientIdentityStore, audit = auditLog,
-                    giveTokenBack = { enrollmentTokenStore.restore(token) }
+                    giveTokenBack = { enrollmentTokenStore.restore(token) },
+                    displaces = deviceUid != null && deviceUid == boundUid
                 )) {
                     is com.example.pinvault.server.route.TokenEnrollment.P12.Refused -> {
                         p12.refusal.report?.let { managementEnrollRefusals.refused(remote, clientId, it, authenticated = true) }

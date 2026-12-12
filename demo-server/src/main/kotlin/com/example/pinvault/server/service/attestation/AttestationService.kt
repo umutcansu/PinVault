@@ -180,6 +180,22 @@ class AttestationService(
      * signature verifies and the key is the registered one, or the device is
      * new): false answers `429 rate_limited` and nothing is registered.
      */
+    /** When an unproven claim last met a device's overrides, per scope and device: one audit entry an hour each. */
+    private val unprovenOverrideNoted = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun noteUnprovenOverride(configApiId: String, deviceId: String, remote: String) {
+        val key = "$configApiId|$deviceId"
+        val nowMs = System.currentTimeMillis()
+        val last = unprovenOverrideNoted[key]
+        if (last != null && nowMs - last < 3_600_000L) return
+        if (unprovenOverrideNoted.size >= 10_000) unprovenOverrideNoted.clear()
+        unprovenOverrideNoted[key] = nowMs
+        audit?.record("attestation_override_unproven",
+            "Device $deviceId attested over mTLS with a certificate that only claims the device id: its forcePass / annotations were not applied. " +
+                "Enroll the device with a token bound to it.",
+            configApiId, deviceId, ip = remote)
+    }
+
     fun attest(
         configApiId: String, body: JsonObject, remote: String, clientCertificate: ByteArray? = null,
         deviceAllowed: (String) -> Boolean = { true },
@@ -377,6 +393,12 @@ class AttestationService(
             (if (configRollback(configApiId, deviceId, device, currentIssuedAt, now)) listOf(AttestationFlag.CONFIG_ROLLBACK) else emptyList()) +
             playRound.flags + appAttestRound.flags + freshFlags +
             (if (freshOverdue) listOf(AttestationFlag.FRESH_ATTESTATION_OVERDUE) else emptyList())).distinct()
+        // An administrator's overrides name a device. Over mTLS they go only to a
+        // certificate that PROVES the device id: one whose enrollment merely claimed
+        // it (an unbound token, a shared code) got the device's forcePass and its
+        // annotations in the token (review 2026-12-12, F2). forceFail applies to anyone.
+        val overridesApply = clientCertificate == null || certificateProvesDevice
+        if (!overridesApply && (device.forcePass || device.annotations.isNotEmpty())) noteUnprovenOverride(configApiId, deviceId, remote)
         val reasons: List<String>
         val policyWarnings: List<String>
         val passed: Boolean
@@ -386,7 +408,7 @@ class AttestationService(
                 reasons = listOf("force_fail")
                 policyWarnings = raised.filter { policy.actionFor(it) != FlagAction.IGNORE }.map { it.wire }
             }
-            device.forcePass -> {
+            device.forcePass && overridesApply -> {
                 passed = true
                 reasons = emptyList()
                 policyWarnings = raised.filter { policy.actionFor(it) != FlagAction.IGNORE }.map { it.wire }
@@ -420,7 +442,7 @@ class AttestationService(
             val nowSeconds = now.epochSecond
             // cnf: the key that signed this report and, over mTLS, the certificate it came with (§5).
             token = PinVaultToken.issue(signingKey, deviceId, configApiId, arc, policy.version,
-                policy.tokenTtlSeconds, device.annotations, nowSeconds,
+                policy.tokenTtlSeconds, if (overridesApply) device.annotations else emptyList(), nowSeconds,
                 keyThumbprint = PinVaultToken.jwkThumbprint(publicKey as ECPublicKey),
                 certThumbprint = clientCertificate?.let { PinVaultToken.certThumbprint(it) })
             tokenExpiresAt = (nowSeconds + policy.tokenTtlSeconds) * 1000
