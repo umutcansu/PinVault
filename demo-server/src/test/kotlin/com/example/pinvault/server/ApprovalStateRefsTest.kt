@@ -74,6 +74,52 @@ class ApprovalStateRefsTest {
         }
     }
 
+    /**
+     * Review 2026-12-12, F3: a policy card described against a harmless v1
+     * opened the v2 that was uploaded under a strict policy in between.
+     */
+    @Test
+    fun `a vault policy change is stale when the file was replaced in between`() {
+        GovernanceHarness(dir).use { h ->
+            val path = "/api/v1/config-apis/${h.scope}/vault/corp.json"
+            val first = h.call("PUT", "$path?policy=token&encryption=plain", ALICE, "stub-v1".toByteArray(), contentType = "application/octet-stream")
+            assertEquals("applied", h.approve(first.changeRequestId).json["status"]!!.jsonPrimitive.content)
+
+            val open = h.call("PUT", "$path/policy", ALICE, """{"access_policy":"public","encryption":"plain"}""")
+            assertEquals(202, open.status, open.body)
+            assertNotNull(h.detail(open.changeRequestId)[ApprovalService.STATE_REFS])
+            assertTrue(h.changeRequest(open.changeRequestId).summary.contains("v1"), h.changeRequest(open.changeRequestId).summary)
+
+            val secret = h.call("PUT", "$path?policy=token_mtls&encryption=at_rest", ALICE, "secret-v2".toByteArray(), contentType = "application/octet-stream")
+            assertEquals("applied", h.approve(secret.changeRequestId).json["status"]!!.jsonPrimitive.content)
+
+            val late = h.approve(open.changeRequestId)
+            assertEquals(409, late.status, late.body)
+            assertEquals("stale", status(h, open.changeRequestId))
+            assertEquals("token_mtls", h.vaultFiles.meta(h.scope, "corp.json")!!.accessPolicy, "v2 kept the policy it was uploaded under")
+        }
+    }
+
+    @Test
+    fun `a vault delete is stale when a newer version was uploaded in between`() {
+        GovernanceHarness(dir).use { h ->
+            val path = "/api/v1/config-apis/${h.scope}/vault/notes.txt"
+            val first = h.call("PUT", path, ALICE, "v1".toByteArray(), contentType = "application/octet-stream")
+            assertEquals("applied", h.approve(first.changeRequestId).json["status"]!!.jsonPrimitive.content)
+
+            val delete = h.call("DELETE", path, ALICE)
+            assertEquals(202, delete.status, delete.body)
+            assertNotNull(h.detail(delete.changeRequestId)[ApprovalService.STATE_REFS])
+
+            val second = h.call("PUT", path, ALICE, "v2".toByteArray(), contentType = "application/octet-stream")
+            assertEquals("applied", h.approve(second.changeRequestId).json["status"]!!.jsonPrimitive.content)
+
+            val late = h.approve(delete.changeRequestId)
+            assertEquals(409, late.status, late.body)
+            assertEquals("v2", h.vaultFiles.get(h.scope, "notes.txt")!!.content.toString(Charsets.UTF_8), "the newer version was not deleted")
+        }
+    }
+
     @Test
     fun `an unchanged vault file lets the upload through`() {
         GovernanceHarness(dir).use { h ->

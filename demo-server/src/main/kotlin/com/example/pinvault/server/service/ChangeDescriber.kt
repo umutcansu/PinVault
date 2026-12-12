@@ -911,7 +911,9 @@ class ChangeDescriber(
                 require(current != null || vaultFiles?.alias(scope, key) == null) { "'$key' is an alias in $scope, not a file: remove it as an alias" }
                 val aliases = vaultFiles?.aliases(scope)?.filter { it.targetKey == key }?.map { it.alias }.orEmpty()
                 Description(scope, "$scope: delete vault file $key" + (current?.let { " (v${it.version}, ${it.accessPolicy})" } ?: " (no such file now)") +
-                    (if (aliases.isNotEmpty()) "; alias(es) ${aliases.joinToString()} are removed with it and their tokens are revoked" else ""), detail)
+                    (if (aliases.isNotEmpty()) "; alias(es) ${aliases.joinToString()} are removed with it and their tokens are revoked" else ""), detail,
+                    // The version the card names: deleting a newer one uploaded in between loses data nobody approved losing.
+                    stateRefs = mapOf(ref("vault", scope, key)))
             }
             "vault_policy" -> {
                 val key = segments.first()
@@ -931,7 +933,8 @@ class ChangeDescriber(
                 val info = com.example.pinvault.server.route.VaultFileInfo.read(json ?: JsonObject(emptyMap()))
                 Description(
                     scope,
-                    "$scope: vault file $key — access ${current?.accessPolicy ?: "?"} → $policy, encryption ${current?.encryption ?: "?"} → $encryption" +
+                    "$scope: vault file $key" + (current?.let { " (v${it.version})" } ?: "") +
+                        " — access ${current?.accessPolicy ?: "?"} → $policy, encryption ${current?.encryption ?: "?"} → $encryption" +
                         (if (policy == "public") " (anyone who reaches the Config API can download it)" else "") + expiryNote + info.endState(),
                     JsonObject(detail + mapOf("vaultFile" to buildJsonObject {
                         put("key", key); put("accessPolicy", policy); put("encryption", encryption)
@@ -939,8 +942,11 @@ class ChangeDescriber(
                         info.label?.let { put("label", it) }
                         info.description?.let { put("description", it) }
                         info.panelEditable?.let { put("panelEditable", it) }
-                        current?.let { put("previousAccessPolicy", it.accessPolicy); put("previousEncryption", it.encryption); it.expiresAt?.let { e -> put("previousExpiresAt", e) } }
-                    }))
+                        current?.let { put("version", it.version); put("previousAccessPolicy", it.accessPolicy); put("previousEncryption", it.encryption); it.expiresAt?.let { e -> put("previousExpiresAt", e) } }
+                    })),
+                    // The file the card was described against (review 2026-12-12, F3): a policy
+                    // that opens a harmless v1 must not open a secret v2 uploaded in between.
+                    stateRefs = mapOf(ref("vault", scope, key))
                 )
             }
             "vault_token_issue" -> {
@@ -1007,8 +1013,8 @@ class ChangeDescriber(
             "enrollment_open" to setOf(Staleness.END_STATE),
             "enrollment_token" to setOf(Staleness.REQUESTER_RUN),
             "vault_upload" to setOf(Staleness.STATE_REFS),
-            "vault_delete" to setOf(Staleness.END_STATE),
-            "vault_policy" to setOf(Staleness.END_STATE),
+            "vault_delete" to setOf(Staleness.STATE_REFS),
+            "vault_policy" to setOf(Staleness.STATE_REFS),
             "vault_restore" to setOf(Staleness.STATE_REFS),
             "vault_token_issue" to setOf(Staleness.REQUESTER_RUN),
             "vault_token_revoke" to setOf(Staleness.END_STATE),
