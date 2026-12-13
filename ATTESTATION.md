@@ -448,7 +448,12 @@ with `PUT /api/v1/config-apis/{id}/attestation/policy`:
 Evaluation:
 
 1. `forceFail` on the device → `reject`, reason `force_fail`.
-2. `forcePass` on the device → `pass`, all flags demoted to warnings.
+2. `forcePass` on the device → `pass`, all flags demoted to warnings. Over
+   mTLS (from 2.19.0) only for a client certificate that PROVES the device id
+   (a token bound to the device, or a verified attestation); a certificate that
+   only claimed the id at enrollment does not get the device's `forcePass` or
+   annotations (audited `attestation_override_unproven`). `forceFail` applies
+   to every report.
 3. Otherwise every raised flag whose policy says `reject` is a rejection
    reason; `warn` flags are returned as `warnings`; `ignore` flags are dropped.
 4. Server-side signals are merged before step 3: `app_integrity` from the

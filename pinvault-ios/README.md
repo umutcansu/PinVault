@@ -114,6 +114,10 @@ configuration.timeoutIntervalForRequest = 15
 let session = PinVault.shared.applyTo(configuration)   // pinning + token + recovery over your settings
 ```
 
+The pinned session drops any `URLProtocol` in `protocolClasses` (from 2.19.0):
+a custom protocol answers the request itself, with no TLS handshake and no pin
+check. Your configuration object is left as it is.
+
 Do not keep your own `URLSession` around the configuration: URLSession reuses
 pooled connections without checking their certificates again, so PinVault
 rebuilds its sessions whenever pins, identities or routing change. Use the
