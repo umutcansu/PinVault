@@ -1209,7 +1209,8 @@ it off).
 language:
 
 1. `GET /health` → `{"status":"ok"}`
-2. `GET /api/v1/certificate-config` → a signed envelope `{payload, signature}` (ECDSA P-256)
+2. `GET /api/v1/certificate-config` → a signed envelope `{payload, signature}` (ECDSA P-256, P-384 or
+   P-521; the payload plain JSON — no member twice, plain number and boolean types)
 
 mTLS, vault files and attestation add their own endpoints:
 [SERVER_IMPLEMENTATION_GUIDE.md](SERVER_IMPLEMENTATION_GUIDE.md).

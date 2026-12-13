@@ -165,6 +165,19 @@ Wrap the config in a signed envelope:
 - `payload` — the config JSON as a **string** (not object)
 - `signature` — ECDSA-SHA256 signature of the payload string, Base64-encoded
 
+**The payload is plain JSON (from 2.19.0).** Clients check it right after the
+signature verifies and before reading any field, and refuse the config
+otherwise (CRYPTO_INVENTORY, "The payload's shape"): well-formed UTF-8 of at
+most 1 MiB; a JSON object at the top level and nothing after it; **no member
+name twice in one object** (Apple's decoders keep the first, Gson the last —
+one signed text would be two configs); nesting at most 8 deep; member names
+printable ASCII of at most 128 characters; and plain types for the fields the
+libraries read — `version`, `issuedAt`, `expiresAt` whole numbers (not
+`"123"`, not `1.0`), `forceUpdate` / `mtls` `true` or `false`, `hostname` /
+`configApiId` strings, `sha256` / `trustRoots` arrays of strings. Any JSON
+library serialising an object writes such a payload; only hand-built strings
+need care. The same rule holds for a signing-key set's payload.
+
 The payload JSON itself **MUST** include freshness fields (alongside the usual `version`, `pins`, `forceUpdate`):
 
 | Field | Type | Required | Purpose |
@@ -190,7 +203,7 @@ So bump per-host versions in small steps and never reuse a lower one.
 
 **Signing spec:**
 - Algorithm: `SHA256withECDSA`
-- Key: ECDSA P-256 (secp256r1)
+- Key: ECDSA P-256 (secp256r1); libraries from 2.18.0 also verify P-384 and P-521 keys (CRYPTO_INVENTORY)
 - Input: UTF-8 bytes of `payload` string (which includes `issuedAt` / `expiresAt`)
 - Encoding: the ASN.1 DER signature (what Java, OpenSSL, Python `cryptography` and Go's `ecdsa.SignASN1` produce), standard Base64. Not raw `r‖s` (IEEE P1363), which is what .NET's `ECDsa.SignData`, WebCrypto and CryptoKit's `rawRepresentation` give by default: convert those to DER first, or every device refuses the config.
 
