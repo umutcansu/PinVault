@@ -58,10 +58,11 @@ test('Sunucu+Terminal: anahtar seti yükleme kuralları — tırnaklı / ondalı
     await test.step('Terminal: "requiredSignatures": 2.0 ve tırnaklı "version" reddedilir (Android ve iOS farklı okurdu); hiçbir şey saklanmaz', async () => {
       const decimal = await upload(testInfo, 'requiredSignatures 2.0', body({ version: N }).replace('"configApiIds"', '"requiredSignatures":2.0,"configApiIds"'), recovery);
       expect(decimal.status).toBe(422);
-      expect(decimal.text).toContain('requiredSignatures must be a whole number');
+      // 2026-12-13: the shared signed-JSON rule words it 'requiredSignatures: must be a whole number or null'.
+      expect(decimal.text).toMatch(/requiredSignatures:? must be a whole number/);
       const quoted = await upload(testInfo, 'version tırnaklı', body({ version: String(N) }), recovery);
       expect(quoted.status).toBe(422);
-      expect(quoted.text).toContain('version must be a whole number');
+      expect(quoted.text).toMatch(/version:? must be a whole number/);
       expect((await lab.signingStatus()).keySet.version).toBe(N - 1);
     });
 
