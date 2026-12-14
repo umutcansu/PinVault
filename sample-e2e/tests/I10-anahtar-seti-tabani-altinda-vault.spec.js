@@ -4,8 +4,12 @@
 // Setin kendi kaydı (uygulama kabındaki dosya) silinir ya da eski bir yedekten geri gelirse
 // set tabanın altında kalır ve hiçbir imza doğrulanmaz. iOS bu durumda saklı vault
 // dosyasını açılmaya çalışıldığında "kurcalanmış" sayıp SİLİYORDU; Android "şu an
-// denetlenemiyor" deyip saklıyordu. Artık iOS da saklıyor: set geri gelince dosya,
-// sunucudan yeniden indirilmeden okunuyor.
+// denetlenemiyor" deyip saklıyordu. Artık iOS da saklıyor (VaultFileGuardTests).
+//
+// Örnek uygulama, kütüphane başlamadan dosya açamıyor (set tabanın altındayken başlangıç
+// reddediliyor), o yüzden silme yolunu buradan tetikleyemiyoruz: bu senaryo, böyle bir
+// kesintiden sonra dosyanın yerinde kaldığını ve set geri gelince sunucudan yeniden
+// indirilmeden okunduğunu gösteriyor.
 //
 // Geçici test sunucusunda, iOS simülatöründe koşar. Sonunda ortam .env'e döner ve ana
 // host için derlenen uygulama geri kurulur.
@@ -73,15 +77,10 @@ test('Mobil+Sunucu: iOS — anahtar seti tabanın altındayken saklı vault dosy
       await attachText(testInfo, 'Anahtar seti kaydı silindi; Config API kesik', `$ rm "${path}"\n(dosya vardı: ${existed ? 'evet' : 'hayır'})\n${env.LAN_IP}:${fresh.PORTS.https} REJECT`);
     });
 
-    await test.step('Mobil: açılış anahtar seti yüzünden başarısız; vault dosyası istenir — açılmıyor ama SİLİNMİYOR', async () => {
+    await test.step('Mobil: açılış anahtar seti yüzünden başarısız (vault düğmeleri kapalı: başlamamış kütüphane dosya açmaz)', async () => {
       app.relaunch();
       expect(await app.waitInitFailed()).toContain('signing-key set');
-      await app.openVault();
-      const info = await app.vaultInfo(KEY);
-      await app.snap('set tabanın altında: dosya denetlenemiyor');
-      await attachText(testInfo, 'Telefondaki "Bilgi" (set tabanın altında)', info);
-      expect(info).not.toContain(content);
-      await app.backToMain();
+      await app.snap('set tabanın altında: başlatılamadı');
     });
 
     await test.step('Terminal+Mobil: Config API açılır; set geri gelir; dosya yeniden indirilmeden okunuyor', async () => {
