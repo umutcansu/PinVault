@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.18.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.19.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,20 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.18.0** — post-quantum readiness and a faster server.
+> **Latest release: 2.19.0** — fixes from an outside security review. Every
+> signed JSON (config, view, signing-key set) is read by one rule on the server,
+> Android and iOS: a payload naming a member twice, a quoted number or a
+> `configApiId` that is not a string is refused (iOS read the first of two equal
+> members, Android the last). A token bound to the device takes a device id back
+> from an identity that only claimed it, an administrator's `forcePass` reaches
+> only a proven device over mTLS, and `DEVICE_ID_BINDING=proven` asks for proof
+> everywhere. Vault policy and delete approval cards go stale when the file
+> changed; a signing-key set may not jump more than a million versions; a stored
+> vault copy keeps one signature per key; iOS `applyTo` drops the app's
+> URLProtocols; only the library's own token reaches a token host, and React
+> Native's fetch refuses a caller's `Host`. See MIGRATION.md.
+>
+> **2.18.0** — post-quantum readiness and a faster server.
 > One rule reads signing keys on the server and in both libraries (EC P-256,
 > P-384 or P-521, the curve named, the point uncompressed); the libraries verify
 > a P-384 / P-521 key's own digest and skip a key kind they do not know in a
@@ -226,7 +239,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.18.0")
+    implementation("io.github.umutcansu:pinvault:2.19.0")
 }
 ```
 
@@ -239,7 +252,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.18.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.19.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

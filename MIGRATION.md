@@ -4,7 +4,7 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from 2.18.0 to the next release
+## Upgrading from 2.18.0 to 2.19.0
 
 Changes from the 2026-12-12 security review that can change what you see:
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.0 — 2026-12-14
+
+Needs the 2.19.0 core. Bridge change: in React Native, a request through the
+global fetch / XHR that sets a `Host`, `PinVault-Token` or `PinVault-Proof`
+header is refused, as `PinVault.fetch` already did. From the core: every
+signed JSON is read by one rule (a payload naming a member twice, a quoted
+number or a `configApiId` that is not a string is refused); a signing-key set
+may not jump more than 1,000,000 versions; a stored vault copy keeps one
+signature per key; only the library's own token reaches a token host. See the
+core's MIGRATION.md.
+
 ## 2.18.0 — 2026-12-11
 
 Needs the 2.18.0 core. No bridge API change. From the core: one rule reads

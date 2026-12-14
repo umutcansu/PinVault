@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.19.0 — 2026-12-14 — one rule for signed JSON on every platform; a device id is proven, not claimed; stale vault approval cards; key-set version jumps; vault signatures one per key; iOS applyTo drops URLProtocols; only the library's token on token hosts
 
 Review 2026-12-12 (an outside assessment; findings checked in code, fixed as
 follows):
