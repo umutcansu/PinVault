@@ -19,40 +19,50 @@ import timber.log.Timber
  * whether the server was looking at this device's identity when it gave it
  * (see `ConfigApiClient`: vault files are wiped only then).
  *
+ * It also spots `403 {"error":"device_identity_mismatch"}`: the server knows
+ * the certificate, but not as the certificate of the device id the request
+ * named (another enrollment proved that id, `DEVICE_ID_BINDING=proven` with
+ * an unbound enrollment, or a device id that changed under the certificate).
+ * Only the connection's presented certificate is passed on; the client
+ * decides what it means ([ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND]).
+ *
  * The response goes on untouched: the body is peeked, not consumed.
  */
 internal class ReenrollRequiredInterceptor(
+    // First, so a trailing lambda is still the re-enroll listener.
+    private val onDeviceIdNotBound: ((presented: java.security.cert.X509Certificate?) -> Unit)? = null,
     private val onReenrollRequired: (reason: String, presented: java.security.cert.X509Certificate?) -> Unit
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val response = chain.proceed(chain.request())
-        if (response.code == 403) {
-            reenrollReason(response)?.let { reason ->
-                try {
-                    val presented = response.handshake?.localCertificates?.firstOrNull() as? java.security.cert.X509Certificate
-                    onReenrollRequired(reason, presented)
-                } catch (e: Exception) {
-                    Timber.w(e, "reenroll_required listener threw — ignoring")
-                }
+        if (response.code != 403) return response
+        val json = body(response) ?: return response
+        val presented = { response.handshake?.localCertificates?.firstOrNull() as? java.security.cert.X509Certificate }
+        when (json.optString("error")) {
+            REENROLL_REQUIRED -> try {
+                onReenrollRequired(json.optString("message").ifBlank { REENROLL_REQUIRED }, presented())
+            } catch (e: Exception) {
+                Timber.w(e, "reenroll_required listener threw — ignoring")
+            }
+            DEVICE_IDENTITY_MISMATCH -> try {
+                onDeviceIdNotBound?.invoke(presented())
+            } catch (e: Exception) {
+                Timber.w(e, "device_identity_mismatch listener threw — ignoring")
             }
         }
         return response
     }
 
-    /** The server's message when [response] says `reenroll_required`; null for any other 403. */
-    private fun reenrollReason(response: Response): String? = try {
-        val json = org.json.JSONObject(response.peekBody(MAX_PEEK_BYTES).string())
-        if (json.optString("error") == REENROLL_REQUIRED) {
-            json.optString("message").ifBlank { REENROLL_REQUIRED }
-        } else {
-            null
-        }
+    /** The first 8 KiB of the body as a JSON object; null when it is not one. */
+    private fun body(response: Response): org.json.JSONObject? = try {
+        org.json.JSONObject(response.peekBody(MAX_PEEK_BYTES).string())
     } catch (_: Exception) {
         null
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_PEEK_BYTES = 8L * 1024
+        const val DEVICE_IDENTITY_MISMATCH = "device_identity_mismatch"
     }
 }

@@ -35,6 +35,12 @@ class ReenrollRequiredDetectionTest {
     /** What each refused connection had presented as its client certificate; null = none. */
     private val presentedCertificates = mutableListOf<java.security.cert.X509Certificate?>()
 
+    /** What each connection refused as `device_identity_mismatch` had presented. */
+    private val notBound = mutableListOf<java.security.cert.X509Certificate?>()
+
+    private val mismatch = MockResponse().setResponseCode(403)
+        .setBody("""{"error":"device_identity_mismatch","message":"The client certificate does not belong to device dev-1."}""")
+
     private val revoked = MockResponse().setResponseCode(403)
         .setBody("""{"error":"reenroll_required","message":"This identity was revoked."}""")
 
@@ -62,7 +68,8 @@ class ReenrollRequiredDetectionTest {
             onReenrollRequired = { reason, presented ->
                 reasons += reason
                 presentedCertificates += presented
-            }
+            },
+            onDeviceIdNotBound = { presented -> notBound += presented }
         )
     }
 
@@ -122,8 +129,41 @@ class ReenrollRequiredDetectionTest {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"device_identity_mismatch"}"""))
         server.enqueue(MockResponse().setResponseCode(403).setBody("<html>forbidden</html>"))
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"reenroll_required"}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"device_identity_mismatch"}"""))
         val api = createApi()
-        repeat(3) { expectFailure { api.fetchConfig(currentVersion = 0) } }
+        repeat(4) { expectFailure { api.fetchConfig(currentVersion = 0) } }
+        assertTrue(reasons.isEmpty())
+        // The mismatch went to its own hook, and only the 403 one.
+        assertEquals(1, notBound.size)
+    }
+
+    @Test
+    fun `a device id mismatch on a vault download goes to its own hook, not the re-enroll one`() = runTest {
+        server.enqueue(mismatch)
+        expectFailure { createApi().downloadVaultFileWithMeta("api/v1/vault/ml-model", deviceId = "dev-1") }
+        assertTrue(reasons.isEmpty())
+        // No client certificate on this connection: the client is told so and ignores it.
+        assertEquals(listOf<java.security.cert.X509Certificate?>(null), notBound)
+    }
+
+    @Test
+    fun `the app hears the code of a mismatch, never the server's message`() {
+        val event = io.github.umutcansu.pinvault.PinVault.deviceIdNotBoundEvent("api")
+        assertEquals(ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND, event.status)
+        assertEquals("device_identity_mismatch", event.failureReason)
+        assertEquals("api", event.configApiId)
+        assertEquals(0L, event.notAfterEpochMs)
+        assertEquals(null, event.via)
+    }
+
+    @Test
+    fun `a device id mismatch on device key registration is reported`() = runTest {
+        server.enqueue(mismatch)
+        try {
+            createApi().registerDevicePublicKey("dev-1", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----")
+        } catch (_: Exception) {
+        }
+        assertEquals(1, notBound.size)
         assertTrue(reasons.isEmpty())
     }
 }

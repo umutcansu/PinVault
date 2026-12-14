@@ -13,6 +13,13 @@ import Foundation
 /// follow from it depends on whether the server was looking at this device's
 /// identity when it gave it (vault files are wiped only then — L3).
 ///
+/// It also spots `403 {"error":"device_identity_mismatch"}`: the server knows
+/// the certificate, but not as the certificate of the device id the request
+/// named (another enrollment proved that id, `DEVICE_ID_BINDING=proven`
+/// with an unbound enrollment, or a device id that changed under the
+/// certificate). Only the connection that presented the certificate is
+/// passed on; the client decides what it means (``ClientCertRenewalStatus/deviceIdNotBound``).
+///
 /// The response goes on untouched.
 ///
 /// iOS limit: on a connection where the server asked for a client
@@ -25,12 +32,18 @@ import Foundation
 struct ReenrollRequiredInterceptor: PinnedInterceptor {
 
     static let reenrollRequired = "reenroll_required"
+    static let deviceIdentityMismatch = "device_identity_mismatch"
     static let maxPeekBytes = 8 * 1024
 
     let onReenrollRequired: @Sendable (_ reason: String, _ presented: X509Certificate?) -> Void
+    let onDeviceIdNotBound: (@Sendable (_ presented: X509Certificate?) -> Void)?
 
-    init(onReenrollRequired: @escaping @Sendable (_ reason: String, _ presented: X509Certificate?) -> Void) {
+    init(
+        onReenrollRequired: @escaping @Sendable (_ reason: String, _ presented: X509Certificate?) -> Void,
+        onDeviceIdNotBound: (@Sendable (_ presented: X509Certificate?) -> Void)? = nil
+    ) {
         self.onReenrollRequired = onReenrollRequired
+        self.onDeviceIdNotBound = onDeviceIdNotBound
     }
 
     func intercept(
@@ -38,8 +51,11 @@ struct ReenrollRequiredInterceptor: PinnedInterceptor {
         proceed: @Sendable (PinnedExchange) async throws -> PinnedResponse
     ) async throws -> PinnedResponse {
         let response = try await proceed(exchange)
-        if response.statusCode == 403, let reason = Self.reenrollReason(response.data) {
+        guard response.statusCode == 403 else { return response }
+        if let reason = Self.reenrollReason(response.data) {
             onReenrollRequired(reason, response.presentedClientCertificate)
+        } else if let onDeviceIdNotBound, Self.errorCode(response.data) == Self.deviceIdentityMismatch {
+            onDeviceIdNotBound(response.presentedClientCertificate)
         }
         return response
     }
@@ -47,10 +63,18 @@ struct ReenrollRequiredInterceptor: PinnedInterceptor {
     /// The server's message when `body` says `reenroll_required`; nil for any
     /// other 403 (the first 8 KiB are read, as OkHttp's `peekBody` would).
     static func reenrollReason(_ body: Data) -> String? {
-        guard let json = try? JSONSerialization.jsonObject(with: body.prefix(maxPeekBytes)) as? [String: Any],
-              optString(json["error"]) == reenrollRequired else { return nil }
+        guard let json = jsonObject(body), optString(json["error"]) == reenrollRequired else { return nil }
         let message = optString(json["message"])
         return message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? reenrollRequired : message
+    }
+
+    /// The body's `error`, "" when there is none (the first 8 KiB are read).
+    static func errorCode(_ body: Data) -> String {
+        jsonObject(body).map { optString($0["error"]) } ?? ""
+    }
+
+    private static func jsonObject(_ body: Data) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: body.prefix(maxPeekBytes)) as? [String: Any]
     }
 
     /// `JSONObject.optString`: "" when absent or null, the value's text otherwise.

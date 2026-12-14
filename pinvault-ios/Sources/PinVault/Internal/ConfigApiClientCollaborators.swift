@@ -51,7 +51,8 @@ extension ConfigApiClient.Collaborators {
             onIdentityRevoked: { [weak vault] configApiId in vault?.wipeOnRevocation(configApiId) },
             onReenrollRequired: { [weak vault] configApiId, reason in
                 vault?.dispatchRenewalEvent(configApiId, .reenrollRequired(reason: reason))
-            }
+            },
+            onDeviceIdNotBound: { [weak vault] configApiId in vault?.dispatchDeviceIdNotBound(configApiId) }
         )
     }
 }

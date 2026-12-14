@@ -74,7 +74,14 @@ internal class ConfigApiClient(
     /** `PinVaultConfig.managedTrustRoots`: hosts without a pin entry may validate to a root the signed config lists. */
     managedTrustRoots: Boolean = false,
     /** `PinVaultConfig.maxRetryCount`: config fetch attempts at init (the updater keeps it within 1–10). */
-    maxRetryCount: Int = io.github.umutcansu.pinvault.model.PinVaultConfig.DEFAULT_MAX_RETRY
+    maxRetryCount: Int = io.github.umutcansu.pinvault.model.PinVaultConfig.DEFAULT_MAX_RETRY,
+    /**
+     * Told the first time (per identity) the server answers
+     * `device_identity_mismatch` on a connection that presented the identity
+     * loaded now: the device id this device sends is not the one the server
+     * has for that certificate. Nothing is wiped.
+     */
+    private val deviceIdNotBoundListener: () -> Unit = { }
 ) {
     /**
      * The block's store for the server it points at now: each server (scope,
@@ -170,6 +177,13 @@ internal class ConfigApiClient(
     private val reenrollNotice = ReenrollNotice()
     private val revocation = IdentityRevocation { sslManager.defaultClientCertificate() }
 
+    /**
+     * `device_identity_mismatch` on a connection that presented the identity
+     * loaded now, once per identity. Its own latch: sharing [revocation]'s
+     * would swallow a later revocation (and its wipe) of the same certificate.
+     */
+    private val deviceIdRefusal = IdentityRevocation { sslManager.defaultClientCertificate() }
+
     /** PKCS12 credentials of this block, kept as Keystore keys. */
     val importedIdentities: ImportedIdentities = ImportedIdentities(certStore, importedKeys)
 
@@ -195,6 +209,8 @@ internal class ConfigApiClient(
                 if (revocation.refusedOnConnection(presented)) onIdentityRevoked()
                 if (claimReenrollNotice()) reenrollListener(reason)
             },
+            // Only an answer about the certificate loaded now says anything about it.
+            onDeviceIdNotBound = { presented -> if (deviceIdRefusal.refusedOnConnection(presented)) deviceIdNotBoundListener() },
             serverScope = block.serverScope,
             allowUnpinned = block.allowUnpinnedConfigApi,
             allowServerGeneratedKey = block.allowServerGeneratedKey

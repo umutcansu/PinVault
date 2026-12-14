@@ -1251,6 +1251,23 @@ public final class PinVault: @unchecked Sendable {
         ))
     }
 
+    /// The server answered `device_identity_mismatch` on a connection that
+    /// presented the identity loaded now (once per identity): the app hears
+    /// it as ``ClientCertRenewalStatus/deviceIdNotBound``. Nothing is wiped:
+    /// the certificate is not revoked. The server's message is left out of
+    /// the event: it can carry the device id.
+    func dispatchDeviceIdNotBound(_ configApiId: String) {
+        dispatchEvent(Self.deviceIdNotBoundEvent(configApiId))
+    }
+
+    static func deviceIdNotBoundEvent(_ configApiId: String) -> PinVaultConnectionEvent {
+        .clientCertRenewal(
+            status: .deviceIdNotBound, notAfterEpochMs: 0, via: nil, configApiId: configApiId,
+            deviceManufacturer: DeviceInfo.manufacturer, deviceModel: DeviceInfo.model,
+            failureReason: ReenrollRequiredInterceptor.deviceIdentityMismatch
+        )
+    }
+
     /// `wipeVaultFilesOnRevocation()`: deletes the files of a Config API whose
     /// server refused this device's identity on a connection that presented it.
     func wipeOnRevocation(_ configApiId: String) {

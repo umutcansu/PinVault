@@ -40,6 +40,10 @@ final class ConfigApiClient: @unchecked Sendable {
     ///   (`wipeVaultFilesOnRevocation()`).
     /// - ``onReenrollRequired`` (L3): told the server's reason the first time a
     ///   request of the block is refused as `reenroll_required` (per identity).
+    /// - ``onDeviceIdNotBound``: told the first time (per identity) the server
+    ///   answers `device_identity_mismatch` on a connection that presented the
+    ///   identity loaded now: the device id this device sends is not the one
+    ///   the server has for that certificate. Nothing is wiped.
     struct Collaborators: Sendable {
         var enrolledIdentity: (@Sendable (_ block: ConfigApiBlock, _ sslManager: DynamicSSLManager) -> EnrolledIdentity)?
         var hostCertStore: (any HostClientCertStore)?
@@ -47,6 +51,7 @@ final class ConfigApiClient: @unchecked Sendable {
         var attestation: (@Sendable (ConfigApiClient) -> (any BlockAttestation)?)?
         var onIdentityRevoked: (@Sendable (_ configApiId: String) -> Void)?
         var onReenrollRequired: (@Sendable (_ configApiId: String, _ reason: String) -> Void)?
+        var onDeviceIdNotBound: (@Sendable (_ configApiId: String) -> Void)?
 
         init(
             enrolledIdentity: (@Sendable (_ block: ConfigApiBlock, _ sslManager: DynamicSSLManager) -> EnrolledIdentity)? = nil,
@@ -54,7 +59,8 @@ final class ConfigApiClient: @unchecked Sendable {
             renewer: (@Sendable (ConfigApiClient) -> any ClientCertRenewing)? = nil,
             attestation: (@Sendable (ConfigApiClient) -> (any BlockAttestation)?)? = nil,
             onIdentityRevoked: (@Sendable (_ configApiId: String) -> Void)? = nil,
-            onReenrollRequired: (@Sendable (_ configApiId: String, _ reason: String) -> Void)? = nil
+            onReenrollRequired: (@Sendable (_ configApiId: String, _ reason: String) -> Void)? = nil,
+            onDeviceIdNotBound: (@Sendable (_ configApiId: String) -> Void)? = nil
         ) {
             self.enrolledIdentity = enrolledIdentity
             self.hostCertStore = hostCertStore
@@ -62,6 +68,7 @@ final class ConfigApiClient: @unchecked Sendable {
             self.attestation = attestation
             self.onIdentityRevoked = onIdentityRevoked
             self.onReenrollRequired = onReenrollRequired
+            self.onDeviceIdNotBound = onDeviceIdNotBound
         }
 
         static let none = Collaborators()
@@ -121,6 +128,9 @@ final class ConfigApiClient: @unchecked Sendable {
     private let attestationBox = Locked<(any BlockAttestation)?>(nil)
 
     private let reenrollNotice = ReenrollNotice()
+    /// Its own latch: sharing the re-enroll one would swallow a later
+    /// revocation notice of the same certificate.
+    private let deviceIdNotice = ReenrollNotice()
     private let revocation: IdentityRevocation
 
     /// - Parameters:
@@ -199,6 +209,7 @@ final class ConfigApiClient: @unchecked Sendable {
 
         // Filled in below once self is complete; the API's reenroll hook reads them.
         let hook = Locked<(@Sendable (String, X509Certificate?) -> Void)?>(nil)
+        let deviceIdHook = Locked<(@Sendable (X509Certificate?) -> Void)?>(nil)
         if let customApi {
             api = customApi
         } else {
@@ -215,6 +226,7 @@ final class ConfigApiClient: @unchecked Sendable {
                 clientKeyPassword: block.clientKeyPassword,
                 enrollmentUrl: block.enrollmentUrl,
                 onReenrollRequired: { reason, presented in hook.get()?(reason, presented) },
+                onDeviceIdNotBound: { presented in deviceIdHook.get()?(presented) },
                 serverScope: block.serverScope,
                 allowUnpinned: block.allowUnpinnedConfigApi,
                 allowServerGeneratedKey: block.allowServerGeneratedKey
@@ -255,6 +267,12 @@ final class ConfigApiClient: @unchecked Sendable {
             // The files go before the app hears of it.
             if self.revocation.refusedOnConnection(presented) { self.collaborators.onIdentityRevoked?(blockId) }
             if self.claimReenrollNotice() { self.collaborators.onReenrollRequired?(blockId, reason) }
+        }
+        deviceIdHook.set { [weak self] presented in
+            guard let self else { return }
+            // Only an answer about the certificate loaded now says anything
+            // about it; any other connection's changes nothing.
+            if self.deviceIdNotBound(presented: presented) { self.collaborators.onDeviceIdNotBound?(blockId) }
         }
 
         renewer = collaborators.renewer?(self)
@@ -301,6 +319,13 @@ final class ConfigApiClient: @unchecked Sendable {
         case .alreadyCurrent: return wasExpired && clientProvider.currentConfig != before
         case .failed: return false
         }
+    }
+
+    /// True the first time a connection that presented the identity loaded
+    /// now was refused as `device_identity_mismatch`.
+    func deviceIdNotBound(presented: X509Certificate?) -> Bool {
+        guard revocation.presentedCurrent(presented), let leaf = sslManager.defaultClientCertificate() else { return false }
+        return deviceIdNotice.claim(ReenrollNotice.identityName(leaf))
     }
 
     /// True the first time the app is to be told that the identity loaded now

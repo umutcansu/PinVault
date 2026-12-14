@@ -48,11 +48,16 @@ public class ConnectionEventLog implements PinVaultConnectionListener {
             line = String.format(Locale.US, "%s [config] %s v%d%s",
                     time, u.getStatus().name(), u.getNewVersion(), reason);
         } else if (event instanceof PinVaultConnectionEvent.ClientCertRenewal) {
-            // Yalnızca iptal: kullanıcının bilmesi gereken tek sertifika olayı.
+            // Yalnızca kullanıcının bilmesi gereken iki sertifika olayı: iptal ve
+            // sunucunun bu cihazı sertifikayla eşleştirmemesi.
             PinVaultConnectionEvent.ClientCertRenewal r = (PinVaultConnectionEvent.ClientCertRenewal) event;
             if (r.getStatus() == ClientCertRenewalStatus.REENROLL_REQUIRED) {
                 line = String.format(Locale.US,
                         "%s [kimlik] %s bu cihazın kaydını iptal etti: vault dosyaları ve token'lar silindi, yeniden kayıt gerekli",
+                        time, r.getConfigApiId());
+            } else if (r.getStatus() == ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND) {
+                line = String.format(Locale.US,
+                        "%s [kimlik] %s DEVICE_ID_NOT_BOUND: sunucu bu sertifikayı bu cihaza ait saymıyor; vault dosyaları gelmez, hiçbir şey silinmedi",
                         time, r.getConfigApiId());
             }
         } else if (event instanceof PinVaultConnectionEvent.Attestation) {

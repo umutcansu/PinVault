@@ -82,7 +82,7 @@ Kotlin files are grouped (results, small enums).
 
 | Android | iOS |
 |---|---|
-| ANDROID_ID | `UIDevice.current.identifierForVendor` (lowercased UUID string); stable across data wipes, changes on reinstall |
+| ANDROID_ID | `UIDevice.current.identifierForVendor` (lowercased UUID string) as first read on this install, kept in `pinvault_secure_client_cert` (namespace `pinvault_device_identity`) and sent from then on: Apple changes the live value when a build is installed from Xcode or ad hoc over another one, while the enrolled certificate stays. Unreadable store = no id (never the live value), not remembered |
 | Keystore EC P-256 identity key (`pinvault_client_identity_ec_<label>`) | Secure Enclave P-256 (`kSecAttrTokenIDSecureEnclave`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` or `AfterFirstUnlockThisDeviceOnly`, `.privateKeyUsage`), application tag = the same alias string. Fallback when the SE is unavailable: Keychain software P-256 key reporting `software`. Works on Apple-silicon simulators **only when the app is signed** (ad-hoc `CODE_SIGN_IDENTITY="-"` is enough; unsigned builds get errSecMissingEntitlement -34018) |
 | Keystore key attestation chain | none (`attestationChain` omitted). App Attest is a separate, optional provider (§6) |
 | `KeySecurityLevel` wire names `strongbox` / `tee` / `software` / `unknown` | add `secure_enclave` (`hardwareBacked == true`) |

@@ -711,7 +711,9 @@ object PinVault {
                     expectedSignerSha256 = config.expectedSignerSha256,
                     integrityVerdictProvider = config.integrityVerdictProvider,
                     managedTrustRoots = config.managedTrustRoots,
-                    maxRetryCount = config.maxRetryCount
+                    maxRetryCount = config.maxRetryCount,
+                    // Not a revocation: the app is told, nothing is wiped.
+                    deviceIdNotBoundListener = { dispatchDeviceIdNotBound(id) }
                 )
             }
             configApiClients = clients
@@ -1954,6 +1956,28 @@ object PinVault {
     private fun wipeOnRevocation(configApiId: String) {
         if (pinManagerConfig?.wipeVaultFilesOnRevocation == true) wipeVaultFilesOf(setOf(configApiId))
     }
+
+    /**
+     * The server answered `device_identity_mismatch` on a connection that
+     * presented the identity loaded now (once per identity). The server's
+     * message is left out of the event: it can carry the device id.
+     */
+    private fun dispatchDeviceIdNotBound(configApiId: String) {
+        if (!::sslManager.isInitialized) return
+        sslManager.dispatchEvent(deviceIdNotBoundEvent(configApiId))
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun deviceIdNotBoundEvent(configApiId: String) =
+        io.github.umutcansu.pinvault.api.PinVaultConnectionEvent.ClientCertRenewal(
+            status = io.github.umutcansu.pinvault.api.ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND,
+            notAfterEpochMs = 0L,
+            via = null,
+            configApiId = configApiId,
+            deviceManufacturer = android.os.Build.MANUFACTURER ?: "",
+            deviceModel = android.os.Build.MODEL ?: "",
+            failureReason = io.github.umutcansu.pinvault.api.ReenrollRequiredInterceptor.DEVICE_IDENTITY_MISMATCH
+        )
 
     private fun dispatchRenewalEvent(configApiId: String, result: io.github.umutcansu.pinvault.model.ClientCertRenewalResult) {
         if (!::sslManager.isInitialized) return

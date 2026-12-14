@@ -1023,6 +1023,33 @@ with status `REENROLL_REQUIRED`. It is sent once per certificate; `init`
 still returns `Ready` with the stored config. Removing the app
 deletes the Keystore key, so a reinstall is a new enrollment, never a renewal.
 
+#### When the device id is not the certificate's
+
+An mTLS Config API holds the device id a request names (`X-Device-Id` on vault
+downloads, the id in a device key registration or a report) to the certificate of
+the connection. When the server no longer has that id for the certificate, it
+answers `403 device_identity_mismatch`: config fetches still work, vault files and
+key registration do not. The first time a connection that presented the certificate
+loaded now gets that answer, the `ClientCertRenewal` event arrives with status
+`DEVICE_ID_NOT_BOUND` (`failureReason` = `device_identity_mismatch`), once per
+certificate. Nothing is deleted, and it is not `REENROLL_REQUIRED`.
+
+It is the server's decision, and an administrator settles it:
+
+- another enrollment proved the device id and took it (`device_claim_displaced` in
+  the audit). If that enrollment was this phone's, the identity that reports the
+  event is the stale one; if not, revoke the identity that took the id, then mint a
+  token bound to this device for a new enrollment;
+- `DEVICE_ID_BINDING=proven` is set and the device enrolled with an unbound token:
+  mint a bound token for a new enrollment;
+- iOS before the next release: `identifierForVendor` changed under the certificate (a
+  build from Xcode or ad hoc over another one). The library now keeps the id for the
+  life of the install; a device that already drifted needs one new enrollment.
+
+A new enrollment means `unenroll()` and `enroll(token)` with the new token. Do it
+only once the token is in hand: after `unenroll()` the device presents no
+certificate, and an mTLS Config API serves it nothing.
+
 ### What an issued certificate must look like *(2.2)*
 
 Whoever holds the TLS key of the enrollment or renewal listener can answer a
