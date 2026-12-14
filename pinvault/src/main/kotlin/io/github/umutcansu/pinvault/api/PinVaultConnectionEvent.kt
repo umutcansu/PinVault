@@ -185,6 +185,16 @@ enum class ClientCertRenewalStatus {
     /** The server refuses this identity; the host app must enroll again. */
     REENROLL_REQUIRED,
 
+    /**
+     * The server keeps the certificate valid, but not for the device id this
+     * device sends (`403 device_identity_mismatch`): vault files and device
+     * key registration are refused. Nothing was deleted. An administrator
+     * decides: a token bound to this device for a new enrollment, or freeing
+     * the id the server holds for another identity. `failureReason` is
+     * `device_identity_mismatch`. Told once per certificate.
+     */
+    DEVICE_ID_NOT_BOUND,
+
     /** Renewal was attempted and failed; it is retried on the next check. */
     FAILED
 }

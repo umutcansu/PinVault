@@ -36,6 +36,7 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
     /// Told the server's reason whenever any request here is refused with
     /// `403 reenroll_required` (a revoked identity), see ``ReenrollRequiredInterceptor``.
     private let onReenrollRequired: (@Sendable (_ reason: String, _ presented: X509Certificate?) -> Void)?
+    private let onDeviceIdNotBound: (@Sendable (_ presented: X509Certificate?) -> Void)?
     /// The block's `allowUnpinnedConfigApi()`: no bootstrap pins and plain HTTP are accepted.
     private let allowUnpinned: Bool
     /// The block's `allowServerGeneratedKey()`: only then does a CSR enrollment advertise `p12password`.
@@ -72,6 +73,7 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
         clientKeyPassword: String? = nil,
         enrollmentUrl: String? = nil,
         onReenrollRequired: (@Sendable (_ reason: String, _ presented: X509Certificate?) -> Void)? = nil,
+        onDeviceIdNotBound: (@Sendable (_ presented: X509Certificate?) -> Void)? = nil,
         serverScope: String? = nil,
         allowUnpinned: Bool = false,
         allowServerGeneratedKey: Bool = false,
@@ -94,6 +96,7 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
         self.clientKeyPassword = clientKeyPassword
         self.enrollmentUrl = enrollmentUrl
         self.onReenrollRequired = onReenrollRequired
+        self.onDeviceIdNotBound = onDeviceIdNotBound
         self.allowUnpinned = allowUnpinned
         self.allowServerGeneratedKey = allowServerGeneratedKey
         self.configBodyLimit = configBodyLimit
@@ -108,7 +111,9 @@ final class DefaultCertificateConfigApi: CertificateConfigApi, SignedConfigSourc
         bootstrapBuildCount.withLock { $0 += 1 }
         return sslManager.buildBootstrapClient(
             bootstrapPins,
-            interceptor: onReenrollRequired.map { ReenrollRequiredInterceptor(onReenrollRequired: $0) },
+            interceptor: onReenrollRequired.map {
+                ReenrollRequiredInterceptor(onReenrollRequired: $0, onDeviceIdNotBound: onDeviceIdNotBound)
+            },
             allowUnpinned: allowUnpinned,
             forbiddenAs409: .always
         )

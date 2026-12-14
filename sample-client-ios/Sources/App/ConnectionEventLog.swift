@@ -35,9 +35,12 @@ final class ConnectionEventLog: Sendable {
             let reason = failureReason.map { " — \($0)" } ?? ""
             line = "\(time) [config] \(status.rawValue) v\(newVersion)\(reason)"
         case let .clientCertRenewal(status, _, _, configApiId, _, _, _):
-            // Yalnızca iptal: kullanıcının bilmesi gereken tek sertifika olayı.
+            // Yalnızca kullanıcının bilmesi gereken iki sertifika olayı: iptal ve
+            // sunucunun bu cihazı sertifikayla eşleştirmemesi.
             if status == .reenrollRequired {
                 line = "\(time) [kimlik] \(configApiId) bu cihazın kaydını iptal etti: vault dosyaları ve token'lar silindi, yeniden kayıt gerekli"
+            } else if status == .deviceIdNotBound {
+                line = "\(time) [kimlik] \(configApiId) DEVICE_ID_NOT_BOUND: sunucu bu sertifikayı bu cihaza ait saymıyor; vault dosyaları gelmez, hiçbir şey silinmedi"
             }
         case let .attestation(configApiId, status, arc, rejectionReasons, warnings, tokenExpiresAt, _, _, failureReason):
             // Her atestasyon turu: geçti (token'ın süresi), kaldı (ARC ve açıklanan

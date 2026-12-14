@@ -75,7 +75,12 @@ internal class DefaultCertificateConfigApi(
     /** The most a config (or any JSON answer parsed through Retrofit) may be; tests lower it. */
     private val configBodyLimit: Long = BoundedBody.CONFIG_MAX_BYTES,
     /** The most a vault file download may be; tests lower it. */
-    private val vaultBodyLimit: Long = BoundedBody.VAULT_MAX_BYTES
+    private val vaultBodyLimit: Long = BoundedBody.VAULT_MAX_BYTES,
+    /**
+     * Told the presented certificate whenever a request here is refused with
+     * `403 device_identity_mismatch`, see [ReenrollRequiredInterceptor].
+     */
+    private val onDeviceIdNotBound: ((presented: java.security.cert.X509Certificate?) -> Unit)? = null
 ) : CertificateConfigApi, SignedConfigSource {
 
     /** Null = the block runs unsigned (`allowUnsigned()`). */
@@ -103,7 +108,7 @@ internal class DefaultCertificateConfigApi(
     private var bootstrapClient: okhttp3.OkHttpClient = newBootstrapClient()
 
     private fun newBootstrapClient(): okhttp3.OkHttpClient =
-        sslManager.buildBootstrapClient(bootstrapPins, onReenrollRequired?.let { ReenrollRequiredInterceptor(it) }, allowUnpinned)
+        sslManager.buildBootstrapClient(bootstrapPins, onReenrollRequired?.let { ReenrollRequiredInterceptor(onDeviceIdNotBound, it) }, allowUnpinned)
 
     /** Swaps in a fresh pinned client, so no request rides a connection made with the previous identity. */
     internal fun rebuildBootstrapClient() {

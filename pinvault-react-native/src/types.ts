@@ -349,7 +349,7 @@ export type PinVaultConnectionEvent =
     }
   | {
       type: 'clientCertRenewal';
-      status: 'RENEWED' | 'NOT_NEEDED' | 'REENROLL_REQUIRED' | 'FAILED';
+      status: 'RENEWED' | 'NOT_NEEDED' | 'REENROLL_REQUIRED' | 'DEVICE_ID_NOT_BOUND' | 'FAILED';
       notAfterEpochMs: number;
       via: string | null;
       configApiId: string;

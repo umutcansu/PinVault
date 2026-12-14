@@ -254,10 +254,17 @@ case .failed(let message, _):           show(message)
 }
 ```
 
-The device id is `identifierForVendor` (lowercased): it survives app data and
-Keychain wipes, and changes when the app is reinstalled with no other app of the
-same vendor left. Renewal, the recovery door, revocation and "forget identity"
-behave as on Android.
+The device id is `identifierForVendor` (lowercased) as it was first read on this
+install. The library keeps it next to the client certificates (excluded from
+backup, deleted with the app) and sends that value from then on, because the server
+binds it to the certificate at enrollment and Apple changes `identifierForVendor`
+when a build is installed from Xcode or ad hoc over another one. A reinstall, a
+restore or a new phone starts with a new id and a new enrollment. Before the first
+unlock after a restart no id is sent and `enroll` fails until the device is
+unlocked. Renewal, the recovery door, revocation and "forget identity" behave as
+on Android; a `ClientCertRenewal` event with `.deviceIdNotBound` means the server
+refuses the device id for this certificate (GUIDE, "When the device id is not the
+certificate's").
 
 ## Vault files
 

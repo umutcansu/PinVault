@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+GitHub issue #6: a device whose device id no longer matches its certificate was
+refused vault files and key registration for good, and never told.
+
+- **iOS: the device id stays for the life of the install.** It was
+  `identifierForVendor` read again at every start. Apple changes that value when a
+  test build is installed from Xcode or with ad hoc distribution over another
+  build; the app container stays, and with it the enrolled certificate the server
+  had bound to the old id. From then on every vault download and the E2E key
+  registration got `403 device_identity_mismatch` (an mTLS Config API checks
+  `X-Device-Id` against the certificate). The id is now kept on the first read, next
+  to the client certificates (excluded from backup, deleted with the app, its key
+  `ThisDeviceOnly` in the Keychain), and sent from then on. When it cannot be read
+  (the device has not been unlocked since it started) no id is sent, never the live
+  vendor id, and nothing is remembered: the next call asks again. A stored value that
+  is not a lowercase UUID is replaced. Installs that already drifted keep the id they
+  read first after the update: they need one new enrollment.
+- **iOS: no enrollment without a device id.** While the id cannot be read, `enroll`
+  and `autoEnroll` fail before anything is sent ("This device's id cannot be read
+  yet …"; the token is not spent). An enrollment without it was bound to no device id,
+  or to `unknown-device`, and refused for the real id afterwards. macOS, which has no
+  vendor id, enrolls as before.
+- **Android, iOS: a new `ClientCertRenewalStatus`, `DEVICE_ID_NOT_BOUND`.** When the
+  server answers `403 device_identity_mismatch` on a connection that presented the
+  certificate loaded now, the app hears a `ClientCertRenewal` event with this status
+  once per certificate, `failureReason` = `device_identity_mismatch` (the server's
+  message is left out: it names the device id). Nothing is deleted:
+  `wipeVaultFilesOnRevocation()` does not fire, and a later `reenroll_required` of the
+  same certificate is still reported and still wipes. The other causes besides the iOS
+  drift are server decisions an administrator settles: another enrollment proved the
+  device id and took it (`device_claim_displaced`), or `DEVICE_ID_BINDING=proven` with
+  a device enrolled by an unbound token. Re-enrolling on the device alone does not
+  help there (the server holds the id, or asks for a proof the device cannot give),
+  so the library does not treat it as `REENROLL_REQUIRED`. A `when` / `switch` over
+  `ClientCertRenewalStatus` without an `else` / `default` needs the new case. React
+  Native and Flutter pass the status through as the string `DEVICE_ID_NOT_BOUND`.
+
 ## 2.19.0 — 2026-12-14 — one rule for signed JSON on every platform; a device id is proven, not claimed; stale vault approval cards; key-set version jumps; vault signatures one per key; iOS applyTo drops URLProtocols; only the library's token on token hosts
 
 Review 2026-12-12 (an outside assessment; findings checked in code, fixed as

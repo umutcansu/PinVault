@@ -4,6 +4,26 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.19.0 to the next release
+
+- **`ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND`** (Kotlin) / `.deviceIdNotBound`
+  (Swift) / `'DEVICE_ID_NOT_BOUND'` (React Native, Flutter) is new. A `when` or
+  `switch` over the status without an `else` / `default` branch stops compiling:
+  add the case. It means the server refuses the device id this device sends for its
+  certificate (`403 device_identity_mismatch`); nothing was deleted on the device.
+  Do not answer it with `unenroll()`: the device keeps a working certificate for its
+  config, and a new enrollment is refused while the server holds the id for another
+  identity. Tell the administrator (see GUIDE, "When the device id is not the
+  certificate's").
+- **iOS: the device id is kept for the life of the install** instead of being read
+  from `identifierForVendor` at every start. Nothing to do for apps from the App
+  Store. A device that already drifted under an enrolled certificate (a build from
+  Xcode or ad hoc over another one) keeps the id it reads first after the update and
+  needs one new enrollment: `unenroll()`, then `enroll(token:)` with a new token.
+- **iOS: no enrollment while the device id cannot be read** (before the first unlock
+  after a restart): `enroll` / `autoEnroll` return a failure and send nothing; try
+  again after unlocking.
+
 ## Upgrading from 2.18.0 to 2.19.0
 
 Changes from the 2026-12-12 security review that can change what you see:

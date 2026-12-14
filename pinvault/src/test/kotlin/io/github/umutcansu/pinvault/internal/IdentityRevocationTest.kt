@@ -87,6 +87,75 @@ class IdentityRevocationTest {
         client.newCall(Request.Builder().url(server.url("/api/v1/vault/x")).build()).execute().use { it.body?.string() }
     }
 
+    /**
+     * The client both answers reach, wired as `ConfigApiClient` wires them:
+     * a revocation through [revocation], a device id mismatch through a second
+     * [IdentityRevocation] of its own (GitHub issue #6).
+     */
+    private fun clientWithBothHooks(deviceIdRefusal: IdentityRevocation, notBound: MutableList<String?>): OkHttpClient {
+        val config = CertificateConfig(
+            version = 1,
+            pins = listOf(HostPin("localhost", listOf(serverCert.sha256Pin, serverCert.sha256Pin), mtls = true))
+        )
+        return OkHttpClient.Builder()
+            .hostnameVerifier { _, _ -> true }
+            .addInterceptor(
+                ReenrollRequiredInterceptor(
+                    onReenrollRequired = { _, cert ->
+                        presented += cert?.subjectX500Principal?.name
+                        if (revocation.refusedOnConnection(cert)) wipes++
+                    },
+                    onDeviceIdNotBound = { cert ->
+                        if (deviceIdRefusal.refusedOnConnection(cert)) notBound += cert?.subjectX500Principal?.name
+                    }
+                )
+            )
+            .also { manager.applyTo(it) { config } }
+            .build()
+    }
+
+    private val mismatch = MockResponse().setResponseCode(403)
+        .setBody("""{"error":"device_identity_mismatch","message":"The client certificate does not belong to device dev-1."}""")
+
+    @Test
+    fun `a device id mismatch on the identity's connection is told once and wipes nothing`() {
+        manager.loadClientKey(device.keyPair.private, arrayOf(device.certificate))
+        val notBound = mutableListOf<String?>()
+        val client = clientWithBothHooks(IdentityRevocation { manager.defaultClientCertificate() }, notBound)
+        repeat(3) { server.enqueue(mismatch) }
+
+        repeat(3) { request(client) }
+
+        assertEquals(listOf<String?>("CN=device-1"), notBound)
+        assertEquals("not a revocation: nothing is wiped", 0, wipes)
+        assertTrue(presented.isEmpty())
+    }
+
+    @Test
+    fun `a device id mismatch leaves the revocation of the same certificate to be told and wiped`() {
+        manager.loadClientKey(device.keyPair.private, arrayOf(device.certificate))
+        val notBound = mutableListOf<String?>()
+        val client = clientWithBothHooks(IdentityRevocation { manager.defaultClientCertificate() }, notBound)
+        server.enqueue(mismatch)
+        server.enqueue(revoked)
+
+        repeat(2) { request(client) }
+
+        assertEquals(listOf<String?>("CN=device-1"), notBound)
+        assertEquals(1, wipes)
+    }
+
+    @Test
+    fun `a device id mismatch without the loaded identity is not about it`() {
+        val notBound = mutableListOf<String?>()
+        val client = clientWithBothHooks(IdentityRevocation { manager.defaultClientCertificate() }, notBound)
+        server.enqueue(mismatch)
+
+        request(client)
+
+        assertTrue(notBound.isEmpty())
+    }
+
     @Test
     fun `a refusal on a connection that presented the identity wipes, once`() {
         manager.loadClientKey(device.keyPair.private, arrayOf(device.certificate))

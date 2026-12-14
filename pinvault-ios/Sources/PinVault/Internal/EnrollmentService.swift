@@ -124,6 +124,7 @@ final class EnrollmentService: Sendable {
     private let deviceId: @Sendable () -> String?
     private let deviceModel: String
     private let appAttestation: EnrollmentAppAttestation.Source?
+    private let deviceIdRequired: Bool
     private static let log = PinVaultLog.tag("PinVault")
 
     /// - Parameters:
@@ -132,12 +133,18 @@ final class EnrollmentService: Sendable {
     ///   - appAttestation: the App Attest attestation of a new enrollment request
     ///     for a client data hash (``EnrollmentAppAttestation``; L5's
     ///     `AppAttestBinder.attestation(clientDataHash:)`); nil = none is sent.
+    ///   - deviceIdRequired: refuse to enroll while `deviceId` gives none (true
+    ///     where the platform has a vendor id: an enrollment without it is bound
+    ///     to no device id, or to `unknown-device`, and refused for every device
+    ///     id the device sends later).
     init(
         storage: Storage = .shared,
         deviceId: @escaping @Sendable () -> String? = { DeviceIdentity.deviceId() },
         deviceModel: String = "\(DeviceInfo.manufacturer) \(DeviceInfo.model)",
-        appAttestation: (@Sendable (Data) async -> String?)? = nil
+        appAttestation: (@Sendable (Data) async -> String?)? = nil,
+        deviceIdRequired: Bool = DeviceIdentity.platformHasId
     ) {
+        self.deviceIdRequired = deviceIdRequired
         self.storage = storage
         self.deviceId = deviceId
         self.deviceModel = deviceModel
@@ -388,6 +395,12 @@ final class EnrollmentService: Sendable {
         // Strict: what EnrollmentRequests reads here decides whether a key may go.
         let certStore = try storage.openStrictStore()
         let identity = resolveDeviceIdentity(target.config)
+        if identity == nil, deviceIdRequired {
+            throw PinVaultError.illegalState(
+                "This device's id cannot be read yet (the device has not been unlocked since it started); " +
+                    "nothing was sent and the token is not spent. Try again after unlocking."
+            )
+        }
         let key = storage.identityKeys(certLabel)
         // The device id this request carries: `deviceUid` on every path, and
         // `deviceId` alone when the device has no vendor id to send as one.

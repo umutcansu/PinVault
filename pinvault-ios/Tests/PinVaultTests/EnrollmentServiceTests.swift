@@ -217,6 +217,27 @@ final class EnrollmentServiceTests: XCTestCase {
         XCTAssertEqual(result, .refused(reason: .deviceAlreadyEnrolled, httpStatus: 409, serverError: "device_already_enrolled", message: "enrolled as field-1"))
     }
 
+    func testNoEnrollmentWhileTheDeviceIdCannotBeReadWhereThePlatformHasOne() async throws {
+        // Before the first unlock: an enrollment now would be bound to no
+        // device id (or to `unknown-device`) and refused for the real one later.
+        let service = EnrollmentService(storage: self.service.storage, deviceId: { nil }, deviceIdRequired: true)
+        for deviceId in [nil, service.autoEnrollDeviceId()] {
+            let result = await service.enroll(token: "tok", deviceId: deviceId, label: nil, target: target(try config()))
+            guard case .failed(let message, _) = result else { return XCTFail("\(result)") }
+            XCTAssertTrue(message.contains("This device's id cannot be read yet"), message)
+        }
+        XCTAssertTrue(api.calls.isEmpty)
+        XCTAssertFalse(key().exists())
+    }
+
+    func testWithoutAVendorIdOnThePlatformTheEnrollmentGoesOutWithoutOne() async throws {
+        issueOverTheCsr()
+        let service = EnrollmentService(storage: self.service.storage, deviceId: { nil }, deviceIdRequired: false)
+        let result = await service.enroll(token: "tok", deviceId: nil, label: nil, target: target(try config()))
+        XCTAssertTrue(result.isEnrolled, "\(result)")
+        XCTAssertNil(api.calls.first?.deviceUid)
+    }
+
     func testTheEnvironmentGuardRefusesBeforeAnythingIsSent() async throws {
         let result = await service.enroll(token: "tok", deviceId: nil, label: nil, target: target(try config(guardAllows: false)))
         guard case .failed(let message, let cause) = result else { return XCTFail("\(result)") }
