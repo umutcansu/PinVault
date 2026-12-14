@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.0 — 2026-12-14 — iOS keeps its device id for the life of the install; the app hears when the server does not bind its device id to the certificate
 
 GitHub issue #6: a device whose device id no longer matches its certificate was
 refused vault files and key registration for good, and never told.

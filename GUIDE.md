@@ -26,9 +26,9 @@ them too — their own differences are in
 ### 1. Add dependency
 
 ```gradle
-implementation("io.github.umutcansu:pinvault:2.19.0")
+implementation("io.github.umutcansu:pinvault:2.20.0")
 // optional: Play Integrity as the attestation's second opinion
-implementation("io.github.umutcansu:pinvault-play-integrity:2.19.0")
+implementation("io.github.umutcansu:pinvault-play-integrity:2.20.0")
 ```
 
 ### 2. Initialize (v2 DSL — Kotlin)
@@ -1042,7 +1042,7 @@ It is the server's decision, and an administrator settles it:
   token bound to this device for a new enrollment;
 - `DEVICE_ID_BINDING=proven` is set and the device enrolled with an unbound token:
   mint a bound token for a new enrollment;
-- iOS before the next release: `identifierForVendor` changed under the certificate (a
+- iOS before 2.20.0: `identifierForVendor` changed under the certificate (a
   build from Xcode or ad hoc over another one). The library now keeps the id for the
   life of the install; a device that already drifted needs one new enrollment.
 

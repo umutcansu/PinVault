@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.20.0 — 2026-12-14
+
+Needs the 2.20.0 core. No bridge API change. A `clientCertRenewal` event can
+now carry the status `DEVICE_ID_NOT_BOUND`: the server does not bind this
+device's id to its certificate (`403 device_identity_mismatch`), so vault files
+and key registration are refused; nothing was deleted, an administrator
+settles it. From the core: iOS keeps its device id for the life of the
+install. See the core's MIGRATION.md.
+
 ## 2.19.0 — 2026-12-14
 
 Needs the 2.19.0 core. Bridge change: in React Native, a request through the

@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.19.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.20.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,18 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.19.0** — fixes from an outside security review. Every
+> **Latest release: 2.20.0** — the device id stays put. iOS keeps the id it
+> sends from its first read for the life of the install: Apple changes
+> `identifierForVendor` when a build is installed from Xcode or ad hoc over
+> another one, and an mTLS Config API then refused vault files and key
+> registration for the certificate enrolled under the old id. On Android and
+> iOS, when the server does not bind the device id to the certificate
+> (`403 device_identity_mismatch`), the app now hears it once as
+> `ClientCertRenewal` with the new status `DEVICE_ID_NOT_BOUND`; nothing is
+> deleted. A `when` / `switch` over that status without a default branch needs
+> the new case. See MIGRATION.md.
+>
+> **2.19.0** — fixes from an outside security review. Every
 > signed JSON (config, view, signing-key set) is read by one rule on the server,
 > Android and iOS: a payload naming a member twice, a quoted number or a
 > `configApiId` that is not a string is refused (iOS read the first of two equal
@@ -239,7 +250,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.19.0")
+    implementation("io.github.umutcansu:pinvault:2.20.0")
 }
 ```
 
@@ -252,7 +263,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.19.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.20.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

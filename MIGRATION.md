@@ -4,7 +4,7 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from 2.19.0 to the next release
+## Upgrading from 2.19.0 to 2.20.0
 
 - **`ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND`** (Kotlin) / `.deviceIdNotBound`
   (Swift) / `'DEVICE_ID_NOT_BOUND'` (React Native, Flutter) is new. A `when` or
