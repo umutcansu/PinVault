@@ -46,6 +46,16 @@ clock that ran ahead and was corrected) delays the next one by one interval at
 most.
 
 Keep App Transport Security on (no `NSAllowsArbitraryLoads`): PinVault only speaks HTTPS.
+If the Config API is reached by host name with a certificate the system does not trust
+(the server's own self-signed one), App Transport Security may refuse the connection
+(`-9802` / `-1200`, "ATS failed system trust") although the pin matches. The reported fix
+is one `NSAppTransportSecurity` → `NSExceptionDomains` entry for that host (lower case)
+with `NSExceptionAllowsInsecureHTTPLoads` = `YES`, without `NSIncludesSubdomains` and
+never `NSAllowsArbitraryLoads`. PinVault still refuses `http` and still checks the pins;
+the key also lets other code in the app use `http` to that host, and App Store review
+may ask why it is there. A publicly trusted certificate needs no exception. Our own
+tests connect by IP address, which App Transport Security does not cover, so they do
+not cover this case.
 For App Attest add the *App Attest* capability (`com.apple.developer.devicecheck.appattest-environment`).
 
 ## Quick start
@@ -265,6 +275,11 @@ unlocked. Renewal, the recovery door, revocation and "forget identity" behave as
 on Android; a `ClientCertRenewal` event with `.deviceIdNotBound` means the server
 refuses the device id for this certificate (GUIDE, "When the device id is not the
 certificate's").
+
+`await PinVault.shared.deviceId()` returns that id (`nil` while it cannot be read,
+before the first unlock). Use it to show the id or to bind an enrollment token to
+the device, in place of reading `identifierForVendor` yourself: the two differ once
+iOS changed the vendor id under an install.
 
 ## Vault files
 

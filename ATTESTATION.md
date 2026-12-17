@@ -748,6 +748,16 @@ PinVaultConfig.Builder()
     .build()
 ```
 
+In a security file the same is two keys of the block. `tokenHosts` does nothing
+without `"attestation": true`, and a list replaces the default: name the block's own
+Config API (`host:port`) in it if that Config API should keep getting the token.
+
+```json
+{ "id": "api", "url": "https://config.example.com:8091/",
+  "attestation": true,
+  "tokenHosts": ["api.example.com", "config.example.com:8091"] }
+```
+
 - **Custom backend**: a block with `attestation()` and a custom
   `CertificateConfigApi` never attests — attestation needs the library's own
   HTTP client. Its status is `UNSUPPORTED` (the reason in `lastError`) and

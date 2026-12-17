@@ -4,6 +4,47 @@ The upgrade notes for every release since 2.0, troubleshooting, and a quick
 reference for the multi-Config-API DSL. The full list of changes is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Upgrading from 2.20.0 to the next release
+
+- **React Native: a request from JS with a method or a header that is not what its
+  name says is refused** (`fetch`, XHR, axios, `WebSocket`; iOS and Android). A method
+  and a header name must be an HTTP token (letters, digits and `!#$%&'*+-.^_\`|~`), a
+  header value may hold no control character other than a tab. Such a request used to
+  be sent; it now fails like a network error (`fetch` rejects, a socket closes with
+  the reason). Nothing to do for ordinary code. `PinVault.fetch` already asked for
+  this.
+- **React Native iOS: a `WebSocket` may not set `Host`, `PinVault-Token` or
+  `PinVault-Proof`**, as on Android since 2.19.0. A token or proof header set from JS
+  used to be dropped silently on iOS; the socket now fails. Remove the header: the
+  library sets its own on token hosts.
+- **React Native and Flutter on iOS need this release of the iOS library** (the
+  bridges call the new `PinVault.shared.deviceId()`). With CocoaPods run
+  `pod update PinVault`; with Swift Package Manager update the package.
+- **iOS: `PinVault.shared.deviceId()`** (async) is new: the device id the library
+  sends — the one to show a user or to bind an enrollment token to. Use it in place of
+  `identifierForVendor` (the two differ once iOS changed the vendor id under an
+  install).
+- **Server: a client id may not be the device id another active identity is enrolled
+  for.** An enrollment with a token for such a client id, `POST
+  /api/v1/client-certs/generate` and `…/upload` under it answer
+  `409 device_already_enrolled` (the administrator routes name the holder in
+  `heldBy`). Revoke the identity that holds the device first, or use another client
+  id. Re-enrolling a device under its own client id, open mode and certificate
+  renewal are not affected. A database that already has such a pair keeps working
+  until one of the two is enrolled again; that enrollment is then refused.
+- **Server, with two-person approval:**
+  - a vault token request is `404 vault_file_not_found` when no file or alias has the
+    name (it used to wait for an approver and fail when run);
+  - a vault token request, a certificate request and an enrollment token request go
+    stale (`409 change_stale` when the requester runs them, `409` at the approval)
+    once the file, alias or identity their card names changed. A plain re-upload of
+    the file counts. Ask again; the new card shows what is there now;
+  - a settings import that changes a vault file's access policy is stale once that
+    file was saved again;
+  - no approval is asked for a certificate under a client id that would be refused.
+  A script that asks, waits for the approval and runs must treat `409 change_stale`
+  as "ask again".
+
 ## Upgrading from 2.19.0 to 2.20.0
 
 - **`ClientCertRenewalStatus.DEVICE_ID_NOT_BOUND`** (Kotlin) / `.deviceIdNotBound`

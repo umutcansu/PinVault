@@ -593,6 +593,16 @@ signer check of attestation (`expectedSignerSha256`, `expectedTeamIds`) reports.
   Opt out natively with the Info.plist key `PinVaultPinReactNativeNetworking`
   = NO (both the https handler and the WebSocket hook).
   Keep App Transport Security on (no `NSAllowsArbitraryLoads`).
+  If the Config API is reached by host name with a certificate the system does not trust
+  (the server's own self-signed one), App Transport Security may refuse the connection
+  (`-9802` / `-1200`, "ATS failed system trust") although the pin matches. The reported fix
+  is one `NSAppTransportSecurity` → `NSExceptionDomains` entry for that host (lower case)
+  with `NSExceptionAllowsInsecureHTTPLoads` = `YES`, without `NSIncludesSubdomains` and
+  never `NSAllowsArbitraryLoads`. PinVault still refuses `http` and still checks the pins;
+  the key also lets other code in the app use `http` to that host, and App Store review
+  may ask why it is there. A publicly trusted certificate needs no exception. Our own
+  tests connect by IP address, which App Transport Security does not cover, so they do
+  not cover this case.
 
 ### Which networking libraries are pinned
 
@@ -603,6 +613,19 @@ signer check of attestation (`expectedSignerSha256`, `expectedTeamIds`) reports.
 | `react-native-fast-image` (`@d11/react-native-fast-image`) | pinned: its Glide client comes from `OkHttpClientProvider.getOkHttpClient()` | **not pinned**: SDWebImage, its own `URLSession` |
 | `expo-image` | pinned: its Glide client comes from `OkHttpClientProvider.createClient()` | **not pinned**: SDWebImage, its own `URLSession` |
 | `react-native-webview` | **not pinned** (Android `WebView`) | **not pinned** (`WKWebView`) |
+
+What JS may not send through React Native's own networking (`fetch`,
+`XMLHttpRequest`, axios, `WebSocket`), on both platforms:
+
+- the headers `Host`, `PinVault-Token` and `PinVault-Proof` — the first would name
+  another site on the pinned connection, the other two are the library's own;
+- a method or a header name that is not a plain HTTP name (letters, digits and
+  `!#$%&'*+-.^_\`|~`), or a header value with a control character other than a tab
+  — such text would write request lines of its own.
+
+A request like that fails before anything is sent: `fetch` rejects, a socket
+closes with the reason. `PinVault.fetch` has the same rules and a longer list of
+refused headers (above).
 
 How the rows were checked (RN 0.87, New Architecture, local demo-server):
 the `fetch`, axios, `<Image>` and `WebSocket` row is the debug "network
@@ -624,6 +647,11 @@ sends through RCTNetworking: check its source. A WebView loads its pages with
 the system's trust; keep pinned traffic out of it.
 
 ## Enrollment and vault tokens
+
+`PinVault.deviceId()` is the device id the library sends to the server — the id to
+show a user or to bind an enrollment token to. On iOS it is the id the library
+keeps for the life of the install, which can differ from a fresh
+`identifierForVendor`.
 
 Tokens cross the bridge once, as an argument, and the plugin keeps them on the
 native side only. The enrollment token is held for the duration of the call

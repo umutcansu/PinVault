@@ -37,6 +37,18 @@ the `Runner` target of the Podfile — it is not on CocoaPods trunk:
 pod 'PinVault', :git => 'https://github.com/umutcansu/PinVault.git', :tag => 'v2.20.0'
 ```
 
+Keep App Transport Security on (no `NSAllowsArbitraryLoads`).
+If the Config API is reached by host name with a certificate the system does not trust
+(the server's own self-signed one), App Transport Security may refuse the connection
+(`-9802` / `-1200`, "ATS failed system trust") although the pin matches. The reported fix
+is one `NSAppTransportSecurity` → `NSExceptionDomains` entry for that host (lower case)
+with `NSExceptionAllowsInsecureHTTPLoads` = `YES`, without `NSIncludesSubdomains` and
+never `NSAllowsArbitraryLoads`. PinVault still refuses `http` and still checks the pins;
+the key also lets other code in the app use `http` to that host, and App Store review
+may ask why it is there. A publicly trusted certificate needs no exception. Our own
+tests connect by IP address, which App Transport Security does not cover, so they do
+not cover this case.
+
 For `schedulePeriodicUpdates` to run in the background, list
 `io.github.umutcansu.pinvault.refresh` under `BGTaskSchedulerPermittedIdentifiers`,
 add `fetch` to `UIBackgroundModes` in `Info.plist`, and register the task in
@@ -351,7 +363,9 @@ report (`hooking_framework`, `tls-unverified:<host>`).
 `PinVault.` — enrollment: `deviceId`, `enrollForResult`, `autoEnrollForResult`,
 `checkPendingEnrollment`, `isEnrolled`, `isEnrollmentPending`,
 `enrollmentVerificationCode`, `enrolledClientCN`, `enrolledClientNotAfter`,
-`unenroll`, `identityKeySecurityLevel`. Their optional `label` picks the stored
+`unenroll`, `identityKeySecurityLevel`. `deviceId` is the id the library sends to
+the server (on iOS the one it keeps for the life of the install, which can differ
+from a fresh `identifierForVendor`). Their optional `label` picks the stored
 identity the call reads, enrolls or deletes (2.14.0): in every build it is
 1–128 printable ASCII and does not start with `host_` (host identities are
 stored under that prefix); in a release build with a native security file it is

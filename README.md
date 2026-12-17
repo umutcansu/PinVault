@@ -620,6 +620,11 @@ if (PinVault.init(context) !is InitResult.Ready) return            // Android
 guard case .ready = await PinVault.shared.start() else { return }  // iOS
 ```
 
+Attestation and the hosts that get the `PinVault-Token` are file keys too, not
+options in code: `"attestation": true` and `"tokenHosts": ["api.example.com"]` on the
+block (a `tokenHosts` list replaces the default, the block's own Config API
+`host:port`; without `"attestation": true` it does nothing).
+
 Pins, signing keys, URLs, scope and the `require` protections come only from the
 file. Code may add only what is not a trust anchor, through `SecurityFileOptions`
 (device alias, event listener, environment guard, integrity providers, update

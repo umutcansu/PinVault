@@ -1,5 +1,107 @@
 # Changelog
 
+## Unreleased — outside review 2026-12-17 and the scan after it: a WebSocket's `Host` on React Native iOS, text in a method or header that writes request lines of its own, stale approvals, a client id that is another identity's device
+
+- **Security: React Native iOS: a WebSocket may not set `Host`, `PinVault-Token` or
+  `PinVault-Proof`.** 2.19.0 refused these on `fetch` / XHR, on Android's WebSocket and
+  in Flutter, and left the iOS WebSocket out. SocketRocket writes `Host` from the URL
+  first and the request's own header fields after it, so
+  `new WebSocket('wss://pinned.example.com/ws', null, {headers: {Host: 'other.example.org'}})`
+  sent the upgrade — over the connection pinned for `pinned.example.com`, with that
+  host's cookies and, on a token host, its `PinVault-Token` — to whichever site a
+  shared proxy or CDN serves under the header's name. Such a socket now fails before
+  it connects (`onerror` / `onclose`), in every build. **Changed behaviour:** a
+  `PinVault-Token` / `PinVault-Proof` set from JS on an iOS WebSocket used to be dropped
+  silently; it now fails the socket, as on Android.
+- **Security: server: an approved settings import does not relax a vault file that was
+  saved again.** The import's vault lines compared access policy and encryption only.
+  A relaxation asked against a placeholder (`token, at_rest` → `public, plain`) was
+  still applied after a secret had been uploaded under the same name and the same
+  strict policy — what a direct policy change refuses since 2.19.0. The card now
+  names the file's version (`v3: token, at_rest`), an approval after the file moved
+  is `409` (stale), and the write itself checks the version inside the store's
+  transaction.
+- **Security: server: a vault token request is for the file its card shows.** With
+  two-person approval the request for a token is approved first and run by its
+  requester later, up to `APPROVAL_TTL_HOURS` (24 h) later, and nothing was compared at
+  that run. An approval obtained while the name held a harmless file (or no file: the
+  gate answered before the handler's "upload it first") minted a token for whatever
+  was under the name at the run — also after the file had been deleted, which revokes
+  its tokens exactly so that a later file under the name is not opened by them. Now:
+  no approval is asked for a name with no file and no alias (`404 vault_file_not_found`);
+  the card names the file or alias with version, access policy and encryption; and
+  that state is compared at the approval AND at the run (`409 change_stale`, the
+  request becomes stale). **Changed behaviour:** a token request waiting while its
+  file is uploaded again has to be asked again.
+- **Security: React Native: a method or a header that would write lines of its own is
+  refused.** The guard on `fetch` / XHR / `WebSocket` looked for the three header names
+  above and nothing else, and the text around them reaches the wire as it is on an
+  HTTP/1.1 connection:
+  - iOS (`fetch`, XHR, `WebSocket`): a header NAME is any string to `URLRequest`.
+    `"Host "` went out as `Host : other`, and a name with a line break in it
+    (`"X-A: b\r\nHost"`) wrote a second `Host:` line.
+  - Android (`fetch`, XHR): React Native checks a header's name and takes its VALUE
+    unchanged; `"b\r\nHost: other"` wrote a `Host:` line ahead of OkHttp's own, and
+    the guard saw no `Host` header.
+  - both: the METHOD opens the request line and neither platform checks it;
+    `"GET /x HTTP/1.1\r\nHost: other\r\nX:"` wrote a request line and a `Host` of its
+    own.
+  A method and a header name must now be an HTTP token, and a value may hold no control
+  character other than a tab; anything else fails the request before it is sent
+  (`PinVault.fetch` and Flutter's WebSocket already asked for this). Seen with the
+  platforms' own HTTP clients against a plain listener, not through an app on a device.
+  HTTP/2 connections were not affected. **Changed behaviour:** a request from JS with
+  such a method, name or value fails instead of being sent.
+- **Security: server: a client id may not be the device another active identity is
+  enrolled for.** A certificate whose client id is a device id proves that device, and
+  the one-identity-per-device rule looked one way only (a device id against the other
+  identities). A token for client id `X` used from another phone, or a certificate an
+  administrator generated or uploaded under `X`, went through while another active
+  identity was enrolled for device `X` — and stood for that device: its `token_mtls`
+  files, its E2E and user-auth keys, its host list. The statement that writes the
+  identity now refuses it (`409 device_already_enrolled`; enrollment and
+  `POST /api/v1/client-certs/generate` / `upload` check first and say which identity
+  holds the device, `heldBy`). An identity that only claimed the device blocks too,
+  until a token bound to the device takes the claim (2.19.0). Revoke the holder
+  first. **Changed behaviour:** such an enrollment, generation or upload is refused;
+  certificate renewal is not affected.
+- **Security: server: the approval card of a certificate or an enrollment token says
+  whose identity it is.** Both cards said "a new identity" whatever the client id was,
+  and both run when their requester sends them again, up to a day after the approval,
+  with nothing compared then. Under a client id that is an active identity, a
+  generated certificate replaces it at once and a token lets its holder enroll in its
+  place. The cards now name the identity (certificate, when it was enrolled, its
+  device) and say what replacing it does; a token card says when the id is another
+  identity's device; and the identity under the id is compared at the approval and at
+  the requester's run (`409 change_stale`). No approval is asked for a certificate
+  that would be refused.
+- **Security: server: the audit chain's separator is kept out of the fields it
+  separates.** The chain hash puts the byte 0x1F before every field and a field could
+  hold 0x1F itself, so two different entries (`"a\u001Fb", "c"` and `"a", "b\u001Fc"`)
+  hashed alike and someone able to rewrite the database could turn one stored row
+  into the other without breaking the chain. A new entry's fields now lose the
+  separator before they are hashed and stored (taken out, not refused: the audit
+  never fails to record), and the webhook sends what the entry holds. Existing chains
+  verify as before. Low: it needed text of the attacker's choice in a field and write
+  access to the database.
+- **iOS, React Native, Flutter: `deviceId()` answers the id the library sends.** The
+  bridges read `identifierForVendor` themselves, so after iOS changed it (a test build
+  installed over another) JS / Dart showed a new id while the library kept sending the
+  one it stored (2.20.0). New in the iOS library: `PinVault.shared.deviceId()` (async),
+  which the bridges now call. The bridges therefore need the iOS library of this
+  release.
+- Tests: the React Native iOS test for the caller headers of `fetch` (2.19.0) sat in a
+  helper class and never ran; it runs now.
+- Samples: the React Native sample's test controls have two more WebSocket buttons, one
+  with a `Host` header and one with `PinVault-Token`; both must close with the refusal
+  (tried on an iOS simulator).
+- Docs: an iOS app that reaches a self-signed Config API by host name may need one
+  App Transport Security exception for that host (iOS, React Native and Flutter
+  READMEs, SETUP); `tokenHosts` and `attestation` shown as security-file keys (README,
+  GUIDE, ATTESTATION).
+- E2E: Y07 has the vault token, the settings import and the enrollment token going
+  stale; 12 tries a certificate under the enrolled phone's device id (409).
+
 ## 2.20.0 — 2026-12-14 — iOS keeps its device id for the life of the install; the app hears when the server does not bind its device id to the certificate
 
 GitHub issue #6: a device whose device id no longer matches its certificate was
