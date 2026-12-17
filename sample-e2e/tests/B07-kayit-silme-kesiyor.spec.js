@@ -75,13 +75,17 @@ test('mTLS: kayıt silinince bağlantı, uygulama yeniden açılmadan hemen kesi
       await app.snap('Depolama: istemci sertifikası yok');
       const prefs = device.prefsFileText(env.APP_ID, 'pinvault_secure_client_cert');
       const entries = device.parsePrefs(prefs).filter((e) => e.type === 'string').length;
+      // iOS (2.20.0'dan beri): kütüphane cihaz kimliğini kurulum boyunca bu depoda tutar;
+      // kayıt silinince sertifika gider, kimlik kalır (yeniden kayıtta aynı kimlik gönderilsin diye).
+      const kept = env.PLATFORM === 'ios' ? 1 : 0;
       await attachText(
         testInfo,
         device.appLabel(`run-as ${env.APP_ID} — shared_prefs/pinvault_secure_client_cert.xml`),
         [
           prefs.trim().slice(0, 1200),
           '',
-          `sertifika kaydı: ${entries === 0 ? 'yok ✓' : `${entries} kayıt ✗`}`,
+          `sertifika kaydı: ${entries <= kept ? 'yok ✓' : `${entries} kayıt ✗`}` +
+            (kept ? ` (depoda ${entries} kayıt: iOS'ta kurulum boyunca tutulan cihaz kimliği)` : ''),
           'Kayıt silindikten sonra dosyada hiçbir sertifika kaydı kalmıyor.',
         ].join('\n'),
       );
@@ -91,7 +95,7 @@ test('mTLS: kayıt silinince bağlantı, uygulama yeniden açılmadan hemen kesi
         text.split('\n').filter((l) => /İstemci sertifikası|kayıtlı|elle yüklenen/i.test(l)).join('\n'),
       );
       expect(text).toContain('kayıtlı değil');
-      expect(entries).toBe(0);
+      expect(entries).toBeLessThanOrEqual(kept);
       await app.backToMain();
     });
 

@@ -16,6 +16,20 @@
 // politikasını alır; kart "erişim: token" derken araya giren "herkese açık"
 // onayıyla gizli içerik açık dosyaya iniyordu.
 //
+// 2026-12-17: vault tokenı isteği ve ayar aktarımı da kartta gösterdikleri dosyaya
+// bağlı. Bulgular: (1) token isteği onaylandıktan sonra 24 saat içinde isteyen
+// tarafından çalıştırılır; arada dosya silinip aynı adla başka bir içerik
+// yüklenirse onay yeni dosyaya token basıyordu, olmayan bir dosya için de onay
+// alınabiliyordu. (2) Bir kasa dosyasını herkese açan ayar aktarımı, onay
+// beklerken dosyaya yüklenen yeni (gizli) içeriği de açıyordu. Şimdi kart
+// dosyanın sürümünü gösteriyor; sürüm değiştiyse token isteği çalıştırılırken,
+// aktarım onaylanırken 409 ile eskiyor.
+//
+// Aynı gün (tarama): kayıt tokenı ve sertifika üretme kartları kimlik adı ne olursa
+// olsun "yeni bir kimlik" diyordu ve onayla çalıştırma arasında hiçbir şey
+// karşılaştırılmıyordu. Ad etkin bir kimliğe aitse token onun yerine kayıt hakkı
+// verir; kart artık bunu söylüyor, kimlik arada değiştiyse istek eskiyor.
+//
 // Senaryo: alice aynı ayar için iki istek açar; bob ikincisini onaylar, ilki
 // eskir. Aynısı atestasyon politikasında ve bir vault dosyasında (yeni içerik
 // isteği, araya giren politika değişikliği). Sonunda değerler eski haline döner
@@ -32,6 +46,10 @@ const SETTING = 'CONFIG_TTL_SECONDS';
 const POLICY_PATH = `/api/v1/config-apis/${env.VAULT_API}/attestation/policy`;
 const VAULT_KEY = 'e2e-y07-gizli.txt';
 const VAULT_PATH = `/api/v1/config-apis/${env.VAULT_API}/vault/${VAULT_KEY}`;
+const TOKEN_KEY = 'e2e-y07-tokenli.txt';
+const TOKEN_FILE_PATH = `/api/v1/config-apis/${env.VAULT_API}/vault/${TOKEN_KEY}`;
+const TOKEN_DEVICE = 'e2e-y07-cihaz';
+const NEW_CLIENT_ID = `e2e-y07-kimlik-${Date.now()}`;
 
 /** alice'in isteği: 202 beklenir, değişiklik isteğinin kimliği döner. */
 async function aliceAsks(pathname, body) {
@@ -49,13 +67,44 @@ async function policyTtl() {
   return r.json.tokenTtlSeconds;
 }
 
-test('Web+Terminal: ayar, atestasyon ve vault kartı eskiyor — aynı şeye iki istek açılıp biri onaylanınca diğeri 409 "stale" ile reddediliyor', async ({}, testInfo) => {
+test('Web+Terminal: ayar, atestasyon ve vault kartı eskiyor — aynı şeye iki istek açılıp biri onaylanınca diğeri 409 "stale" ile reddediliyor; vault tokenı ve ayar aktarımı kartın gösterdiği dosyaya bağlı', async ({}, testInfo) => {
   test.setTimeout(12 * 60 * 1000);
   const created = [];
   let overridden = false;
   let settingTouched = false;
   let vaultTouched = false;
+  let tokenFileTouched = false;
+  let identityTouched = false;
   let originalTtl;
+
+  /** alice ister (202), bob onaylar; onayın cevabını döndürür. */
+  async function askedAndApproved(pathname, options) {
+    const asked = await hostApi.api(pathname, { key: keys.alice, ...options });
+    const id = asked.json && asked.json.changeRequestId;
+    expect(asked.status, `${options.method} ${pathname}: ${asked.text.slice(0, 200)}`).toBe(202);
+    created.push(id);
+    const ok = await hostApi.approveChange(id, keys.bob);
+    created.splice(created.indexOf(id), 1);
+    expect(ok.status, `#${id} onayı: ${ok.text.slice(0, 200)}`).toBe(200);
+    return { id, ok };
+  }
+
+  const vaultFile = async (key) => {
+    const files = await hostApi.vaultFiles(env.VAULT_API);
+    const found = (Array.isArray(files) ? files : files.files || []).find((f) => f.key === key);
+    // Liste sürümü metin olarak verir.
+    return found ? { ...found, version: Number(found.version) } : null;
+  };
+  const uploadTokenFile = (content) =>
+    askedAndApproved(`${TOKEN_FILE_PATH}?policy=token&encryption=plain`, { method: 'PUT', rawBody: content });
+  const cardOfPending = async (id) => {
+    const pending = await hostApi.changeRequests('pending', keys.bob);
+    return JSON.stringify(pending.find((c) => c.id === id) || {});
+  };
+  const staleAudit = async (id) => {
+    const audit = await hostApi.auditLog({ action: 'change_stale', limit: 10, key: keys.bob });
+    return audit.entries.find((e) => (e.summary || '').includes(`#${id}`));
+  };
 
   /** İkinci isteği onaylar, ilkini onaylamayı dener; kanıt satırlarını döndürür. */
   async function raceTwo(label, first, second, readValue) {
@@ -96,6 +145,7 @@ test('Web+Terminal: ayar, atestasyon ve vault kartı eskiyor — aynı şeye iki
     await test.step('Sunucu: ADMIN_KEYS (alice, bob) + PIN_CHANGE_APPROVALS=2', async () => {
       // Önceki bir koşudan kalan dosya (onay kapalıyken, paylaşılan anahtarla).
       await hostApi.deleteVaultFile(env.VAULT_API, VAULT_KEY);
+      await hostApi.deleteVaultFile(env.VAULT_API, TOKEN_KEY);
       await hostControl.setEnv({ ADMIN_KEYS: adminKeysEnv(), PIN_CHANGE_APPROVALS: '2' });
       overridden = true;
       const leftovers = await hostApi.changeRequests('pending', keys.bob);
@@ -192,6 +242,207 @@ test('Web+Terminal: ayar, atestasyon ve vault kartı eskiyor — aynı şeye iki
       expect(file.version).toBe(afterPolicy.version);
     });
 
+    await test.step(`Vault tokenı: olmayan dosya için onay istenmiyor (404); ${TOKEN_KEY} için onaylanan token isteği, dosya silinip yeniden yüklenince çalıştırılamıyor (409), yeni istek yeni sürümü gösteriyor`, async () => {
+      const tokenBody = { deviceId: TOKEN_DEVICE };
+      const askToken = (key = TOKEN_KEY) =>
+        hostApi.api(`/api/v1/config-apis/${env.VAULT_API}/vault/${key}/tokens`, { method: 'POST', key: keys.alice, body: tokenBody });
+
+      const pendingBefore = (await hostApi.changeRequests('pending', keys.bob)).length;
+      const missing = await askToken('e2e-y07-olmayan-dosya.txt');
+      const pendingAfter = (await hostApi.changeRequests('pending', keys.bob)).length;
+
+      tokenFileTouched = true;
+      await uploadTokenFile('v1-eski-icerik');
+      const v1 = await vaultFile(TOKEN_KEY);
+      const asked = await askToken();
+      const askedId = asked.json && asked.json.changeRequestId;
+      if (askedId) created.push(askedId);
+      const card = await cardOfPending(askedId);
+      const approved = await hostApi.approveChange(askedId, keys.bob);
+
+      // Onay ile çalıştırma arasında: dosya silinir, aynı adla başka bir içerik yüklenir.
+      await askedAndApproved(TOKEN_FILE_PATH, { method: 'DELETE' });
+      await uploadTokenFile('v2-GIZLI-icerik');
+      const v2 = await vaultFile(TOKEN_KEY);
+
+      const run = await askToken();
+      created.splice(created.indexOf(askedId), 1);
+      const staleList = await hostApi.changeRequests('stale', keys.bob);
+      const staleEntry = await staleAudit(askedId);
+
+      // Yeniden istenir: kart yeni sürümü gösterir, onaylanır, bu kez çalışır.
+      const again = await askToken();
+      const againId = again.json && again.json.changeRequestId;
+      if (againId) created.push(againId);
+      const cardAgain = await cardOfPending(againId);
+      const approvedAgain = await hostApi.approveChange(againId, keys.bob);
+      const runAgain = await askToken();
+      created.splice(created.indexOf(againId), 1);
+      const minted = Boolean(runAgain.json && typeof runAgain.json.token === 'string' && runAgain.json.token.length > 0);
+
+      await attachText(
+        testInfo,
+        'Vault tokenı: onay, kartın gösterdiği dosya için',
+        [
+          `alice POST …/vault/e2e-y07-olmayan-dosya.txt/tokens → HTTP ${missing.status} ${missing.text.trim().slice(0, 160)}`,
+          `  bekleyen istek sayısı: ${pendingBefore} → ${pendingAfter}`,
+          '',
+          `dosya yüklendi: v${v1 && v1.version}, erişim ${v1 && v1.access_policy}`,
+          `alice POST …/vault/${TOKEN_KEY}/tokens → HTTP ${asked.status} (#${askedId})`,
+          `  kart: ${(JSON.parse(card).summary || '(yok)')}`,
+          `bob onaylar #${askedId} → HTTP ${approved.status} ${approved.json ? approved.json.status : ''}`,
+          '',
+          `dosya silindi ve yeniden yüklendi: v${v2 && v2.version}`,
+          `alice aynı isteği çalıştırır → HTTP ${run.status} ${run.text.trim().slice(0, 220)}`,
+          `GET /api/v1/change-requests?status=stale → ${staleList.some((c) => c.id === askedId) ? `#${askedId} stale` : `#${askedId} listede yok`}`,
+          `denetim change_stale: ${staleEntry ? `#${staleEntry.id} ${staleEntry.actor} — ${staleEntry.summary}` : '(kayıt yok)'}`,
+          '',
+          `alice yeniden ister → HTTP ${again.status} (#${againId})`,
+          `  kart: ${(JSON.parse(cardAgain).summary || '(yok)')}`,
+          `bob onaylar → HTTP ${approvedAgain.status}; alice çalıştırır → HTTP ${runAgain.status}, token ${minted ? 'verildi (burada gösterilmez)' : 'YOK'}`,
+        ].join('\n'),
+      );
+      expect(missing.status).toBe(404);
+      expect(missing.text).toContain('vault_file_not_found');
+      expect(pendingAfter).toBe(pendingBefore);
+      expect(asked.status).toBe(202);
+      expect(card).toContain(`v${v1.version}`);
+      expect(approved.json.status).toBe('approved');
+      expect(v2.version).toBeGreaterThan(v1.version);
+      expect(run.status).toBe(409);
+      expect(run.text).toContain('change_stale');
+      expect(run.text).not.toContain('"token"');
+      expect(staleList.some((c) => c.id === askedId)).toBe(true);
+      expect(staleEntry).toBeTruthy();
+      expect(again.status).toBe(202);
+      expect(cardAgain).toContain(`v${v2.version}`);
+      expect(runAgain.status).toBe(200);
+      expect(minted).toBe(true);
+    });
+
+    await test.step(`Ayar aktarımı: ${TOKEN_KEY} dosyasını herkese açan aktarım onay beklerken dosyaya yeni içerik yüklenir → aktarım eskiyor (409), dosya token'lı kalıyor`, async () => {
+      const exported = (await hostApi.api('/api/v1/settings/export', { key: keys.bob })).json;
+      const here = (exported.configApis || []).find((a) => a.id === env.VAULT_API);
+      const before = await vaultFile(TOKEN_KEY);
+      const file = {
+        format: 'pinvault-settings',
+        formatVersion: 1,
+        configApis: [{
+          id: here.id, port: here.port, mode: here.mode,
+          vaultFiles: [{ key: TOKEN_KEY, accessPolicy: 'public', encryption: 'plain' }],
+        }],
+      };
+      const asked = await hostApi.api('/api/v1/settings/import', { method: 'POST', key: keys.alice, rawBody: JSON.stringify(file) });
+      const importId = asked.json && asked.json.changeRequestId;
+      if (importId) created.push(importId);
+      const card = await cardOfPending(importId);
+
+      await uploadTokenFile('v3-COK-GIZLI-icerik');
+      const moved = await vaultFile(TOKEN_KEY);
+
+      const late = await hostApi.approveChange(importId, keys.bob);
+      created.splice(created.indexOf(importId), 1);
+      const after = await vaultFile(TOKEN_KEY);
+      const staleList = await hostApi.changeRequests('stale', keys.bob);
+      const staleEntry = await staleAudit(importId);
+      const versionOnCard = `v${before.version}: token, plain`;
+      await attachText(
+        testInfo,
+        'Ayar aktarımı: açtığı dosya arada yeniden yüklendi',
+        [
+          `dosya: v${before.version}, erişim ${before.access_policy}`,
+          `alice POST /api/v1/settings/import (${TOKEN_KEY} → public) → HTTP ${asked.status} (#${importId})`,
+          `  kartta "${versionOnCard}": ${card.includes(versionOnCard) ? 'var' : 'YOK'}`,
+          `dosyaya yeni içerik yüklendi (alice ister, bob onaylar): v${moved.version}, erişim ${moved.access_policy}`,
+          '',
+          `bob aktarımı onaylar #${importId} → HTTP ${late.status} ${late.text.trim().slice(0, 220)}`,
+          `dosya sonra: v${after.version}, erişim ${after.access_policy}`,
+          `GET /api/v1/change-requests?status=stale → ${staleList.some((c) => c.id === importId) ? `#${importId} stale` : `#${importId} listede yok`}`,
+          `denetim change_stale: ${staleEntry ? `#${staleEntry.id} ${staleEntry.actor} — ${staleEntry.summary}` : '(kayıt yok)'}`,
+        ].join('\n'),
+      );
+      expect(asked.status).toBe(202);
+      expect(card).toContain(versionOnCard);
+      expect(moved.version).toBeGreaterThan(before.version);
+      expect(late.status).toBe(409);
+      expect(after.access_policy).toBe('token');
+      expect(after.version).toBe(moved.version);
+      expect(staleList.some((c) => c.id === importId)).toBe(true);
+    });
+
+    await test.step(`Kayıt tokenı: ${NEW_CLIENT_ID} için onaylanan token isteği, o adla bir kimlik oluşunca çalıştırılamıyor (409); yeni kart "etkin kimlik" diyor`, async () => {
+      const askToken = () =>
+        hostApi.api('/api/v1/enrollment-tokens/generate', { method: 'POST', key: keys.alice, body: { clientId: NEW_CLIENT_ID } });
+      // Sunucunun ürettiği P12: cevabı ikili, yalnızca durum kodu okunur. İki gönderim birebir aynı olmalı.
+      const makeCert = () =>
+        hostApi.api('/api/v1/client-certs/generate', {
+          method: 'POST', key: keys.alice, body: { clientId: NEW_CLIENT_ID }, headers: { 'X-PinVault-Features': 'p12password' },
+        });
+
+      const asked = await askToken();
+      const askedId = asked.json && asked.json.changeRequestId;
+      if (askedId) created.push(askedId);
+      const card = await cardOfPending(askedId);
+      const approved = await hostApi.approveChange(askedId, keys.bob);
+
+      // Onay ile çalıştırma arasında: aynı adla bir kimlik oluşur (alice ister, bob onaylar, alice çalıştırır).
+      identityTouched = true;
+      const certAsked = await makeCert();
+      const certId = certAsked.json && certAsked.json.changeRequestId;
+      if (certId) created.push(certId);
+      const certApproved = await hostApi.approveChange(certId, keys.bob);
+      const certRun = await makeCert();
+      if (certId) created.splice(created.indexOf(certId), 1);
+      const identity = (await hostApi.api('/api/v1/client-certs', { key: keys.bob })).json.find((c) => c.id === NEW_CLIENT_ID);
+
+      const run = await askToken();
+      created.splice(created.indexOf(askedId), 1);
+      const staleList = await hostApi.changeRequests('stale', keys.bob);
+      const staleEntry = await staleAudit(askedId);
+      const minted = (await hostApi.api('/api/v1/enrollment-tokens', { key: keys.bob })).json.filter((t) => t.clientId === NEW_CLIENT_ID);
+
+      const again = await askToken();
+      const againId = again.json && again.json.changeRequestId;
+      if (againId) created.push(againId);
+      const cardAgain = await cardOfPending(againId);
+      const rejected = againId ? await hostApi.rejectChange(againId, 'E2E: kartı görmek için açıldı', keys.bob) : { status: 0 };
+      if (againId) created.splice(created.indexOf(againId), 1);
+
+      await attachText(
+        testInfo,
+        'Kayıt tokenı: onay, kartın gösterdiği kimlik için',
+        [
+          `alice POST /api/v1/enrollment-tokens/generate {"clientId":"${NEW_CLIENT_ID}"} → HTTP ${asked.status} (#${askedId})`,
+          `  kart: ${JSON.parse(card).summary || '(yok)'}`,
+          `bob onaylar #${askedId} → HTTP ${approved.status} ${approved.json ? approved.json.status : ''}`,
+          '',
+          `aynı adla sertifika: alice ister → HTTP ${certAsked.status} (#${certId}), bob onaylar → HTTP ${certApproved.status}, alice çalıştırır → HTTP ${certRun.status}`,
+          `sunucuda ${NEW_CLIENT_ID}: ${identity ? (identity.revoked ? 'iptal edilmiş' : 'etkin kimlik') : 'yok'}`,
+          '',
+          `alice token isteğini çalıştırır → HTTP ${run.status} ${run.text.trim().slice(0, 220)}`,
+          `GET /api/v1/change-requests?status=stale → ${staleList.some((c) => c.id === askedId) ? `#${askedId} stale` : `#${askedId} listede yok`}`,
+          `denetim change_stale: ${staleEntry ? `#${staleEntry.id} ${staleEntry.actor} — ${staleEntry.summary}` : '(kayıt yok)'}`,
+          `bu ad için basılmış token sayısı: ${minted.length}`,
+          '',
+          `alice yeniden ister → HTTP ${again.status} (#${againId})`,
+          `  kart: ${JSON.parse(cardAgain).summary || '(yok)'}`,
+          `bob reddeder → HTTP ${rejected.status}`,
+        ].join('\n'),
+      );
+      expect(asked.status).toBe(202);
+      expect(card).not.toContain('active identity');
+      expect(approved.json.status).toBe('approved');
+      expect(certRun.status, 'sertifika üretilmeli (sunucu P12 veriyor)').toBe(200);
+      expect(identity && !identity.revoked).toBe(true);
+      expect(run.status).toBe(409);
+      expect(run.text).toContain('change_stale');
+      expect(staleList.some((c) => c.id === askedId)).toBe(true);
+      expect(staleEntry).toBeTruthy();
+      expect(minted.length).toBe(0);
+      expect(again.status).toBe(202);
+      expect(cardAgain).toContain('active identity');
+    });
+
     await test.step('Geri alma: ayar varsayılana, politika eski değerine döner (alice ister, bob onaylar)', async () => {
       const s = await aliceAsks('/api/v1/server-settings', { values: { [SETTING]: null } });
       if (s.id) created.push(s.id);
@@ -228,6 +479,8 @@ test('Web+Terminal: ayar, atestasyon ve vault kartı eskiyor — aynı şeye iki
         await hostApi.api(POLICY_PATH, { method: 'PUT', body: { tokenTtlSeconds: originalTtl } });
       }
       if (vaultTouched) await hostApi.deleteVaultFile(env.VAULT_API, VAULT_KEY);
+      if (tokenFileTouched) await hostApi.deleteVaultFile(env.VAULT_API, TOKEN_KEY);
+      if (identityTouched) await hostApi.retireClientIdentity(NEW_CLIENT_ID);
     }
   }
 });

@@ -1,6 +1,6 @@
 PODS:
   - Flutter (1.0.0)
-  - PinVault (2.15.1)
+  - PinVault (2.20.0)
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
@@ -14,7 +14,7 @@ EXTERNAL SOURCES:
 
 SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
-  PinVault: 9618e0e0139fd7461406e732565ffd5b67f54cf9
+  PinVault: 06319dfd4c361b4800b91115c89afb0adf5294bb
 
 PODFILE CHECKSUM: 4e201998e6221ebc2720c99f7ff6c4f0160bac7a
 

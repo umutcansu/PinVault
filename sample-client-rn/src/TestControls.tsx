@@ -24,9 +24,12 @@ export function TestControls() {
   // UNPINNED_URL (varsayılan www.example.org, örnekler için ayrılmış ad) TLS konuşur ama pin
   // listesinde yok: reddedilmeli.
   const [socket, setSocket] = useState('');
-  const trySocket = (url: string) => {
+  // Üçüncü argüman React Native'e özgüdür: el sıkışmaya başlık ekler. Host ve kütüphanenin
+  // kendi başlıkları (PinVault-Token, PinVault-Proof) verilirse soket bağlanmadan reddedilmeli:
+  // Host, pinli bağlantının üstünden başka bir siteyi gösterirdi.
+  const trySocket = (url: string, headers?: Record<string, string>) => {
     setSocket(`⏳ ${url} açılıyor…`);
-    const ws = new WebSocket(url);
+    const ws = headers ? new WebSocket(url, null, { headers }) : new WebSocket(url);
     const timer = setTimeout(() => {
       setSocket(`⌛ ${url}: 15 saniyede cevap yok`);
       ws.close();
@@ -109,6 +112,18 @@ export function TestControls() {
           testID="socketUnpinnedButton"
           label="RN WebSocket: pin listesinde olmayan sunucu"
           onPress={() => trySocket(UNPINNED_URL.replace(/^https:/, 'wss:'))}
+          disabled={action.busy}
+        />
+        <Button
+          testID="socketHostHeaderButton"
+          label="RN WebSocket: Host başlığıyla (reddedilmeli)"
+          onPress={() => trySocket(`wss://${HOST.ip}:${HOST.httpsPort}/health`, { Host: 'baska-site.sample' })}
+          disabled={action.busy}
+        />
+        <Button
+          testID="socketTokenHeaderButton"
+          label="RN WebSocket: PinVault-Token başlığıyla (reddedilmeli)"
+          onPress={() => trySocket(`wss://${HOST.ip}:${HOST.httpsPort}/health`, { 'PinVault-Token': 'elle-yazilmis' })}
           disabled={action.busy}
         />
         {socket ? <Status testID="socketResult" text={socket} busy={false} /> : null}

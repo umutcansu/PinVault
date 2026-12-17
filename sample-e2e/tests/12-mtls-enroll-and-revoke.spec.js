@@ -3,12 +3,13 @@
 // geçer; dashboard'da sertifika iptal edilince aynı bağlantı reddedilir.
 const { test, expect } = require('../lib/fixtures');
 const hostApi = require('../lib/hostApi');
+const { attachText } = require('../lib/evidence');
 const env = require('../lib/env');
 
 test('mTLS: web\'de üretilen token\'la telefon kayıt olur ve bağlanır; sertifika web\'de iptal edilince bağlantı reddedilir', async ({
   app,
   dashboard,
-}) => {
+}, testInfo) => {
   const clientId = `e2e-${Date.now()}`;
   // Sunucu istemci sertifikasının CN'ini "PinVault Client: <istemci kimliği>" diye üretir.
   const cn = `CN=PinVault Client: ${clientId}`;
@@ -45,6 +46,33 @@ test('mTLS: web\'de üretilen token\'la telefon kayıt olur ve bağlanır; serti
       const status = await app.expectMtls(true);
       expect(status).toContain('HTTP 200');
       await app.snap('mTLS bağlantısı başarılı');
+    });
+
+    // 2026-12-17: adı bir cihaz kimliği olan sertifika o cihazı kanıtlamış sayılır. Telefon
+    // "e2e-…" adıyla kayıtlıyken telefonun cihaz kimliği başka bir kimliğe AD olarak verilirse
+    // o kimlik telefonun yerine geçerdi; sunucu "bir cihaz, tek etkin kimlik" kuralına yalnızca
+    // öbür yönden bakıyordu.
+    await test.step('Sunucu: telefonun cihaz kimliği başka bir kimliğe ad olarak verilemiyor (409)', async () => {
+      const mine = (await hostApi.clientCerts()).find((c) => c.id === clientId) || {};
+      const deviceUid = mine.deviceUid;
+      const made = await hostApi.api('/api/v1/client-certs/generate', {
+        method: 'POST', body: { clientId: deviceUid }, headers: { 'X-PinVault-Features': 'p12password' },
+      });
+      const after = (await hostApi.clientCerts()).find((c) => c.id === deviceUid);
+      await attachText(
+        testInfo,
+        'Telefonun cihaz kimliğiyle sertifika üretme denemesi',
+        [
+          `telefonun kaydı: kimlik ${clientId}, cihaz ${deviceUid || '(yok)'}`,
+          `POST /api/v1/client-certs/generate {"clientId":"${deviceUid}"} → HTTP ${made.status} ${made.text.trim().slice(0, 260)}`,
+          `sunucuda "${deviceUid}" adlı kimlik: ${after ? 'VAR' : 'yok'}`,
+        ].join('\n'),
+      );
+      expect(deviceUid, 'kayıt telefonun cihaz kimliğini taşımalı').toBeTruthy();
+      expect(made.status).toBe(409);
+      expect(made.json.error).toBe('device_already_enrolled');
+      expect(made.json.heldBy).toBe(clientId);
+      expect(after).toBeFalsy();
     });
 
     await test.step('Web: sertifika iptal edilir', async () => {
