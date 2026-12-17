@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — outside review 2026-12-17 and the scan after it: a WebSocket's `Host` on React Native iOS, text in a method or header that writes request lines of its own, stale approvals, a client id that is another identity's device
+## 2.21.0 — 2026-12-18 — security fixes from an outside review and the scan after it: React Native request headers and methods, approvals that go stale, one identity per device from both sides, the audit chain
 
 - **Security: React Native iOS: a WebSocket may not set `Host`, `PinVault-Token` or
   `PinVault-Proof`.** 2.19.0 refused these on `fetch` / XHR, on Android's WebSocket and

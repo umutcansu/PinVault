@@ -9,7 +9,7 @@ versioned files only your devices can open, and attestation that tells your
 app from a script — for Android, iOS, React Native and Flutter.
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.umutcansu/pinvault?label=Android)](https://central.sonatype.com/artifact/io.github.umutcansu/pinvault)
-[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.20.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
+[![SwiftPM](https://img.shields.io/badge/iOS-SwiftPM%202.21.0-F05138?logo=swift&logoColor=white)](pinvault-ios/README.md)
 [![npm](https://img.shields.io/npm/v/@umutcansu/react-native-pinvault?label=React%20Native&logo=react)](https://www.npmjs.com/package/@umutcansu/react-native-pinvault)
 [![pub.dev](https://img.shields.io/pub/v/pinvault_flutter?label=Flutter&logo=flutter)](https://pub.dev/packages/pinvault_flutter)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -38,7 +38,23 @@ PinVault moves the pins to your server and keeps the safety:
 - 🔌 **Server-agnostic.** Use the reference server (Docker, dashboard included),
   implement two endpoints in your own backend, or run fully offline with static pins.
 
-> **Latest release: 2.20.0** — the device id stays put. iOS keeps the id it
+> **Latest release: 2.21.0** — security fixes from an outside review and the
+> scan after it. See MIGRATION.md before upgrading:
+>
+> - **React Native:** on iOS a `WebSocket` may not set `Host`, `PinVault-Token`
+>   or `PinVault-Proof`; on both platforms a method or header that would write
+>   request lines of its own fails before it is sent.
+> - **Server, two-person approval:** a vault token, a certificate or an
+>   enrollment token request runs only while the file or identity its card
+>   names is unchanged (`409 change_stale`); a settings import does not open a
+>   vault file that was saved again.
+> - **Server:** a client id may not be the device id another active identity is
+>   enrolled for (`409 device_already_enrolled`); the audit chain keeps its
+>   separator out of the fields.
+> - **iOS:** `PinVault.shared.deviceId()` is new; the React Native and Flutter
+>   iOS bridges use it and need this release of the iOS library.
+>
+> **2.20.0** — the device id stays put. iOS keeps the id it
 > sends from its first read for the life of the install: Apple changes
 > `identifierForVendor` when a build is installed from Xcode or ad hoc over
 > another one, and an mTLS Config API then refused vault files and key
@@ -250,7 +266,7 @@ behaviour and the same server, so you can move between them freely.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.umutcansu:pinvault:2.20.0")
+    implementation("io.github.umutcansu:pinvault:2.21.0")
 }
 ```
 
@@ -263,7 +279,7 @@ minSdk 24, JDK 17, OkHttp 4. Java callers: see [the guide](GUIDE.md#2b-initializ
 
 ```swift
 // Package.swift — or Xcode: File → Add Package Dependencies…
-.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.20.0")
+.package(url: "https://github.com/umutcansu/PinVault.git", from: "2.21.0")
 ```
 
 iOS 14+, Swift 6, no third-party dependencies. Info.plist keys for background

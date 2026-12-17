@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.21.0 — 2026-12-18
+
+Needs the 2.21.0 core (on iOS the bridge calls the core's new
+`PinVault.shared.deviceId()`). `deviceId()` now answers the id the library sends
+to the server, on iOS the one it keeps for the life of the install. Bridge
+change: through React Native's own networking (`fetch`, XHR, axios, `WebSocket`)
+an iOS `WebSocket` may not set `Host`, `PinVault-Token` or `PinVault-Proof`, and on
+both platforms a method or header name that is not an HTTP token, or a header
+value with a control character other than a tab, fails the request before it is
+sent. From the core: approval and enrollment rules on the reference server. See the core's
+MIGRATION.md.
+
 ## 2.20.0 — 2026-12-14
 
 Needs the 2.20.0 core. No bridge API change. A `clientCertRenewal` event can
