@@ -361,7 +361,9 @@ class PinVault {
 
   // ── Enrollment ────────────────────────────────────────────────────────────
 
-  /// The device id PinVault sends (`ANDROID_ID` / `identifierForVendor`, lowercased).
+  /// The device id PinVault sends: `ANDROID_ID`; on iOS `identifierForVendor`,
+  /// lowercased, as it was first read on this install (it stays when iOS
+  /// changes the vendor id under a test build installed over another).
   static Future<String?> deviceId() =>
       _call<String?>(() => _channel.invokeMethod<String?>('deviceId'));
 

@@ -285,13 +285,10 @@ public class SwiftPinVaultFlutterPlugin: NSObject, FlutterPlugin {
             handleFetch(json, result: result)
 
         case "deviceId":
-            run(result) {
-                #if canImport(UIKit)
-                return await MainActor.run { UIDevice.current.identifierForVendor?.uuidString.lowercased() }
-                #else
-                return nil
-                #endif
-            }
+            // The id the library sends, kept from the first read on this install — not
+            // the vendor id as it is now, which changes under an enrolled certificate
+            // when a test build is installed over another (2.20.0, GitHub #6).
+            run(result) { await PinVault.shared.deviceId() }
 
         case "enrollForResult":
             let args = call.arguments as? [String: Any]

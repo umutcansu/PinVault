@@ -1697,6 +1697,21 @@ extension PinVault {
         DeviceIdentity.deviceId()
     }
 
+    /// The device id this install presents to a Config API (`X-Device-Id`,
+    /// `deviceUid` at enrollment): `identifierForVendor`, lowercased, as it was
+    /// first read on this install. It is NOT always what `UIDevice` answers
+    /// now: Apple changes the vendor id when a test build is installed over
+    /// another, and the library keeps sending the one the server bound to the
+    /// certificate. An app that shows the id to an operator, or sends it to
+    /// its own backend to have tokens or host lists made for the device, must
+    /// take it from here. Works before `start`. nil where there is none
+    /// (macOS) or while it cannot be read (before the first unlock after a
+    /// restart).
+    public func deviceId() async -> String? {
+        await DeviceIdentity.warmUp()
+        return DeviceIdentity.deviceId()
+    }
+
     /// Called whenever the scheduled tasks change (to rewrite `report.json`).
     @_spi(PinVaultE2E)
     public func e2eSetScheduledTasksObserver(_ observer: (@Sendable () -> Void)?) {

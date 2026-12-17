@@ -315,13 +315,10 @@ public final class PinVaultBridge: NSObject {
     // MARK: enrollment
 
     @objc public func deviceId(resolve: @escaping Resolve, reject: @escaping Reject) {
-        run(resolve, reject) {
-            #if canImport(UIKit)
-            return await MainActor.run { UIDevice.current.identifierForVendor?.uuidString.lowercased() }
-            #else
-            return nil
-            #endif
-        }
+        // The id the library sends, kept from the first read on this install — not
+        // the vendor id as it is now, which changes under an enrolled certificate
+        // when a test build is installed over another (2.20.0, GitHub #6).
+        run(resolve, reject) { await PinVault.shared.deviceId() }
     }
 
     @objc public func enrollForResult(_ token: String, label: String?, resolve: @escaping Resolve, reject: @escaping Reject) {

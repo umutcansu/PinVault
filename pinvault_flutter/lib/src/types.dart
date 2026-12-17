@@ -1079,6 +1079,10 @@ class ConfigUpdateEvent extends PinVaultConnectionEvent {
 }
 
 class ClientCertRenewalEvent extends PinVaultConnectionEvent {
+  /// `RENEWED`, `NOT_NEEDED`, `REENROLL_REQUIRED`, `DEVICE_ID_NOT_BOUND` (the
+  /// server does not bind the device id this install sends to its
+  /// certificate: nothing is deleted, the device has to enroll again) or
+  /// `FAILED`.
   final String status;
   final int notAfterEpochMs;
   final String? via;

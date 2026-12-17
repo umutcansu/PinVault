@@ -272,7 +272,11 @@ export async function fetch(url: string, init: PinVaultRequestInit = {}): Promis
 
 // ── Enrollment ──────────────────────────────────────────────────────────────
 
-/** The device id PinVault sends (`ANDROID_ID` / `identifierForVendor`, lowercased). */
+/**
+ * The device id PinVault sends: `ANDROID_ID`; on iOS `identifierForVendor`,
+ * lowercased, as it was first read on this install (it stays when iOS changes
+ * the vendor id under a test build installed over another).
+ */
 export const deviceId = (): Promise<string | null> => call(NativePinVault.deviceId());
 
 /**
