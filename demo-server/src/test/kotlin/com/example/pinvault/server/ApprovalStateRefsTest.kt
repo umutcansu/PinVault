@@ -199,4 +199,249 @@ class ApprovalStateRefsTest {
         assertEquals(listOf(clean), replays)
         dbFile.delete()
     }
+
+    // ── Review 2026-12-17, F3: a vault token is run by its requester up to a day after its approval ──
+
+    private val tokenBody = """{"deviceId":"dev-1"}"""
+
+    private fun upload(h: GovernanceHarness, key: String, content: String) {
+        val put = h.call("PUT", "/api/v1/config-apis/${h.scope}/vault/$key?policy=token&encryption=plain", ALICE,
+            content.toByteArray(), contentType = "application/octet-stream")
+        assertEquals(202, put.status, put.body)
+        assertEquals("applied", h.approve(put.changeRequestId).json["status"]!!.jsonPrimitive.content)
+    }
+
+    private fun applied(h: GovernanceHarness, method: String, path: String, json: String? = null) {
+        val asked = if (json == null) h.call(method, path, ALICE) else h.call(method, path, ALICE, json)
+        assertEquals(202, asked.status, asked.body)
+        assertEquals("applied", h.approve(asked.changeRequestId).json["status"]!!.jsonPrimitive.content)
+    }
+
+    /** The token request for [key], approved and not yet run. */
+    private fun approvedToken(h: GovernanceHarness, key: String): Long {
+        val asked = h.call("POST", "/api/v1/config-apis/${h.scope}/vault/$key/tokens", ALICE, tokenBody)
+        assertEquals(202, asked.status, asked.body)
+        assertNotNull(h.detail(asked.changeRequestId)[ApprovalService.STATE_REFS], "the card records what it names")
+        assertEquals("approved", h.approve(asked.changeRequestId).json["status"]!!.jsonPrimitive.content)
+        return asked.changeRequestId
+    }
+
+    private fun run(h: GovernanceHarness, key: String) = h.call("POST", "/api/v1/config-apis/${h.scope}/vault/$key/tokens", ALICE, tokenBody)
+
+    @Test
+    fun `no approval is asked for a vault token of a file that is not there`() {
+        GovernanceHarness(dir).use { h ->
+            val asked = run(h, "unborn-secret.txt")
+            assertEquals(404, asked.status, asked.body)
+            assertEquals("vault_file_not_found", asked.json["error"]!!.jsonPrimitive.content)
+            assertTrue(h.changeRequests.list(null).isEmpty(), "nothing waits for an approver")
+        }
+    }
+
+    @Test
+    fun `an approved vault token request does not outlive the file it was approved for`() {
+        GovernanceHarness(dir).use { h ->
+            val path = "/api/v1/config-apis/${h.scope}/vault/corp.key"
+            upload(h, "corp.key", "harmless-v1")
+            val id = approvedToken(h, "corp.key")
+            val card = h.changeRequest(id).summary
+            assertTrue(card.contains("v1, access token, encryption plain"), card)
+
+            // The file is deleted — its tokens with it — and another one is uploaded under the name.
+            applied(h, "DELETE", path)
+            upload(h, "corp.key", "NEW-CONFIDENTIAL-CORP-KEY")
+
+            val late = run(h, "corp.key")
+            assertEquals(409, late.status, late.body)
+            assertEquals("change_stale", late.json["error"]!!.jsonPrimitive.content)
+            assertTrue(late.body.contains("vault file corp.key", ignoreCase = true), late.body)
+            assertEquals("stale", status(h, id))
+            assertTrue(h.vaultTokens.listForFile(h.scope, "corp.key").isEmpty(), "no token was minted for the new file")
+            assertTrue(h.actions().contains("change_stale"))
+
+            // Sent once more it is a new request, with a card for the file that is there now.
+            val fresh = run(h, "corp.key")
+            assertEquals(202, fresh.status, fresh.body)
+            assertTrue(h.changeRequest(fresh.changeRequestId).summary.contains("v2,"), h.changeRequest(fresh.changeRequestId).summary)
+        }
+    }
+
+    @Test
+    fun `an approved vault token request is stale once the file was saved again`() {
+        GovernanceHarness(dir).use { h ->
+            upload(h, "feed.json", "v1")
+            val id = approvedToken(h, "feed.json")
+            upload(h, "feed.json", "v2")
+            assertEquals(409, run(h, "feed.json").status)
+            assertEquals("stale", status(h, id))
+            assertTrue(h.vaultTokens.listForFile(h.scope, "feed.json").isEmpty())
+        }
+    }
+
+    @Test
+    fun `a vault token request is stale at approval when the file was replaced in between`() {
+        GovernanceHarness(dir).use { h ->
+            upload(h, "feed.json", "v1")
+            val asked = run(h, "feed.json")
+            assertEquals(202, asked.status, asked.body)
+            upload(h, "feed.json", "v2")
+            val late = h.approve(asked.changeRequestId)
+            assertEquals(409, late.status, late.body)
+            assertEquals("stale", status(h, asked.changeRequestId))
+        }
+    }
+
+    @Test
+    fun `an approved vault token request for an alias does not outlive the alias`() {
+        GovernanceHarness(dir).use { h ->
+            val alias = "/api/v1/config-apis/${h.scope}/vault-aliases/active-feed"
+            upload(h, "public-feed", "open")
+            upload(h, "prod-feed", "RESTRICTED")
+            applied(h, "PUT", alias, """{"target":"public-feed"}""")
+            val id = approvedToken(h, "active-feed")
+            assertTrue(h.changeRequest(id).summary.contains("active-feed is an alias: the token opens file public-feed now"), h.changeRequest(id).summary)
+
+            applied(h, "DELETE", alias)
+            applied(h, "PUT", alias, """{"target":"prod-feed"}""")
+
+            val late = run(h, "active-feed")
+            assertEquals(409, late.status, late.body)
+            assertTrue(late.body.contains("vault alias active-feed", ignoreCase = true), late.body)
+            assertEquals("stale", status(h, id))
+            assertTrue(h.vaultTokens.listForFile(h.scope, "active-feed").isEmpty())
+        }
+    }
+
+    @Test
+    fun `an approved vault token request runs once while its file is as it was`() {
+        GovernanceHarness(dir).use { h ->
+            upload(h, "model.bin", "v1")
+            val id = approvedToken(h, "model.bin")
+            // Another file of the scope changes: not what this card names.
+            upload(h, "other.bin", "x")
+            val answer = run(h, "model.bin")
+            assertEquals(200, answer.status, answer.body)
+            assertNotNull(answer.json["token"])
+            assertEquals(1, h.vaultTokens.listForFile(h.scope, "model.bin").size)
+            h.eventually("the run is recorded") { status(h, id) == "applied" }
+        }
+    }
+
+    // ── Scan 2026-12-17: a certificate or an enrollment token for a client id ──
+    // Both run when their requester sends them again, up to a day after the
+    // approval, and both hand over an identity: a generated certificate takes
+    // the id at once (the keys it held are retired), a token lets whoever holds
+    // it enroll as the id. Their cards said "a new identity" whatever the id
+    // was, and nothing was compared at the run.
+
+    private val generate = "/api/v1/client-certs/generate"
+    private val mintToken = "/api/v1/enrollment-tokens/generate"
+    private val enrolledAt = "2026-12-17T10:00:00Z"
+
+    @Test
+    fun `the card of a certificate or a token for an active identity says whose place it takes`() {
+        GovernanceHarness(dir).use { h ->
+            h.clientCerts.add("kiosk-1", "kiosk-1", "AA:BB:CC:DD", enrolledAt, deviceUid = "dev-9")
+            for (path in listOf(generate, mintToken)) {
+                val asked = h.call("POST", path, ALICE, """{"clientId":"kiosk-1"}""")
+                assertEquals(202, asked.status, asked.body)
+                val card = h.changeRequest(asked.changeRequestId).summary
+                assertTrue(card.contains("active identity"), card)
+                assertTrue(card.contains("dev-9"), "the device it is enrolled for: $card")
+                assertNotNull(h.detail(asked.changeRequestId)[ApprovalService.STATE_REFS], "the card records what it names")
+            }
+        }
+    }
+
+    @Test
+    fun `an id that is the device another identity is enrolled for gets no certificate request, and its token card says so`() {
+        GovernanceHarness(dir).use { h ->
+            h.clientCerts.add("kiosk-1", "kiosk-1", "AA:BB:CC:DD", enrolledAt, deviceUid = "dev-9")
+            // The certificate would be refused when it runs: no approval is asked for it.
+            val made = h.call("POST", generate, ALICE, """{"clientId":"dev-9"}""")
+            assertEquals(409, made.status, made.body)
+            assertTrue(made.body.contains("device_already_enrolled"), made.body)
+            assertTrue(h.changeRequests.list("pending").isEmpty(), "no request was stored")
+            // A token is used later, when the holder may be gone: its card says who holds the device now.
+            val asked = h.call("POST", mintToken, ALICE, """{"clientId":"dev-9"}""")
+            assertEquals(202, asked.status, asked.body)
+            val card = h.changeRequest(asked.changeRequestId).summary
+            assertTrue(card.contains("kiosk-1"), "the identity that holds the device: $card")
+        }
+    }
+
+    @Test
+    fun `a certificate approved for a new id is not made once the id became an identity`() {
+        GovernanceHarness(dir).use { h ->
+            val body = """{"clientId":"new-1"}"""
+            val asked = h.call("POST", generate, ALICE, body)
+            assertEquals(202, asked.status, asked.body)
+            assertEquals("approved", h.approve(asked.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            // A device enrolls under the id before the requester comes back.
+            h.clientCerts.add("new-1", "new-1", "11:22:33:44", enrolledAt, deviceUid = "dev-1")
+
+            val late = h.call("POST", generate, ALICE, body)
+            assertEquals(409, late.status, late.body)
+            assertTrue(late.body.contains("change_stale"), late.body)
+            assertEquals("stale", status(h, asked.changeRequestId))
+            assertEquals("11:22:33:44", h.clientCerts.get("new-1")!!.fingerprint, "the device's certificate is still the id's")
+        }
+    }
+
+    @Test
+    fun `an enrollment token approved for a new id is not minted once the id became an identity`() {
+        GovernanceHarness(dir).use { h ->
+            val body = """{"clientId":"new-2"}"""
+            val asked = h.call("POST", mintToken, ALICE, body)
+            assertEquals(202, asked.status, asked.body)
+            assertEquals("approved", h.approve(asked.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            h.clientCerts.add("new-2", "new-2", "11:22:33:44", enrolledAt)
+
+            val late = h.call("POST", mintToken, ALICE, body)
+            assertEquals(409, late.status, late.body)
+            assertEquals("stale", status(h, asked.changeRequestId))
+            assertTrue(h.enrollmentTokens.getAll().isEmpty(), "no token was minted")
+        }
+    }
+
+    @Test
+    fun `an enrollment token request is stale at approval when its id became an identity in between`() {
+        GovernanceHarness(dir).use { h ->
+            val asked = h.call("POST", mintToken, ALICE, """{"clientId":"new-3"}""")
+            assertEquals(202, asked.status, asked.body)
+            h.clientCerts.add("new-3", "new-3", "11:22:33:44", enrolledAt)
+            val late = h.approve(asked.changeRequestId)
+            assertEquals(409, late.status, late.body)
+            assertEquals("stale", status(h, asked.changeRequestId))
+        }
+    }
+
+    @Test
+    fun `an enrollment token approved for a new id is minted while the id is as it was`() {
+        GovernanceHarness(dir).use { h ->
+            val body = """{"clientId":"new-4","deviceUid":"dev-4"}"""
+            val asked = h.call("POST", mintToken, ALICE, body)
+            assertEquals(202, asked.status, asked.body)
+            assertEquals("approved", h.approve(asked.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            // Another identity enrolls: not what this card names.
+            h.clientCerts.add("someone-else", "someone-else", "55:66", enrolledAt, deviceUid = "dev-5")
+            val answer = h.call("POST", mintToken, ALICE, body)
+            assertEquals(200, answer.status, answer.body)
+            assertNotNull(answer.json["token"])
+            assertEquals(1, h.enrollmentTokens.getAll().size)
+        }
+    }
+
+    @Test
+    fun `a certificate is not generated or uploaded under the device id of another identity`() {
+        GovernanceHarness(dir, required = 1).use { h ->
+            h.clientCerts.add("kiosk-1", "kiosk-1", "AA:BB:CC:DD", enrolledAt, deviceUid = "dev-9")
+            val made = h.call("POST", generate, ALICE, """{"clientId":"dev-9"}""")
+            assertEquals(409, made.status, made.body)
+            assertTrue(made.body.contains("device_already_enrolled"), made.body)
+            assertTrue(made.body.contains("kiosk-1"), "names the identity that holds the device: ${made.body}")
+            assertEquals(null, h.clientCerts.get("dev-9"))
+            assertTrue(h.actions().none { it == "client_cert_generated" }, h.actions().toString())
+        }
+    }
 }

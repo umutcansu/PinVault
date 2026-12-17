@@ -31,6 +31,8 @@ internal object TokenEnrollment {
     private const val INVALID_ID_MESSAGE = "Letters, digits, '.', '_', ':' and '-' only, at most 64."
     private const val DEVICE_ALREADY_ENROLLED =
         """{"error":"device_already_enrolled","message":"This device is enrolled under another client id. Ask an administrator to revoke it, then retry with the same token."}"""
+    private const val CLIENT_ID_IS_A_DEVICE =
+        """{"error":"device_already_enrolled","message":"This client id is the device id of another enrolled identity. Ask an administrator to revoke that identity, or for a token under another client id."}"""
     private const val REVOKED =
         """{"error":"revoked","message":"This client id was revoked. Ask an administrator for a new one."}"""
 
@@ -91,6 +93,15 @@ internal object TokenEnrollment {
         val holder = device?.let { clientCertStore?.blockingHolderOf(it, exceptId = clientId, mayDisplace = mayDisplace) }
         if (holder != null) {
             return refused(HttpStatusCode.Conflict, DEVICE_ALREADY_ENROLLED, "Enrollment of $clientId refused: device $device is enrolled as $holder")
+        }
+        // The same rule from the other side: the client id is itself the device id
+        // another active identity is enrolled for (a certificate whose id is a device
+        // id proves that device). With device == clientId the check above was this one.
+        if (device != clientId) {
+            clientCertStore?.activeHolderOf(clientId, exceptId = clientId)?.let { idHolder ->
+                return refused(HttpStatusCode.Conflict, CLIENT_ID_IS_A_DEVICE,
+                    "Enrollment of $clientId refused: $clientId is the device id identity $idHolder is enrolled for")
+            }
         }
         return Checked.Passed(device)
     }

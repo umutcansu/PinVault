@@ -59,8 +59,22 @@ fun Route.clientCertAdminRoutes(
 ) {
     fun revoked(id: String) = clientCertStore.get(id)?.revoked == true || clientIdentityStore?.get(id)?.revoked == true
 
+    /**
+     * The identity enrolled for the device whose id is [id], or null: a
+     * certificate under a client id that is another active identity's device
+     * id would stand for that device (scan 2026-12-17; the statement that
+     * writes refuses it too).
+     */
+    fun heldAsDevice(id: String): String? = clientCertStore.activeHolderOf(id, exceptId = id)?.let { holder ->
+        buildJsonObject {
+            put("error", "device_already_enrolled")
+            put("message", "Client id $id is the device id identity $holder is enrolled for. Revoke $holder first, or use another id.")
+            put("heldBy", holder)
+        }.toString()
+    }
+
     /** Why an upload under [id] would replace something that exists, or null. */
-    fun uploadConflict(id: String): String? = when {
+    fun uploadConflict(id: String): String? = heldAsDevice(id) ?: when {
         clientCertStore.get(id)?.revoked == false || clientIdentityStore?.get(id)?.revoked == false ->
             """{"error":"client_id_in_use","message":"This client id is an active identity. Revoke and forget it first, or use another id."}"""
         certService.getTrustStore()?.containsAlias(id.lowercase()) == true ->
@@ -78,6 +92,8 @@ fun Route.clientCertAdminRoutes(
         if (isReservedClientId(clientId)) return@post call.respondJson(RESERVED_CLIENT_ID, HttpStatusCode.BadRequest)
         // Before anything is generated: a revoked id stays revoked.
         if (revoked(clientId)) return@post call.respondJson(REVOKED_ID, HttpStatusCode.Conflict)
+        // ...and an id that is another identity's device is not handed to whoever gets this P12.
+        heldAsDevice(clientId)?.let { return@post call.respondJson(it, HttpStatusCode.Conflict) }
 
         // The dashboard negotiates and shows the one-off password once; an API client without the feature needs CLIENT_P12_PASSWORD.
         val wrapping = P12Transfer.wrappingFor(call)
@@ -85,8 +101,9 @@ fun Route.clientCertAdminRoutes(
         // Issued by the client CA: nothing is added to the truststore.
         val result = certService.generateClientCertificate(clientId, wrapping.password)
         // Never over a revoked row: a revocation that landed after the check above stays.
+        // Nor under an id that became another identity's device since then.
         if (!clientCertStore.addUnlessRevoked(clientId, result.commonName, result.fingerprint, Instant.now().toString())) {
-            return@post call.respondJson(REVOKED_ID, HttpStatusCode.Conflict)
+            return@post call.respondJson(heldAsDevice(clientId) ?: REVOKED_ID, HttpStatusCode.Conflict)
         }
         val now = Instant.now().toString()
         // Replacing an identity enrolled over a device-held key: that key is retired, as on enrollment.

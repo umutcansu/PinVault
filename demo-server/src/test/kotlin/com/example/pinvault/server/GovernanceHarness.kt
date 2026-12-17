@@ -133,7 +133,7 @@ class GovernanceHarness(
     val describer = ChangeDescriber(pins, planner, liveGate, ::stateOf, vaultFiles, vaultTokens, audit = audit, snapshots = snapshots,
         settingsSaved = { settings.values() }, attestation = attestation, attestedDevices = attestedDevices, hostAcl = hostAcl,
         deviceKeyOf = { s, device, userAuth -> (if (userAuth) deviceKeys.userAuthKeys() else deviceKeys).get(device, s)?.publicKeyPem },
-        settingsTransfer = transfer)
+        settingsTransfer = transfer, clientCerts = clientCerts)
     val approvals = ApprovalService(
         // The port is not known yet: the server below binds a free one itself, and an approved
         // request is replayed to wherever it bound ([port], read when a replay happens).

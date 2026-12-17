@@ -1067,4 +1067,60 @@ class DeviceRevocationTest {
         certService.generateClientCertificate("p12-after-move", "pw")
         assertNotNull(certService.getTrustStore()!!.getCertificate(CertificateService.CLIENT_CA_ALIAS))
     }
+
+    // ── Scan 2026-12-17: a client id that is the device of another identity ──
+    // "Client id = device id" proves the device (certificateProvenFor), and the
+    // one-holder rule looked one way only: a DEVICE id against the other
+    // identities. A new CLIENT id equal to the device another active identity
+    // is enrolled for went through — by a token used from another phone, or a
+    // certificate an administrator generated — and counted as that device.
+
+    @Test
+    fun `a client id that is the device another identity is enrolled for is refused`() = testApplication {
+        configureApp()
+        assertEquals(HttpStatusCode.OK, tokenEnroll("kiosk-1", deviceKey(), deviceUid = "victim-dev", boundTo = "victim-dev").status)
+
+        // A token for a client id equal to that device id, used from another phone, or naming no device.
+        val other = tokenEnroll("victim-dev", deviceKey(), deviceUid = "other-phone")
+        assertEquals(HttpStatusCode.Conflict, other.status, other.bodyAsText())
+        assertTrue(other.bodyAsText().contains("device_already_enrolled"), other.bodyAsText())
+        assertEquals(HttpStatusCode.Conflict, tokenEnroll("victim-dev", deviceKey()).status)
+        assertNull(clientCertStore.get("victim-dev"))
+        // The statement that writes refuses it whoever asks (certificate generation, upload, a race past the check).
+        assertFalse(clientCertStore.addUnlessRevoked("victim-dev", "cn", "fp", Instant.now().toString()))
+        assertNull(clientCertStore.get("victim-dev"))
+        assertFalse(com.example.pinvault.server.route.certificateProvenFor("victim-dev", "victim-dev", clientCertStore))
+        assertEquals("kiosk-1", clientCertStore.activeHolderOf("victim-dev", exceptId = "nobody"))
+
+        // The holder revoked: the id is free again.
+        client.delete("/api/v1/client-certs/kiosk-1")
+        assertTrue(clientCertStore.addUnlessRevoked("victim-dev", "cn", "fp", Instant.now().toString()))
+    }
+
+    @Test
+    fun `an identity that only claimed a device holds its id as a client id too, until a bound token takes it`() = testApplication {
+        configureApp()
+        assertEquals(HttpStatusCode.OK, tokenEnroll("claimer", deviceKey(), deviceUid = "dev-x").status)
+        assertFalse(clientCertStore.get("claimer")!!.deviceUidProven)
+        // Neither a generated certificate nor an unbound token under the id "dev-x".
+        assertFalse(clientCertStore.addUnlessRevoked("dev-x", "cn", "fp", Instant.now().toString()))
+        assertEquals(HttpStatusCode.Conflict, tokenEnroll("dev-x", deviceKey(), deviceUid = "dev-x").status)
+        // A token an administrator bound to the device proves it: the claim goes, the id is the device's.
+        val bound = tokenEnroll("dev-x", deviceKey(), deviceUid = "dev-x", boundTo = "dev-x")
+        assertEquals(HttpStatusCode.OK, bound.status, bound.bodyAsText())
+        assertNull(clientCertStore.get("claimer")!!.deviceUid)
+        assertTrue(com.example.pinvault.server.route.certificateProvenFor("dev-x", "dev-x", clientCertStore))
+    }
+
+    @Test
+    fun `re-enrolling an identity under its own id, and an id equal to its own device, still work`() = testApplication {
+        configureApp()
+        // Client id and device id the same (what open mode writes), enrolled again with a new token.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("phone-7", deviceKey(), deviceUid = "phone-7").status)
+        assertEquals(HttpStatusCode.OK, tokenEnroll("phone-7", deviceKey(), deviceUid = "phone-7").status)
+        // An identity with another device id, replaced under the same client id.
+        assertEquals(HttpStatusCode.OK, tokenEnroll("kiosk-2", deviceKey(), deviceUid = "dev-2").status)
+        assertEquals(HttpStatusCode.OK, tokenEnroll("kiosk-2", deviceKey(), deviceUid = "dev-2").status)
+        assertTrue(clientCertStore.addUnlessRevoked("kiosk-2", "cn", "fp-new", Instant.now().toString()))
+    }
 }

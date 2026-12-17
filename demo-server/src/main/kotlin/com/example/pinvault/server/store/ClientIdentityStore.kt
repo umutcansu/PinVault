@@ -733,13 +733,25 @@ class ClientIdentityStore(private val db: DatabaseManager) {
  * does ANY active identity whose client id is that device id: a device id
  * equal to another identity's client id would pass that identity's
  * `X-Device-Id` binding).
+ *
+ * The same rule from the other side (scan 2026-12-17): the client id being
+ * written may not be the device id ANOTHER active identity is enrolled for,
+ * whatever device id this row carries or none. A certificate whose client id
+ * is a device id proves that device (`certificateProvenFor`), so a token
+ * used from another phone, or a certificate an administrator generated,
+ * under such an id counted as the device the other identity holds. A
+ * claimant goes first only where a proof displaces it
+ * ([displaceUnprovenClaims], before this statement, same transaction).
  */
 internal const val CLIENT_CERT_UPSERT_UNLESS_REVOKED = """
     INSERT INTO client_certs (id, common_name, fingerprint, created_at, revoked, device_alias, device_uid, device_uid_proven)
     SELECT ?1, ?2, ?3, ?4, 0, ?5, ?6, ?7
-    WHERE ?6 IS NULL OR NOT EXISTS (
+    WHERE (?6 IS NULL OR NOT EXISTS (
         SELECT 1 FROM client_certs o
         WHERE o.revoked = 0 AND o.id <> ?1 AND (o.device_uid = ?6 OR o.id = ?6)
+    )) AND NOT EXISTS (
+        SELECT 1 FROM client_certs o
+        WHERE o.revoked = 0 AND o.id <> ?1 AND o.device_uid = ?1
     )
     ON CONFLICT(id) DO UPDATE SET
         common_name = excluded.common_name,

@@ -395,6 +395,32 @@ class SettingsTransferTest {
         lockedByEnvironment = { false }
     )
 
+    /**
+     * Review 2026-12-17, F2: the import's vault lines compared policy and
+     * encryption only, so a relaxation asked against a placeholder opened the
+     * secret that was uploaded under the same strict policy before the approval
+     * — what `vault_policy` refuses since 2026-12-12 (F3).
+     */
+    @Test
+    fun `an import that relaxes a vault file is stale once the file was saved again`() {
+        harness("dst").use { h ->
+            h.vaultFiles.put(h.scope, "secret.json", "placeholder".toByteArray(), accessPolicy = "token", encryption = "plain")
+            val body = """{"format":"pinvault-settings","formatVersion":1,"configApis":[{"id":"${h.scope}","port":8091,"mode":"tls",
+                "vaultFiles":[{"key":"secret.json","version":1,"accessPolicy":"public","encryption":"plain"}]}]}"""
+            val pending = h.call("POST", "/api/v1/settings/import", ALICE, body)
+            assertEquals(202, pending.status, pending.body)
+            assertTrue(h.changeRequest(pending.changeRequestId).detail.contains("v1: token, plain"), "the card names the version it opens")
+
+            h.vaultFiles.put(h.scope, "secret.json", "TOP-SECRET-PROD-KEY-V2".toByteArray(), accessPolicy = "token", encryption = "plain")
+
+            val late = h.approve(pending.changeRequestId)
+            assertEquals(409, late.status, late.body)
+            assertEquals("stale", h.changeRequest(pending.changeRequestId).status)
+            assertEquals("token", h.vaultFiles.meta(h.scope, "secret.json")!!.accessPolicy, "v2 kept the policy it was uploaded under")
+            assertTrue(h.actions().none { it == "settings_imported" || it == "vault_policy_changed" }, h.actions().toString())
+        }
+    }
+
     @Test
     fun `settings, an attestation policy or a vault file that moved after the plan stop the import before anything is written`() {
         harness("dst", required = 1).use { h ->
@@ -427,6 +453,8 @@ class SettingsTransferTest {
             assertEquals(mapOf("PIN_LIVE_CHECK" to "enforce"), h.settings.values(), "the other admin's setting is not reverted")
             stale { h.attestationPolicies.put(h.scope, h.attestation.policyFor(h.scope).copy(attestIntervalSeconds = 1800), "bob") }
             assertEquals(1800, h.attestation.policyFor(h.scope).attestIntervalSeconds)
+            // The same policy, another content (review 2026-12-17, F2): the relaxation was planned for what was there.
+            stale { h.vaultFiles.put(h.scope, "model.bin", "another content".toByteArray(), accessPolicy = "token", encryption = "plain") }
             stale { h.vaultFiles.updatePolicy(h.scope, "model.bin", "token", "plain"); h.vaultFiles.delete(h.scope, "model.bin") }
             assertTrue(h.actions().none { it == "settings_imported" })
 

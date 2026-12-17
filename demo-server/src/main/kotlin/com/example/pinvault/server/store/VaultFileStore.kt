@@ -194,7 +194,7 @@ class VaultFileStore(
      * version every device fetches it again, in the new form and under the
      * new policy. Setting the same values again changes nothing.
      */
-    fun updatePolicy(configApiId: String, key: String, accessPolicy: String, encryption: String): Boolean {
+    fun updatePolicy(configApiId: String, key: String, accessPolicy: String, encryption: String, ifVersion: Int? = null): Boolean {
         // One IMMEDIATE transaction: the content read here is written back. An
         // upload that landed in between was silently undone.
         db.immediateConnection().use { conn ->
@@ -202,6 +202,8 @@ class VaultFileStore(
             try {
             versionWatermark(conn, configApiId, key)   // first statement: takes the write lock
             val current = get(configApiId, key) ?: return false   // content already decrypted
+            // [ifVersion]: the caller decided against that version; another content is not what it decided about.
+            if (ifVersion != null && current.version != ifVersion) return false
             val storedContent = storedForm(configApiId, key, encryption, current.content)
             conn.prepareStatement("""
                 UPDATE vault_files

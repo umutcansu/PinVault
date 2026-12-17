@@ -374,6 +374,9 @@ class ApprovalService(
      * same method, path, query and body — spent so that it runs exactly once;
      * null when there is none (the request then waits for approval like any
      * other). Only for [PinAffectingRoutes.requesterRun] operations.
+     *
+     * @throws Refused 409 when what its card names by reference changed since
+     *   it was requested; the request is then `stale` and never runs.
      */
     @Synchronized
     fun claim(requestedBy: String, method: String, canonicalPath: String, query: String, body: ByteArray): ChangeRequest? {
@@ -383,8 +386,31 @@ class ApprovalService(
                 PinAffectingRoutes.canonicalPath(cr.path) == canonicalPath && cr.query == query &&
                 java.security.MessageDigest.isEqual(store.body(cr.id) ?: ByteArray(0), body)
         } ?: return null
+        // What the card names by reference, once more: the approval may be a day
+        // old (ttlHours), and the run acts on what is there NOW. Compared at
+        // approval only, an approved request outlived the file it was approved
+        // for (review 2026-12-17, F3).
+        movedRef(match)?.let { ref ->
+            if (store.decideIfPending(match.id, "stale", requestedBy, Instant.now().toString(),
+                    "what the change acts on changed since the request was made ($ref)", null, null)) {
+                audit.record("change_stale", "#${match.id} not run: ${describeRef(ref)} changed since it was requested — ${match.summary}",
+                    match.configApiId, "${match.method} ${match.path}", actor = requestedBy)
+            }
+            throw Refused(HttpStatusCode.Conflict, "${describeRef(ref).replaceFirstChar { it.uppercase() }} changed after #${match.id} was requested: " +
+                "its card no longer says what it would do. Ask for a fresh request.")
+        }
         return if (store.claimApproved(match.id, match.approvedBy.lastOrNull(), Instant.now().toString())) match else null
     }
+
+    /**
+     * The first reference on the card of [cr] ([Description.stateRefs]) whose
+     * object is no longer as it was when the card was made; null when none
+     * moved or the card records none. A card that cannot be read counts as moved.
+     */
+    private fun movedRef(cr: ChangeRequest): String? = runCatching {
+        ((kotlinx.serialization.json.Json.parseToJsonElement(cr.detail) as JsonObject)[STATE_REFS] as? JsonObject)
+            ?.entries?.firstOrNull { (ref, then) -> (then as kotlinx.serialization.json.JsonPrimitive).content != (stateOf(ref) ?: MISSING_STATE) }?.key
+    }.getOrElse { "(unreadable)" }
 
     /** An approved request as it was stored, for its requester to send again ([approvedRequest]). */
     @kotlinx.serialization.Serializable
@@ -511,10 +537,7 @@ class ApprovalService(
         }
         // What the card names by reference (the bootstrap certificate, a port,
         // a vault file, a device key): fingerprinted again now.
-        val movedRef = runCatching {
-            ((kotlinx.serialization.json.Json.parseToJsonElement(cr.detail) as JsonObject)[STATE_REFS] as? JsonObject)
-                ?.entries?.firstOrNull { (ref, then) -> (then as kotlinx.serialization.json.JsonPrimitive).content != (stateOf(ref) ?: MISSING_STATE) }?.key
-        }.getOrElse { "(unreadable)" }
+        val movedRef = movedRef(cr)
         if (movedRef != null) {
             store.decideIfPending(id, "stale", approver, Instant.now().toString(), "what the change acts on changed since the request was made ($movedRef)", null, null)
             audit.record("change_stale", "#$id not applied: ${describeRef(movedRef)} changed since it was requested — ${cr.summary}",
@@ -646,6 +669,8 @@ class ApprovalService(
                 "bootstrap" -> "the Config API TLS certificate (bootstrap pins and backup key)"
                 "port" -> "what listens on port ${parts.getOrNull(1)}"
                 "vault" -> "vault file ${parts.getOrNull(2)} of ${parts.getOrNull(1)}"
+                "vault-alias" -> "vault alias ${parts.getOrNull(2)} of ${parts.getOrNull(1)}"
+                "client-id" -> "the identity under client id ${parts.getOrNull(1)}"
                 "device-key" -> "the ${if (parts.getOrNull(2) == "user_auth") "user-auth" else "E2E"} key of device ${parts.getOrNull(3)} in ${parts.getOrNull(1)}"
                 else -> "what the change acts on"
             }.let { plainText(it, 160) }

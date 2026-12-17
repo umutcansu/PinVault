@@ -172,7 +172,13 @@ val ApprovalGate = createApplicationPlugin("ApprovalGate", ::ApprovalGateConfig)
 
         // Approved earlier and now sent again by its requester: runs once.
         if (op in PinAffectingRoutes.requesterRun) {
-            val approved = approvals.claim(principal.name, method.value, path, call.request.queryString(), body)
+            val approved = try {
+                approvals.claim(principal.name, method.value, path, call.request.queryString(), body)
+            } catch (e: ApprovalService.Refused) {
+                // Approved, but what it acts on is no longer what its card showed: not run.
+                call.respond(e.status, mapOf("error" to "change_stale", "message" to (e.message ?: "stale")))
+                return@onCall
+            }
             if (approved != null) {
                 call.attributes.put(GateBodyKey, body)
                 call.attributes.put(ApprovedRunKey, approved)

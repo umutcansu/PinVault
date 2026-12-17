@@ -408,8 +408,13 @@ class GatedTrustAndVaultTest {
             assertEquals("alice (approved by bob)", audited.actor)
             assertTrue(audited.detail.contains(sha256Hex(replacement)), audited.detail)
 
-            // …and the token goes to its requester alone, once.
-            assertEquals("approved", h.approve(token.changeRequestId).json["status"]!!.jsonPrimitive.content)
+            // …and the token request, asked for v1, is not approved for the v2 that just landed
+            // (review 2026-12-17, F3): asked again, it goes to its requester alone, once.
+            assertEquals(409, h.approve(token.changeRequestId).status)
+            assertEquals("stale", h.changeRequest(token.changeRequestId).status)
+            val tokenAgain = h.call("POST", "$base/model.bin/tokens", ALICE, """{"deviceId":"dev-1"}""")
+            assertEquals(202, tokenAgain.status, tokenAgain.body)
+            assertEquals("approved", h.approve(tokenAgain.changeRequestId).json["status"]!!.jsonPrimitive.content)
             val minted = h.call("POST", "$base/model.bin/tokens", ALICE, """{"deviceId":"dev-1"}""")
             assertEquals(200, minted.status, minted.body)
             assertNotNull(minted.json["token"])

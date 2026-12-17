@@ -4058,8 +4058,9 @@ paths:
         '409':
           description: >
             `device_already_enrolled` — another active client id was enrolled from this
-            `deviceUid`. One active identity per device; revoke the other id (or re-enroll
-            under it) and retry: the token is not spent. `identity_already_enrolled` —
+            `deviceUid`, or the token's client id is itself the device id another active
+            identity is enrolled for. One active identity per device; revoke the other id (or
+            re-enroll under it) and retry: the token is not spent. `identity_already_enrolled` —
             open mode, or an approved enrollment-code request picked up: the client id is
             already enrolled over another key; an administrator revokes (and forgets) it first.
             The same key asking again for the identity it has gets the certificate it was
@@ -4342,7 +4343,12 @@ paths:
         `ENROLLMENT_ATTESTATION=enforce` (no private key is made on the server then).
         `clientId` must be an identifier
         (`[A-Za-z0-9._:-]{1,64}`); a revoked id is refused and stays revoked
-        (`409 revoked` — forget it first, or use another id). Audited as
+        (`409 revoked` — forget it first, or use another id), and so is an id that is
+        the device id another active identity is enrolled for
+        (`409 device_already_enrolled` with `heldBy`; the same on `…/upload`).
+        With two-person approval the card names the active identity under the id, if
+        any (the certificate replaces it), and the request is stale
+        (`409 change_stale`) when that identity changed before it ran. Audited as
         `client_cert_generated`.
 
         Sends `X-P12-SHA256`, but it is a dashboard download for manual provisioning:
@@ -6189,7 +6195,12 @@ paths:
         `runAfterApproval: true`. The answer carries a secret that is shown once, so the
         approval does not run the request: once it is approved, the requester sends the
         **same request again** (same body and query) and it runs once, the answer going to
-        them alone. Nothing of it is stored with the change request.
+        them alone. Nothing of it is stored with the change request. The card names the
+        file (or alias) with its version, access policy and encryption, and the request
+        is for that state only: when the file was saved again, re-ruled, deleted or made
+        again — or the alias moved — before the approval or before the requester's run,
+        the answer is `409` (`change_stale` on the run) and a fresh request is needed.
+        A key with no file and no alias is `404` at once, with approvals on too.
 
         Registered on: **management** only.
       security:
@@ -6221,6 +6232,11 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '404':
           description: '`vault_file_not_found`: no file under this key yet. Upload it first; a token never exists ahead of its file (deleting a file revokes its tokens).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`change_stale` (two-person approval): the approved request named a file or alias that changed since it was requested. It is not run; ask again.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

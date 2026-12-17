@@ -860,8 +860,11 @@ internal fun startServer(preflight: Boolean = false): PreflightFindings? {
         // Which running API a start on a port would stop.
         portHolder = { port -> configApiManager.getAll().firstOrNull { it.port == port }?.id },
         // The upload handler's own refusal, made when the upload is requested.
+        clientCerts = clientCertStore,
         clientIdInUse = { id ->
             when {
+                clientCertStore.activeHolderOf(id, exceptId = id) != null ->
+                    "Client id $id is the device id identity ${clientCertStore.activeHolderOf(id, exceptId = id)} is enrolled for: revoke it first, or use another id"
                 clientCertStore.get(id)?.revoked == false || clientIdentityStore.get(id)?.revoked == false ->
                     "Client id $id is an active identity: revoke and forget it first, or use another id"
                 certService.getTrustStore()?.containsAlias(id.lowercase()) == true ->

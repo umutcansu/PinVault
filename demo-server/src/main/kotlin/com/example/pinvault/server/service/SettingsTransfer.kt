@@ -111,12 +111,17 @@ class SettingsTransfer(
     /** One thing of the file that is not written, and why. */
     data class Skip(val section: String, val scope: String, val item: String, val reason: String)
 
-    /** [before] = the file's policy when planned: the write is refused once it moved. */
+    /**
+     * [before] = the file when planned, its version too: the write is refused
+     * once any of it moved. Without the version a relaxation planned against a
+     * harmless v1 opened the secret v2 uploaded under the same policy in
+     * between (review 2026-12-17, F2 — the import's copy of 2026-12-12 F3).
+     */
     class VaultChange(
         val scope: String, val key: String, val accessPolicy: String, val encryption: String, val expiresAt: String?, val expiryChanges: Boolean,
         val before: Before
     ) {
-        data class Before(val accessPolicy: String, val encryption: String, val expiresAt: String?)
+        data class Before(val accessPolicy: String, val encryption: String, val expiresAt: String?, val version: Int)
     }
 
     class Plan internal constructor(
@@ -616,9 +621,10 @@ class SettingsTransfer(
             // An absent or null expiry keeps the file's own (an import never clears one).
             val expiryMoves = expiry != null && expiry != here.expiresAt
             if (!policyMoves && !expiryMoves) continue
-            out += VaultChange(id, key, policy, encryption, expiry, expiryMoves, VaultChange.Before(here.accessPolicy, here.encryption, here.expiresAt))
+            out += VaultChange(id, key, policy, encryption, expiry, expiryMoves, VaultChange.Before(here.accessPolicy, here.encryption, here.expiresAt, here.version))
+            // The version is on the card, and so in its fingerprint (Plan.stateKey): another content is another card.
             changes += Change(VAULT, id, key,
-                "${here.accessPolicy}, ${here.encryption}" + (here.expiresAt?.let { ", until ${it.take(10)}" } ?: ""),
+                "v${here.version}: ${here.accessPolicy}, ${here.encryption}" + (here.expiresAt?.let { ", until ${it.take(10)}" } ?: ""),
                 "$policy, $encryption" + ((if (expiryMoves) expiry else here.expiresAt)?.let { ", until ${it.take(10)}" } ?: "") +
                     (if (policy == "public" && here.accessPolicy != "public") " (anyone who reaches the Config API can download it)" else ""))
         }
@@ -767,6 +773,7 @@ class SettingsTransfer(
         }
         plan.vaultChanges.forEach { v ->
             val here = vaultFiles.meta(v.scope, v.key) ?: stale("Vault file ${v.scope}/${v.key} (it is gone)")
+            if (here.version != v.before.version) stale("Vault file ${v.scope}/${v.key} (v${here.version} now, v${v.before.version} when the import was planned)")
             if (here.accessPolicy != v.before.accessPolicy || here.encryption != v.before.encryption || here.expiresAt != v.before.expiresAt) {
                 stale("The policy of vault file ${v.scope}/${v.key}")
             }
@@ -812,7 +819,10 @@ class SettingsTransfer(
                 key.first, key.second, detail = buildJsonObject { putJsonArray("added") { names.forEach { add(it) } }; putJsonArray("removed") {} }, actor = actor)
         }
         plan.vaultChanges.forEach { v ->
-            if (!vaultFiles.updatePolicy(v.scope, v.key, v.accessPolicy, v.encryption)) stale("Vault file ${v.scope}/${v.key} (it is gone)")
+            // The version again, inside the store's own transaction: an upload between the check above and here.
+            if (!vaultFiles.updatePolicy(v.scope, v.key, v.accessPolicy, v.encryption, ifVersion = v.before.version)) {
+                stale("Vault file ${v.scope}/${v.key} (it was saved again or is gone)")
+            }
             if (v.expiryChanges) vaultFiles.setExpiry(v.scope, v.key, v.expiresAt)
             done += "vault policy ${v.scope}/${v.key}"
             audit?.record(

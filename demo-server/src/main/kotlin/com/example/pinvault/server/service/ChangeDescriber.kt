@@ -58,6 +58,8 @@ class ChangeDescriber(
      * check, made when the upload is requested.
      */
     private val clientIdInUse: ((String) -> String?)? = null,
+    /** The identities a `client_cert_generate` or `enrollment_token` card names by client id; null = not mounted. */
+    private val clientCerts: com.example.pinvault.server.store.ClientCertStore? = null,
     /** The running Config API that listens on a port, or null (a start there stops it). */
     private val portHolder: ((Int) -> String?)? = null,
     /** The stored pin sets a `pins_restore` brings back; null = the route is not mounted. */
@@ -100,7 +102,11 @@ class ChangeDescriber(
         STATE_REFS,
         /** The card states the end state itself ("turn X on", "delete Y"): nothing it says can go out of date. */
         END_STATE,
-        /** The requester sends it again after approval and it runs as it is then (its answer carries a secret). */
+        /**
+         * The requester sends it again after approval and it runs as it is then
+         * (its answer carries a secret). What such a card records in `stateRefs`
+         * is compared once more at that run ([ApprovalService.claim]).
+         */
         REQUESTER_RUN
     }
 
@@ -123,8 +129,40 @@ class ChangeDescriber(
             "vault" -> if (parts.size == 3) vaultState(parts[1], parts[2]) else malformed()
             "vault-alias" -> if (parts.size == 3) vaultFiles?.alias(parts[1], parts[2])?.let { "${it.targetKey}|v${it.version}" } else malformed()
             "device-key" -> if (parts.size == 4) deviceKeyOf?.invoke(parts[1], parts[3], parts[2] == "user_auth")?.let { sha256Hex(it.toByteArray(Charsets.UTF_8)) } else malformed()
+            "client-id" -> if (parts.size == 2) clientIdState(parts[1]) else malformed()
             else -> malformed()
         }
+    }
+
+    /**
+     * What a client id is now: the identity under it (when it was enrolled,
+     * the device it is tied to — not its certificate, which a renewal
+     * changes) and the identity that holds the id as a DEVICE id. Null =
+     * neither exists.
+     */
+    private fun clientIdState(id: String): String? {
+        val row = clientCerts?.get(id)
+        val holder = clientCerts?.activeHolderOf(id, exceptId = id)
+        if (row == null && holder == null) return null
+        val identity = when {
+            row == null -> "-"
+            row.revoked -> "revoked"
+            else -> "active|${row.createdAt}|${row.deviceUid ?: "-"}|${if (row.deviceUidProven) "proven" else "claimed"}"
+        }
+        return "$identity|device-of:${holder ?: "-"}"
+    }
+
+    /** What an approver must know about the client id a certificate or a token is for, and the reference that keeps it true. */
+    private class ClientIdNote(val active: String, val heldBy: String?, val stateRefs: Map<String, String>)
+
+    private fun clientIdNote(id: String?): ClientIdNote {
+        if (id == null || clientCerts == null) return ClientIdNote("", null, emptyMap())
+        val row = clientCerts.get(id)?.takeIf { !it.revoked }
+        val active = row?.let {
+            " — $id is an active identity (certificate ${ApprovalService.plainText(it.fingerprint, 80).take(17)}…, enrolled ${ApprovalService.plainText(it.createdAt, 40)}" +
+                (it.deviceUid?.let { d -> ", ${if (row.deviceUidProven) "proven for" else "claiming"} device ${ApprovalService.plainText(d, 80)}" } ?: "") + ")"
+        } ?: ""
+        return ClientIdNote(active, clientCerts.activeHolderOf(id, exceptId = id), mapOf(ref("client-id", id)))
     }
 
     private fun vaultState(scope: String, key: String): String? =
@@ -375,8 +413,20 @@ class ChangeDescriber(
                 val id = bodyField("clientId")
                 require(id == null || isValidIdentifier(id)) { "clientId: letters, digits, '.', '_', ':' and '-' only, at most 64" }
                 require(id == null || !isReservedClientId(id)) { "clientId '$id' is reserved by the server" }
+                val note = clientIdNote(id)
+                // The handler's refusal, made when the certificate is asked for: nobody approves what will not run.
+                note.heldBy?.let { holder ->
+                    throw ApprovalService.Refused(HttpStatusCode.Conflict, "device_already_enrolled", buildJsonObject {
+                        put("error", "device_already_enrolled")
+                        put("message", "Client id $id is the device id identity $holder is enrolled for. Revoke $holder first, or use another id.")
+                        put("heldBy", holder)
+                    })
+                }
                 Description("", "Generate a client certificate (P12 with its private key) for ${id ?: "a new client id"}: " +
-                    "a new identity every mTLS listener accepts", detail)
+                    (if (note.active.isEmpty()) "a new identity every mTLS listener accepts"
+                    else "it REPLACES that identity${note.active}: the keys it holds are retired and the device that has them is cut off, " +
+                        "a device it only claimed is no longer tied to it, and whoever gets this P12 is $id on every mTLS listener"),
+                    detail, stateRefs = note.stateRefs)
             }
             "enrollment_policy_create" -> {
                 val name = bodyField("name") ?: throw IllegalArgumentException("name is required")
@@ -402,8 +452,12 @@ class ChangeDescriber(
                 require(id == null || !isReservedClientId(id)) { "clientId '$id' is reserved by the server" }
                 val device = bodyField("deviceUid")
                 require(device == null || isValidIdentifier(device)) { "deviceUid: letters, digits, '.', '_', ':' and '-' only, at most 64" }
+                val note = clientIdNote(id)
                 Description("", "One-time enrollment token for ${id?.let { "client id $it" } ?: "a new client id"}" +
-                    (device?.let { " bound to device $it" } ?: "") + ": whoever holds it enrolls one device", detail)
+                    (device?.let { " bound to device $it" } ?: "") + ": whoever holds it enrolls one device" +
+                    (if (note.active.isEmpty()) "" else " AS $id, in place of that identity${note.active}") +
+                    (note.heldBy?.let { " — $id is also the device id identity $it is enrolled for: an enrollment under it is refused while $it is active" } ?: ""),
+                    detail, stateRefs = note.stateRefs)
             }
 
             // ── Vault: what devices are handed ──────────────────────────
@@ -962,8 +1016,31 @@ class ChangeDescriber(
                 val device = (json?.get("deviceId") as? JsonPrimitive)?.content ?: throw IllegalArgumentException("deviceId field required")
                 require(isValidIdentifier(device)) { "deviceId: letters, digits, '.', '_', ':' and '-' only, at most 64" }
                 val alias = vaultFiles?.alias(scope, key)
-                Description(scope, "$scope: vault token for device $device to download $key (replaces the device's earlier token for it)" +
-                    (alias?.let { " — $key is an alias: the token opens file ${it.targetKey} now, and whichever file the alias answers with later" } ?: ""), detail)
+                val file = vaultFiles?.meta(scope, alias?.targetKey ?: key)
+                // The handler's rule, here too: the gate answers before the handler
+                // runs, so a token for a name that is not there yet was approved and
+                // opened whatever was uploaded under it later (review 2026-12-17, F3).
+                if (vaultFiles != null && file == null && alias == null) throw ApprovalService.Refused(
+                    HttpStatusCode.NotFound, "vault_file_not_found",
+                    buildJsonObject { put("error", "vault_file_not_found"); put("message", "Upload the file before issuing tokens for it.") })
+                val what = file?.let { "v${it.version}, access ${it.accessPolicy}, encryption ${it.encryption}" }
+                Description(scope, "$scope: vault token for device $device to download $key" +
+                    (if (alias == null && what != null) " ($what)" else "") + " (replaces the device's earlier token for it)" +
+                    (alias?.let {
+                        " — $key is an alias: the token opens file ${it.targetKey} now (${what ?: "which is not there"}; alias v${it.version})" +
+                            ", and whichever file the alias answers with later"
+                    } ?: ""),
+                    JsonObject(detail + mapOf("vaultToken" to buildJsonObject {
+                        put("key", key); put("deviceId", device)
+                        alias?.let { put("alias", true); put("target", it.targetKey); put("aliasVersion", it.version) }
+                        file?.let { put("version", it.version); put("accessPolicy", it.accessPolicy); put("encryption", it.encryption) }
+                    })),
+                    // The file (or alias) the approver saw: checked when it is approved AND when
+                    // its requester runs it, up to APPROVAL_TTL_HOURS later. A delete revokes the
+                    // name's tokens so that a later file under it is not opened by them; an
+                    // approved request kept across the delete minted a fresh one for that file.
+                    // Versions only rise (the watermarks), so a name made again never matches.
+                    stateRefs = mapOf(if (alias != null) ref("vault-alias", scope, key) else ref("vault", scope, key)))
             }
             "vault_token_revoke" -> {
                 val id = segments.last().toLongOrNull() ?: throw IllegalArgumentException("Invalid tokenId")
@@ -1016,15 +1093,17 @@ class ChangeDescriber(
             "host_acl" to setOf(Staleness.STATE_KEY),
             // Checked again by its handler when it runs (an id in use is refused then).
             "client_cert_upload" to setOf(Staleness.END_STATE),
-            "client_cert_generate" to setOf(Staleness.REQUESTER_RUN),
+            // Run by their requester; the identity under the client id they name is fingerprinted again then.
+            "client_cert_generate" to setOf(Staleness.REQUESTER_RUN, Staleness.STATE_REFS),
             "enrollment_policy_create" to setOf(Staleness.REQUESTER_RUN),
             "enrollment_open" to setOf(Staleness.END_STATE),
-            "enrollment_token" to setOf(Staleness.REQUESTER_RUN),
+            "enrollment_token" to setOf(Staleness.REQUESTER_RUN, Staleness.STATE_REFS),
             "vault_upload" to setOf(Staleness.STATE_REFS),
             "vault_delete" to setOf(Staleness.STATE_REFS),
             "vault_policy" to setOf(Staleness.STATE_REFS),
             "vault_restore" to setOf(Staleness.STATE_REFS),
-            "vault_token_issue" to setOf(Staleness.REQUESTER_RUN),
+            // Run by its requester, and the file or alias it names is fingerprinted again then.
+            "vault_token_issue" to setOf(Staleness.REQUESTER_RUN, Staleness.STATE_REFS),
             "vault_token_revoke" to setOf(Staleness.END_STATE),
             "device_key_reset" to setOf(Staleness.STATE_REFS),
             "vault_enabled" to setOf(Staleness.END_STATE),
