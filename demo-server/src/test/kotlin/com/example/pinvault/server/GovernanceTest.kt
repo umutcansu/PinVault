@@ -135,6 +135,44 @@ class GovernanceTest {
         assertEquals(2L, check.firstBrokenId)
     }
 
+    /**
+     * The chain hash puts 0x1F before every field, and a field could hold 0x1F
+     * itself: `("a\u001Fb", "c")` and `("a", "b\u001Fc")` then hashed alike, so
+     * one stored row could be rewritten into the other without breaking the
+     * chain (reported from a downstream review, 2026-12-17). `append` now takes
+     * the separator out of every field before it hashes and stores.
+     */
+    @Test
+    fun `a separator inside a field does not move the field boundaries of the chain`() {
+        val us = "\u001F"
+        val other = AuditLogStore(DatabaseManager(File(dir, "other.db").absolutePath))
+        val one = auditStore.append("t1", "alice", "pins_changed", target = "a${us}b", summary = "c")
+        val two = other.append("t1", "alice", "pins_changed", target = "a", summary = "b${us}c")
+        assertNotEquals(one.hash, two.hash, "two different entries, two different hashes")
+        // Stored and returned without the separator, in every text field.
+        assertEquals("ab", one.target)
+        assertEquals("bc", two.summary)
+        val all = auditStore.append("t${us}2", "bo${us}b", "ac${us}tion", "sc${us}ope", "tar${us}get", "sum${us}mary", "{\"k\":\"v${us}\"}", "10.0.0${us}.1")
+        assertEquals(listOf("t2", "bob", "action", "scope", "target", "summary", "{\"k\":\"v\"}", "10.0.0.1"),
+            listOf(all.at, all.actor, all.action, all.configApiId, all.target, all.summary, all.detail, all.sourceIp))
+        assertEquals(all, auditStore.page(1, 0).single(), "what was returned is what was stored")
+        assertTrue(auditStore.verify().ok)
+
+        // A row written before this change, with the separator in a field, still verifies.
+        val last = auditStore.page(1, 0).single()
+        val legacy = AuditLogStore.chainHash(last.hash, "t3", "alice", "http", "", "", "old${us}row", "", "")
+        db.connection().use { conn ->
+            conn.prepareStatement(
+                "INSERT INTO audit_log (at, actor, action, config_api_id, target, summary, detail, source_ip, prev_hash, hash) " +
+                    "VALUES ('t3', 'alice', 'http', '', '', ?, '', '', ?, ?)"
+            ).use { stmt ->
+                stmt.setString(1, "old${us}row"); stmt.setString(2, last.hash); stmt.setString(3, legacy)
+                stmt.executeUpdate()
+            }
+        }
+        assertEquals(AuditChainCheck(ok = true, entries = 3), auditStore.verify())
+    }
+
     @Test
     fun `pin diffs name what changed`() {
         val before = PinConfig(

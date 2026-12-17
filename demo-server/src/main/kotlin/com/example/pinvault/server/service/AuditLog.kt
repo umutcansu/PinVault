@@ -72,7 +72,8 @@ class AuditLog(private val store: AuditLogStore, val notifier: WebhookNotifier?)
             sourceIp = ip
         )
         if (action != HTTP_ACTION) AuditContext.scope()?.recorded = true
-        if (notify) notifier?.notify(action, actor, summary, configApiId, target, entry.id, detail, entry.hash)
+        // What the entry holds (the store cleans its fields), next to the hash made over it.
+        if (notify) notifier?.notify(entry.action, entry.actor, entry.summary, entry.configApiId, entry.target, entry.id, detail, entry.hash)
         return entry
     }
 

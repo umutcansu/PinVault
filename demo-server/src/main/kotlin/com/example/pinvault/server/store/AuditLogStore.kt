@@ -27,7 +27,16 @@ data class AuditChainCheck(val ok: Boolean, val entries: Int, val firstBrokenId:
  */
 class AuditLogStore(private val db: DatabaseManager) {
 
-    /** Appends one entry, chained to the current last one. Serialized so the chain never forks. */
+    /**
+     * Appends one entry, chained to the current last one. Serialized so the chain never forks.
+     *
+     * The chain's field separator (0x1F) is taken out of every field first:
+     * with it inside a field, `("a\u001Fb", "c")` and `("a", "b\u001Fc")` hashed
+     * alike and one row could be rewritten into the other without breaking
+     * the chain. Taken out, not refused: the audit never fails to record. The
+     * entry returned holds what was stored. Rows written before this are
+     * verified over what they hold, separator and all.
+     */
     @Synchronized
     fun append(
         at: String,
@@ -38,7 +47,11 @@ class AuditLogStore(private val db: DatabaseManager) {
         summary: String = "",
         detail: String = "",
         sourceIp: String = ""
-    ): AuditEntry = db.connection().use { conn ->
+    ): AuditEntry = append(listOf(at, actor, action, configApiId, target, summary, detail, sourceIp).map { it.replace(SEPARATOR, "") })
+
+    private fun append(fields: List<String>): AuditEntry = db.connection().use { conn ->
+        val (at, actor, action, configApiId, target) = fields
+        val (summary, detail, sourceIp) = fields.drop(5)
         val prev = conn.prepareStatement("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").use { stmt ->
             val rs = stmt.executeQuery()
             if (rs.next()) rs.getString(1) else GENESIS
@@ -124,9 +137,13 @@ class AuditLogStore(private val db: DatabaseManager) {
     companion object {
         const val GENESIS = "0000000000000000000000000000000000000000000000000000000000000000"
 
+        /** The byte the chain hash puts before every field; [append] keeps it out of the fields themselves. */
+        private const val SEPARATOR = "\u001F"
+
         /**
-         * SHA-256 (hex) over the previous hash and every field, each followed
-         * by a unit separator (0x1F) so field boundaries cannot be shifted.
+         * SHA-256 (hex) over the previous hash and every field, each preceded
+         * by a unit separator (0x1F). Field boundaries cannot be shifted as
+         * long as no field holds the separator, which [append] sees to.
          */
         fun chainHash(prev: String, vararg fields: String): String {
             val digest = MessageDigest.getInstance("SHA-256")
