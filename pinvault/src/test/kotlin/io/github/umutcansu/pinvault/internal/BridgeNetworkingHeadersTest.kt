@@ -49,6 +49,49 @@ class BridgeNetworkingHeadersTest {
         }
     }
 
+    /**
+     * Scan 2026-12-17: React Native's `NetworkingModule` adds JS headers with
+     * `Headers.Builder.addUnsafeNonAscii`, which checks the name and takes the
+     * value as it is, and OkHttp's HTTP/1.1 writer puts the value on the wire
+     * unchanged: `"b\r\nHost: other"` wrote a `Host:` line of its own, ahead of
+     * OkHttp's, and the guard saw no `Host` header at all.
+     */
+    @Test
+    fun `a header value with a line break in it is refused before anything is sent`() {
+        for (value in listOf("b\r\nHost: other.example.org", "b\nHost: other.example.org", "b\rX", "b\u0000c",
+            "b\r\nTransfer-Encoding: chunked", "b\r\n\r\nGET /other HTTP/1.1")) {
+            val headers = okhttp3.Headers.Builder().addUnsafeNonAscii("X-App", value).build()
+            val e = runCatching { client.newCall(Request.Builder().url(server.url("/x")).headers(headers).build()).execute() }.exceptionOrNull()
+            assertTrue("${value.replace("\r", "\\r").replace("\n", "\\n")}: ${e?.message}", e is java.io.IOException && e.message!!.contains("may not set"))
+            assertTrue("the message carries no line break", !e!!.message!!.contains('\n') && !e.message!!.contains('\r'))
+        }
+        assertEquals("nothing reached the server", 0, server.requestCount)
+        // What addUnsafeNonAscii is there for stays allowed: a value outside ASCII, a tab inside one.
+        server.enqueue(MockResponse().setBody("ok"))
+        val usual = okhttp3.Headers.Builder().addUnsafeNonAscii("X-App", "çğ ünlü\tdeğer").add("Accept", "*/*").build()
+        client.newCall(Request.Builder().url(server.url("/x")).headers(usual).build()).execute().use { assertEquals(200, it.code) }
+    }
+
+    /**
+     * Scan 2026-12-17 (second reader): `Request.Builder.method` takes any
+     * non-empty string and the HTTP/1.1 writer opens the request line with it —
+     * tried against a plain listener, `"GET /evil HTTP/1.1\r\nHost: evil…\r\nX-Rest:"`
+     * sent a request line and a `Host` of its own.
+     */
+    @Test
+    fun `a method that is not an HTTP method is refused before anything is sent`() {
+        for (method in listOf("GET /evil HTTP/1.1\r\nHost: other.example.org\r\nX-Rest:", "GE T", "GET\n", "GET\t")) {
+            val e = runCatching { client.newCall(Request.Builder().url(server.url("/x")).method(method, null).build()).execute() }.exceptionOrNull()
+            assertTrue("${method.replace("\r", "\\r").replace("\n", "\\n")}: ${e?.message}", e is java.io.IOException && e.message!!.contains("may not"))
+            assertTrue("the message carries no line break", !e!!.message!!.contains('\n') && !e.message!!.contains('\r'))
+        }
+        assertEquals("nothing reached the server", 0, server.requestCount)
+        for (method in listOf("GET", "DELETE", "PROPFIND", "M-SEARCH")) {
+            server.enqueue(MockResponse().setBody("ok"))
+            client.newCall(Request.Builder().url(server.url("/x")).method(method, null).build()).execute().use { assertEquals(method, 200, it.code) }
+        }
+    }
+
     @Test
     fun `a WebSocket call, which carries OkHttp's own Upgrade and Connection, still opens`() {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))

@@ -67,13 +67,54 @@ object BridgeNetworking {
     private object CallerHeaderGuard : Interceptor {
         override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
             val request = chain.request()
-            CALLER_REFUSED_HEADERS.firstOrNull { request.header(it) != null }?.let { name ->
-                throw java.io.IOException(
-                    "PinVault: a request through React Native's networking may not set the $name header " +
-                        "(the library sets it, or it would name another site on the pinned connection)"
-                )
+            callerRequestProblem(request)?.let { problem ->
+                throw java.io.IOException("PinVault: a request through React Native's networking may not $problem")
             }
             return chain.proceed(request)
+        }
+    }
+
+    private const val TOKEN_CHARS = "!#$%&'*+-.^_`|~"
+
+    /** An RFC 9110 token: what a method and a header name are made of. */
+    private fun isToken(text: String): Boolean =
+        text.isNotEmpty() && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in TOKEN_CHARS }
+
+    /**
+     * What is wrong with the method or the headers the JS code set, as the end
+     * of the sentence "… may not …", or null (scan 2026-12-17).
+     *
+     * A check on three header names is not enough, because the text around
+     * them reaches the wire as it is on an HTTP/1.1 connection:
+     *  - React Native adds JS headers with `Headers.Builder.addUnsafeNonAscii`,
+     *    which checks the name and takes the value unchanged; a value
+     *    `"b\r\nHost: other"` wrote a `Host:` line of its own, ahead of
+     *    OkHttp's, and no `Host` header was there to refuse;
+     *  - `Request.Builder.method` takes any non-empty string, and the method
+     *    opens the request line: `"GET /x HTTP/1.1\r\nHost: other\r\nX:"` wrote
+     *    the request line and a `Host` of its own.
+     * So the method and every name must be a token and no value may hold a
+     * control character (a tab aside), before the names are judged. Text shown
+     * in the message is cut down to its token characters.
+     */
+    internal fun callerRequestProblem(request: okhttp3.Request): String? {
+        if (!isToken(request.method)) {
+            return "use a method that is not an HTTP method ('${request.method.filter { isToken(it.toString()) }.take(16)}…'): " +
+                "it would write text of its own into the request"
+        }
+        val headers = request.headers
+        for (i in 0 until headers.size) {
+            val name = headers.name(i)
+            if (!isToken(name)) {
+                return "set a header whose name is not a header name ('${name.filter { isToken(it.toString()) }.take(40)}…'): " +
+                    "it would write text of its own into the request"
+            }
+            if (headers.value(i).any { (it < ' ' && it != '\t') || it == '\u007f' }) {
+                return "set the $name header with a line break or another control character in its value"
+            }
+        }
+        return CALLER_REFUSED_HEADERS.firstOrNull { request.header(it) != null }?.let { name ->
+            "set the $name header (the library sets it, or it would name another site on the pinned connection)"
         }
     }
 

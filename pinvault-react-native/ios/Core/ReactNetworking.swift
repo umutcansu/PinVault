@@ -98,6 +98,18 @@ public enum ReactNetworking {
         return scheme == "wss" || scheme == "https" ? nil : cleartextRefused()
     }
 
+    /// The error a WebSocket fails with before it connects when its upgrade
+    /// request sets one of ``callerRefusedHeaders``, nil when it sets none
+    /// (RNPinVaultWebSocketPinning.mm; review 2026-12-17, F1). SocketRocket
+    /// writes `Host` from the URL first and the request's own header fields
+    /// after it, so a `Host` from JS was the one on the wire: the upgrade went,
+    /// over the connection pinned for the URL's host and with that host's
+    /// cookies and token, to whichever site the header named.
+    public static func webSocketHeaderRefusal(_ request: URLRequest) -> NSError? {
+        guard let problem = callerHeaderProblem(request) else { return nil }
+        return error("IOException", "PinVault: a WebSocket may not set \(problem)")
+    }
+
     /// The error RN hands to JS (`fetch` rejects with "Network request failed").
     public static func error(_ name: String, _ message: String) -> NSError {
         NSError(domain: errorDomain, code: 1, userInfo: [
@@ -136,6 +148,41 @@ public enum ReactNetworking {
         callerRefusedHeaders.first { request.value(forHTTPHeaderField: $0) != nil }
     }
 
+    /// What is wrong with the headers JS set on `request`, as the end of the
+    /// sentence "… may not set …", or nil.
+    ///
+    /// `URLRequest` takes any string as a header name, and CFNetwork (on an
+    /// HTTP/1.1 connection) and SocketRocket both write it to the wire as it
+    /// is: `"Host "` goes out as `Host : other`, and a name with a line break
+    /// in it writes whole lines of its own — a second `Host:`, a framing
+    /// header — past a check that only looks for the names it knows. So a name
+    /// must be a header name (an RFC 9110 token, what `PinVault.fetch` asks
+    /// for) and a value may not hold a line break, before the names are judged.
+    ///
+    /// The method is the same kind of text: `httpMethod` takes any string and
+    /// it opens the request line, so `"GET /x HTTP/1.1\r\nHost: other\r\nX:"`
+    /// wrote the request line and a `Host` of its own. It must be a token too.
+    static func callerHeaderProblem(_ request: URLRequest) -> String? {
+        if let method = request.httpMethod,
+           method.isEmpty || !method.unicodeScalars.allSatisfy({ PinnedFetch.tokenChars.contains($0) }) {
+            let shown = String(String.UnicodeScalarView(method.unicodeScalars.filter { PinnedFetch.tokenChars.contains($0) }).prefix(16))
+            return "a method that is not an HTTP method ('\(shown)…'): it would write text of its own into the request"
+        }
+        for (name, value) in request.allHTTPHeaderFields ?? [:] {
+            guard !name.isEmpty, name.unicodeScalars.allSatisfy({ PinnedFetch.tokenChars.contains($0) }) else {
+                // Shown without what makes it dangerous: only the token characters of the name.
+                let shown = String(String.UnicodeScalarView(name.unicodeScalars.filter { PinnedFetch.tokenChars.contains($0) }).prefix(40))
+                return "a header whose name is not a header name ('\(shown)…'): it would write text of its own into the request"
+            }
+            // Every control character but a tab: a line break ends the header, the rest have no place in one.
+            if value.unicodeScalars.contains(where: { ($0.value < 0x20 && $0 != "\t") || $0.value == 0x7F }) {
+                return "the \(name) header with a line break or another control character in its value"
+            }
+        }
+        guard let name = refusedCallerHeader(request) else { return nil }
+        return "the \(name) header (the library sets it, or it would name another site on the pinned connection)"
+    }
+
     public static func prepare(
         _ request: URLRequest,
         send: Send?,
@@ -148,13 +195,12 @@ public enum ReactNetworking {
         // Only https is sent: anything else that reached this handler was
         // claimed to be refused (``handles(_:httpsOnly:)``), before start or after.
         let https = request.url?.scheme?.lowercased() == "https"
-        let refusedHeader = refusedCallerHeader(request)
+        let headerProblem = callerHeaderProblem(request)
         task.body = {
             guard https else { throw ReactNetworking.cleartextRefused() }
-            if let refusedHeader {
+            if let headerProblem {
                 throw ReactNetworking.error("IOException",
-                    "PinVault: a request through React Native's networking may not set the \(refusedHeader) header " +
-                        "(the library sets it, or it would name another site on the pinned connection)")
+                    "PinVault: a request through React Native's networking may not set \(headerProblem)")
             }
             guard let send else {
                 throw ReactNetworking.error(

@@ -41,6 +41,13 @@ public final class PinVaultReactNetworking: NSObject {
         ReactNetworking.webSocketRefusal(url, enabled: enabled, httpsOnly: releaseBuild)
     }
 
+    /// RNPinVaultWebSocketPinning.mm: the error a TLS WebSocket fails with before
+    /// it connects when JS set `Host`, `PinVault-Token` or `PinVault-Proof` on
+    /// it — what the https handler refuses on `fetch` — nil otherwise.
+    @objc public static func webSocketHeaderRefusal(_ request: URLRequest) -> NSError? {
+        ReactNetworking.webSocketHeaderRefusal(request)
+    }
+
     /// The server-trust check of a `wss` WebSocket (RNPinVaultWebSocketPinning.mm):
     /// the decision of every PinVault session for the host and port the socket
     /// was opened for. Fail-closed: before `start`, after a failed one, or

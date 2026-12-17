@@ -30,6 +30,13 @@
 // -_failWithError: (the path its -open takes for an empty URL): RN's
 // delegate hears webSocket:didFailWithError: → JS `onerror` / `onclose`, and
 // no TCP connection is made. Without -_failWithError: the socket never opens.
+//
+// A TLS socket whose request sets Host, PinVault-Token or PinVault-Proof is
+// refused the same way, in every build (RNPinVaultReactNetworking
+// webSocketHeaderRefusal:): SocketRocket's SRHTTPConnectMessageCreate writes
+// Host from the URL and THEN every header field of the request over it, so a
+// Host from JS went out on the connection pinned for the URL's host, with
+// that host's cookies and attestation token (review 2026-12-17, F1).
 #import "RNPinVaultWebSocketPinning.h"
 
 #import <Security/Security.h>
@@ -128,12 +135,14 @@ static id PolicyFor(NSURL *url)
 
 // The upgrade request with the attestation headers of a wss socket to a token
 // host (SocketRocket sends the request's header fields in the upgrade). Only
-// the library sets them: the app's own PinVault-Token / PinVault-Proof are
-// dropped, as `fetch` refuses them.
+// the library sets them. A request that sets them itself, or Host, never gets
+// here (PinnedInit refuses it); they are dropped all the same, so that a
+// request that got past that check could still not put them on the wire.
 static NSURLRequest *WithAttestationHeaders(NSURLRequest *request)
 {
   BOOL callerSet = [request valueForHTTPHeaderField:@"PinVault-Token"] != nil ||
-                   [request valueForHTTPHeaderField:@"PinVault-Proof"] != nil;
+                   [request valueForHTTPHeaderField:@"PinVault-Proof"] != nil ||
+                   [request valueForHTTPHeaderField:@"Host"] != nil;
   NSDictionary<NSString *, NSString *> *headers = [request.URL.scheme.lowercaseString isEqualToString:@"wss"]
       ? [RNPinVaultReactNetworking webSocketUpgradeHeaders:request.URL]
       : @{};
@@ -143,6 +152,7 @@ static NSURLRequest *WithAttestationHeaders(NSURLRequest *request)
   NSMutableURLRequest *copy = [request mutableCopy];
   [copy setValue:nil forHTTPHeaderField:@"PinVault-Token"];
   [copy setValue:nil forHTTPHeaderField:@"PinVault-Proof"];
+  [copy setValue:nil forHTTPHeaderField:@"Host"];
   [headers enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *value, BOOL *stop) {
     [copy setValue:value forHTTPHeaderField:name];
   }];
@@ -154,7 +164,11 @@ static id PinnedInit(id self, SEL _cmd, NSURLRequest *request, NSArray *protocol
   NSError *refusal = nil;
   if (RequiresTLS(request.URL)) {
     securityPolicy = PolicyFor(request.URL);
-    request = WithAttestationHeaders(request);
+    // Before the library's own headers are added: they would read as the caller's.
+    refusal = [RNPinVaultReactNetworking webSocketHeaderRefusal:request];
+    if (refusal == nil) {
+      request = WithAttestationHeaders(request);
+    }
   } else {
     refusal = [RNPinVaultReactNetworking webSocketRefusal:request.URL];
   }
@@ -165,7 +179,7 @@ static id PinnedInit(id self, SEL _cmd, NSURLRequest *request, NSArray *protocol
   return socket;
 }
 
-// A refused (cleartext, release) socket fails instead of connecting.
+// A refused socket (cleartext in a release build, or a header JS may not set) fails instead of connecting.
 static void PinnedOpen(id self, SEL _cmd)
 {
   NSError *refusal = objc_getAssociatedObject(self, &kRefusalKey);

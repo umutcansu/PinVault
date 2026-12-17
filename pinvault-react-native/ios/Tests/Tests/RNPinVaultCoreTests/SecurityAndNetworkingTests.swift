@@ -513,16 +513,6 @@ final class SecurityAndNetworkingTests: XCTestCase {
         assertRefused(moved, native: pinnedMap, release: false, "config.ios.resolve", "fixed")
         XCTAssertThrowsError(try NativeSecurity.parse(#"{"configApis":[{"id":"a"}],"ios":{"resolv":{}}}"#, source: "f"))
     }
-}
-
-final class LockedBox<V>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var v: V
-    init(_ v: V) { self.v = v }
-    var value: V {
-        get { lock.lock(); defer { lock.unlock() }; return v }
-        set { lock.lock(); v = newValue; lock.unlock() }
-    }
 
     /// Review 2026-12-12, F6: `PinVault.fetch` refused these, the global fetch / XHR sent them.
     func testACallersHostOrLibraryHeadersAreRefusedOnTheGlobalNetworkingPath() {
@@ -534,5 +524,99 @@ final class LockedBox<V>: @unchecked Sendable {
         var plain = URLRequest(url: URL(string: "https://api.example.com/x")!)
         plain.setValue("Bearer app", forHTTPHeaderField: "Authorization")
         XCTAssertNil(ReactNetworking.refusedCallerHeader(plain))
+        XCTAssertNil(ReactNetworking.callerHeaderProblem(plain))
+    }
+
+    /// Scan 2026-12-17: the fetch / XHR path. CFNetwork writes such a name as it
+    /// is on an HTTP/1.1 connection (tried against a plain listener on macOS).
+    func testAHeaderNameThatIsNotOneIsRefusedOnTheGlobalNetworkingPath() {
+        for name in ["Host ", "Host\t", "X-A: b\r\nHost", "X-A: b\r\nTransfer-Encoding", "X-A\nHost", "Hôst"] {
+            var request = URLRequest(url: URL(string: "https://api.example.com/x")!)
+            request.setValue("other.example.org", forHTTPHeaderField: name)
+            guard request.allHTTPHeaderFields?.isEmpty == false else { continue }
+            let problem = ReactNetworking.callerHeaderProblem(request)
+            XCTAssertTrue(problem?.contains("not a header name") == true, String(reflecting: name))
+            XCTAssertFalse(problem?.contains("\n") ?? true)
+        }
+        // What React Native itself and an app set stays allowed.
+        var usual = URLRequest(url: URL(string: "https://api.example.com/x")!)
+        for (name, value) in ["Content-Type": "application/json; charset=utf-8", "Accept": "*/*", "X-Requested-With": "XMLHttpRequest",
+                              "Cookie": "a=b; c=d", "User-Agent": "app/1.0 (iPhone)", "If-None-Match": "\"abc\""] {
+            usual.setValue(value, forHTTPHeaderField: name)
+        }
+        XCTAssertNil(ReactNetworking.callerHeaderProblem(usual))
+    }
+
+    /// Scan 2026-12-17 (second reader): the method opens the request line, and
+    /// `URLRequest.httpMethod` takes any string — tried against a plain listener,
+    /// CFNetwork sent `GET /evil HTTP/1.1`, `Host: evil…` and the real request
+    /// line as the value of a header.
+    func testAMethodThatIsNotOneIsRefusedOnTheGlobalNetworkingPath() {
+        for method in ["GET /EVIL HTTP/1.1\r\nHOST: OTHER.EXAMPLE.ORG\r\nX-REST:", "GE T", "GET\n", "GET\t", ""] {
+            var request = URLRequest(url: URL(string: "https://api.example.com/x")!)
+            request.httpMethod = method
+            guard request.httpMethod == method else { continue }   // Foundation did not take it
+            let problem = ReactNetworking.callerHeaderProblem(request)
+            XCTAssertTrue(problem?.contains("not an HTTP method") == true, String(reflecting: method))
+            XCTAssertFalse(problem?.contains("\n") ?? true)
+        }
+        for method in ["GET", "POST", "PATCH", "DELETE", "PROPFIND", "M-SEARCH"] {
+            var request = URLRequest(url: URL(string: "https://api.example.com/x")!)
+            request.httpMethod = method
+            XCTAssertNil(ReactNetworking.callerHeaderProblem(request), method)
+        }
+        // A control character in a value, other than a tab.
+        var request = URLRequest(url: URL(string: "https://api.example.com/x")!)
+        request.setValue("a\u{1}b", forHTTPHeaderField: "X-App")
+        if request.allHTTPHeaderFields?.isEmpty == false {
+            XCTAssertNotNil(ReactNetworking.callerHeaderProblem(request))
+        }
+        var tab = URLRequest(url: URL(string: "https://api.example.com/x")!)
+        tab.setValue("a\tb", forHTTPHeaderField: "X-App")
+        XCTAssertNil(ReactNetworking.callerHeaderProblem(tab))
+    }
+
+    /// Review 2026-12-17, F1: the WebSocket path had no such check, and
+    /// SocketRocket puts the request's `Host` on the wire in place of the URL's.
+    func testAWebSocketThatSetsHostOrALibraryHeaderIsRefusedBeforeItConnects() {
+        for name in ["Host", "host", "HOST", "PinVault-Token", "pinvault-proof"] {
+            var request = URLRequest(url: URL(string: "wss://pinned.example.com/ws")!)
+            request.setValue("other.example.org", forHTTPHeaderField: name)
+            let refusal = ReactNetworking.webSocketHeaderRefusal(request)
+            XCTAssertEqual(refusal?.domain, "PinVault", name)
+            XCTAssertEqual(refusal?.userInfo["exceptionName"] as? String, "IOException", name)
+            XCTAssertTrue(refusal?.localizedDescription.contains("may not set the") == true, name)
+        }
+        var plain = URLRequest(url: URL(string: "wss://pinned.example.com/ws")!)
+        plain.setValue("Bearer app", forHTTPHeaderField: "Authorization")
+        plain.setValue("https://app.example.com", forHTTPHeaderField: "Origin")
+        plain.setValue("a=b", forHTTPHeaderField: "Cookie")
+        XCTAssertNil(ReactNetworking.webSocketHeaderRefusal(plain))
+    }
+
+    /// Scan 2026-12-17: `URLRequest` takes any string as a header name, and both
+    /// CFNetwork and SocketRocket write it to the wire as it is. "Host " goes out
+    /// as `Host : other`, and a name with a line break in it writes a second
+    /// `Host:` line (or any other line) into the request — past the check on the
+    /// three names above.
+    func testAHeaderNameThatIsNotOneIsRefusedOnAWebSocket() {
+        for name in ["Host ", "Host\t", " Host", "X-A: b\r\nHost", "X-A\nHost", "X-A: b", "PinVault-Token ", "Ho\u{0}st", "Hôst"] {
+            var request = URLRequest(url: URL(string: "wss://pinned.example.com/ws")!)
+            request.setValue("other.example.org", forHTTPHeaderField: name)
+            guard request.allHTTPHeaderFields?.isEmpty == false else { continue }   // Foundation dropped it itself
+            let refusal = ReactNetworking.webSocketHeaderRefusal(request)
+            XCTAssertEqual(refusal?.userInfo["exceptionName"] as? String, "IOException", String(reflecting: name))
+            XCTAssertFalse(refusal?.localizedDescription.contains("\n") ?? true, "the message carries no line break of the name")
+        }
+    }
+}
+
+final class LockedBox<V>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: V
+    init(_ v: V) { self.v = v }
+    var value: V {
+        get { lock.lock(); defer { lock.unlock() }; return v }
+        set { lock.lock(); v = newValue; lock.unlock() }
     }
 }

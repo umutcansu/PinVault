@@ -116,9 +116,10 @@ class NetworkPinningTest {
         val bare = pinning.configureWebSocket(OkHttpClient.Builder()).build()
         val derived = pinning.configureWebSocket(pinning.configureLongLived(OkHttpClient.Builder()).build().newBuilder()).build()
         for (client in listOf(bare, derived)) {
-            // The https gate, the start's wss:// config check and the library's
-            // two guards; the forwarding network interceptor and the library's redirect guard.
-            assertEquals(4, client.interceptors.size)
+            // The library's guard on what JS set (method, headers; first), the https gate,
+            // the start's wss:// config check and the library's two hop guards; the
+            // forwarding network interceptor and the library's redirect guard.
+            assertEquals(5, client.interceptors.size)
             assertEquals(2, client.networkInterceptors.size)
             try {
                 client.newCall(Request.Builder().url("wss://example.invalid/socket").build()).execute()
@@ -168,8 +169,9 @@ class NetworkPinningTest {
         val once = b.interceptors().toList()
         pinning.configurePerRequest(b)
         assertEquals(once, b.interceptors())
-        // The gate, and the library's redirect and WebSocket-upgrade guards.
-        assertEquals(3, once.size)
+        // The library's guard on what JS set, the gate, and the library's redirect
+        // and WebSocket-upgrade guards.
+        assertEquals(4, once.size)
     }
 
     // ── Plain http: a debug build keeps it, a release build does not (review 2026-11-14) ──
