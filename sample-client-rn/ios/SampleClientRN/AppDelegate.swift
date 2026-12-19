@@ -6,15 +6,8 @@ import RNPinVault
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-  var window: UIWindow?
-
   var reactNativeDelegate: ReactNativeDelegate?
   var reactNativeFactory: RCTReactNativeFactory?
-
-  /// Uygulama arka plana geçerken ekranın üstüne konan bulanık katman: iOS'un
-  /// uygulama değiştiricide gösterdiği anlık görüntüde kimlik ve vault içeriği
-  /// görünmez (Android'deki FLAG_SECURE'un karşılığı).
-  private var privacyCover: UIView?
 
   func application(
     _ application: UIApplication,
@@ -23,6 +16,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // PinVault'un periyodik config güncellemesi (BGTaskScheduler): açılışta, tek satır.
     _ = PinVaultBridge.registerBackgroundTask()
 
+    // Fabrika süreç başına bir kez kurulur; pencere ve kök görünüm SceneDelegate'te
+    // (Info.plist'teki UIApplicationSceneManifest), sahne bağlanınca.
     let delegate = ReactNativeDelegate()
     let factory = RCTReactNativeFactory(delegate: delegate)
     delegate.dependencyProvider = RCTAppDependencyProvider()
@@ -30,29 +25,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
 
-    window = UIWindow(frame: UIScreen.main.bounds)
-
-    factory.startReactNative(
-      withModuleName: "SampleClientRN",
-      in: window,
-      launchOptions: launchOptions
-    )
-
     return true
-  }
-
-  func applicationWillResignActive(_ application: UIApplication) {
-    guard privacyCover == nil, let window else { return }
-    let cover = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    cover.frame = window.bounds
-    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    window.addSubview(cover)
-    privacyCover = cover
-  }
-
-  func applicationDidBecomeActive(_ application: UIApplication) {
-    privacyCover?.removeFromSuperview()
-    privacyCover = nil
   }
 }
 
